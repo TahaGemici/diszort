@@ -67,6 +67,7 @@ func (u *Uygulama) sesAc(kanal string) {
 	}
 	u.sesGiriliyor = true
 	u.sesHedef = kanal
+	u.sesVazgecilen = ""
 	u.motor.Cikis(true, u.ayar.Ses.Hoparlor)
 	u.motor.Sagir(u.ayar.Ses.Sagir)
 	u.mikUygula()
@@ -100,6 +101,9 @@ func (u *Uygulama) sesGirisiBasarisiz() {
 
 func (u *Uygulama) sesKatil(m Gelen) {
 	kanal := m.Kanal
+	if kanal == u.sesVazgecilen {
+		return // sunucu arkasından gelen "ses-cik" ile çıkardı
+	}
 	devam := m.Devam && u.sesKanal == kanal
 	if len(m.Ice) > 0 {
 		u.iceAyarla(m.Ice)
@@ -157,6 +161,7 @@ func (u *Uygulama) sesKatil(m Gelen) {
 func (u *Uygulama) sesKapat(bildir bool) {
 	if bildir && u.bagli && (u.sesKanal != "" || u.sesHedef != "") {
 		u.gonder(map[string]any{"type": "ses-cik"})
+		u.sesVazgecilen = u.sesHedef
 	}
 	vardi := u.sesKanal != ""
 	if vardi {

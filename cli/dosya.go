@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -65,8 +66,9 @@ type gelenAktarim struct {
 	onaylanan int64
 	kanal     *webrtc.DataChannel
 	bag       *dosyaBagi
-	deneme    int
-	bekleme   int
+	deneme    int   // art arda kaçıncı kopma (arada veri geldiyse baştan sayılır)
+	bekleme   int   // paylaşanın dönmesi kaç kez beklendi (o da)
+	sonKopma  int64 // önceki kopmada alınan bayt
 	durum     string
 	bitti     bool
 	sonGeldi  bool
@@ -96,8 +98,8 @@ type yerelDosya struct {
 }
 
 type dosyaDurumu struct {
-	mu            sync.Mutex
 	paylasimlarim map[string]*yerelDosya
+	yoldaki       map[string]map[string]any // sohbete düştüğü henüz görülmeyen paylaşımlar (ileti)
 	sunulanlar    map[string]bool
 	bilgiler      map[string]*dosyaKaydi
 	numaralar     []string
@@ -108,6 +110,7 @@ type dosyaDurumu struct {
 
 func (d *dosyaDurumu) kur() {
 	d.paylasimlarim = map[string]*yerelDosya{}
+	d.yoldaki = map[string]map[string]any{}
 	d.sunulanlar = map[string]bool{}
 	d.bilgiler = map[string]*dosyaKaydi{}
 	d.baglar = map[string]*dosyaBagi{}
@@ -164,22 +167,43 @@ func (d *dosyaDurumu) sunulanlarGeldi(u *Uygulama, liste []string) {
 	}
 }
 
-// sunduklarimOnaylandi: sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder.
-func (d *dosyaDurumu) sunduklarimOnaylandi(u *Uygulama, idler []string) {
-	gecerli := map[string]bool{}
-	for _, id := range idler {
-		gecerli[id] = true
-	}
-	degisti := false
-	for id := range d.paylasimlarim {
-		if !gecerli[id] {
-			delete(d.paylasimlarim, id)
-			degisti = true
+// sunduklarimOnaylandi: sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder;
+// geri çevirdikleri (red) bırakılır. Yalnızca onlar: bu yanıt yoldayken paylaşılan dosya sorulanlar
+// arasında yoktu. Bağlantı koptuğu için sunucuya hiç ulaşmamış paylaşım yeniden gönderilir.
+func (d *dosyaDurumu) sunduklarimOnaylandi(u *Uygulama, idler []string, red *[]string) {
+	if red == nil { // eski sunucu yalnızca geçerlileri söyler
+		red = &[]string{}
+		for id := range d.paylasimlarim {
+			if d.yoldaki[id] == nil && !slices.Contains(idler, id) {
+				*red = append(*red, id)
+			}
 		}
 	}
-	if degisti {
-		d.kaydet(u)
+	for _, id := range idler {
+		delete(d.yoldaki, id) // sohbette: yankısı bağlantı kopunca görülmemiş olabilir
 	}
+	for _, id := range *red {
+		if ileti := d.yoldaki[id]; ileti != nil && u.kanalBilgi(ileti["kanal"].(string)) != nil {
+			u.gonder(ileti)
+		} else {
+			d.birak(u, id)
+		}
+	}
+}
+
+// birak: dosya artık sunulmaz (sunucuya söylenmez).
+func (d *dosyaDurumu) birak(u *Uygulama, id string) {
+	delete(d.yoldaki, id)
+	if d.paylasimlarim[id] == nil {
+		return
+	}
+	delete(d.paylasimlarim, id)
+	for akt := range d.gonderimler {
+		if akt.id == id {
+			u.gonderimiIptalEt(akt)
+		}
+	}
+	d.kaydet(u)
 }
 
 // bilgiEkle: sohbette görülen bir dosya (numara alır: /indir 3).
@@ -287,8 +311,10 @@ func (u *Uygulama) dosyalariPaylas(yollar []string) {
 		if i := strings.Index(tur, ";"); i >= 0 {
 			tur = tur[:i]
 		}
+		ileti := map[string]any{"type": "dosya-paylas", "kanal": u.aktifKanal, "id": id, "ad": ad, "boyut": bilgi.Size(), "tur": tur}
 		u.dosyalar.paylasimlarim[id] = &yerelDosya{PaylasilanDosya{ID: id, Yol: yol, Ad: ad, Boyut: bilgi.Size(), Tur: tur}}
-		u.gonder(map[string]any{"type": "dosya-paylas", "kanal": u.aktifKanal, "id": id, "ad": ad, "boyut": bilgi.Size(), "tur": tur})
+		u.dosyalar.yoldaki[id] = ileti
+		u.gonder(ileti)
 		adet++
 	}
 	if adet > 0 {
@@ -297,12 +323,8 @@ func (u *Uygulama) dosyalariPaylas(yollar []string) {
 	}
 }
 
-// yolAc: yapıştırılan yol: tırnaklar, file://, ~/, kaçışlı boşluklar.
+// yolAc: yollariAyir'dan çıkan yolun file:// ve ~/ başlangıcını açar.
 func yolAc(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && (s[0] == '\'' || s[0] == '"') && s[len(s)-1] == s[0] {
-		s = s[1 : len(s)-1]
-	}
 	if strings.HasPrefix(s, "file://") {
 		s = urlAc(strings.TrimPrefix(s, "file://"))
 	}
@@ -311,7 +333,7 @@ func yolAc(s string) string {
 			s = filepath.Join(ev, s[2:])
 		}
 	}
-	return strings.ReplaceAll(s, `\ `, " ")
+	return s
 }
 
 // yollariAyir: "/dosya a.txt 'b c.pdf' d\ e.png" → yollar.
@@ -352,13 +374,7 @@ func (u *Uygulama) paylasimiBirak(k *dosyaKaydi) {
 		u.durum(k.Ad+" senin sunduğun bir dosya değil.", true)
 		return
 	}
-	delete(d.paylasimlarim, k.ID)
-	for akt := range d.gonderimler {
-		if akt.id == k.ID {
-			u.gonderimiIptalEt(akt)
-		}
-	}
-	d.kaydet(u)
+	d.birak(u, k.ID)
 	u.gonder(map[string]any{"type": "dosya-sun", "idler": d.idler()})
 	u.durum(k.Ad+" artık sunulmuyor.", false)
 }
@@ -565,7 +581,7 @@ func kanalaYaz(dc *webrtc.DataChannel, v any) {
 
 func (u *Uygulama) gidenKanal(bag *dosyaBagi, dc *webrtc.DataChannel) {
 	bag.sonKullanim = time.Now()
-	var akt *gidenAktarim
+	var suren atomic.Pointer[gidenAktarim] // olay döngüsünde kurulur, veri kanalının goroutine'inde okunur
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
 		if !m.IsString {
 			return
@@ -580,7 +596,7 @@ func (u *Uygulama) gidenKanal(bag *dosyaBagi, dc *webrtc.DataChannel) {
 		}
 		if v.Istek != nil {
 			u.calistir(func() {
-				if akt != nil {
+				if suren.Load() != nil {
 					return
 				}
 				p := u.dosyalar.paylasimlarim[*v.Istek]
@@ -590,16 +606,17 @@ func (u *Uygulama) gidenKanal(bag *dosyaBagi, dc *webrtc.DataChannel) {
 					return
 				}
 				bas := min(p.Boyut, max(0, int64(v.Baslangic)))
-				akt = &gidenAktarim{id: p.ID, ad: p.Ad, kisi: bag.ad, yol: p.Yol, boyut: p.Boyut, kanal: dc, bag: bag, uyandir: make(chan struct{}, 1), baslangic: time.Now()}
+				akt := &gidenAktarim{id: p.ID, ad: p.Ad, kisi: bag.ad, yol: p.Yol, boyut: p.Boyut, kanal: dc, bag: bag, uyandir: make(chan struct{}, 1), baslangic: time.Now()}
 				akt.gonderilen.Store(bas)
 				akt.onaylanan.Store(bas)
+				suren.Store(akt)
 				u.dosyalar.gonderimler[akt] = true
 				bag.aktarimlar[akt] = true
 				go u.gonderimDongusu(akt)
 			})
 			return
 		}
-		if v.Onay != nil && akt != nil {
+		if akt := suren.Load(); v.Onay != nil && akt != nil {
 			n := int64(*v.Onay)
 			if n > akt.onaylanan.Load() {
 				akt.onaylanan.Store(n)
@@ -615,7 +632,7 @@ func (u *Uygulama) gidenKanal(bag *dosyaBagi, dc *webrtc.DataChannel) {
 	})
 	dc.OnClose(func() {
 		u.calistir(func() {
-			if akt != nil && !akt.bitti.Load() {
+			if akt := suren.Load(); akt != nil && !akt.bitti.Load() {
 				neden := "yarıda kaldı"
 				if akt.onaylanan.Load() >= akt.boyut {
 					neden = ""
@@ -787,6 +804,13 @@ func (u *Uygulama) dosyaIndir(k *dosyaKaydi) {
 	u.istemGuncelle()
 }
 
+// kanalKoy: akt.kanal olay döngüsünde değişir, veri kanalının goroutine'inde (mu altında) okunur.
+func (akt *gelenAktarim) kanalKoy(dc *webrtc.DataChannel) {
+	akt.mu.Lock()
+	akt.kanal = dc
+	akt.mu.Unlock()
+}
+
 func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
 	bag := u.aliciBagi(akt.kisi)
 	if bag == nil {
@@ -800,7 +824,7 @@ func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
 		return
 	}
 	akt.bag = bag
-	akt.kanal = dc
+	akt.kanalKoy(dc)
 	akt.durum = "baglaniyor"
 	bag.aktarimlar[akt] = true
 	bag.sonKullanim = time.Now()
@@ -901,7 +925,7 @@ func (u *Uygulama) aktarimKoptu(akt *gelenAktarim, neden string) {
 		akt.acilis.Stop()
 	}
 	dc := akt.kanal
-	akt.kanal = nil
+	akt.kanalKoy(nil)
 	if dc != nil {
 		go dc.Close()
 	}
@@ -912,6 +936,11 @@ func (u *Uygulama) aktarimKoptu(akt *gelenAktarim, neden string) {
 	if akt.sonGeldi {
 		return
 	}
+	akt.mu.Lock()
+	if akt.alinan > akt.sonKopma {
+		akt.sonKopma, akt.deneme, akt.bekleme = akt.alinan, 0, 0
+	}
+	akt.mu.Unlock()
 	akt.deneme++
 	if akt.deneme > 6 {
 		u.indirmeBitti(akt, neden)
@@ -964,7 +993,7 @@ func (u *Uygulama) indirmeyiTamamla(akt *gelenAktarim) {
 		err = os.Rename(akt.hedef+".part", akt.hedef)
 	}
 	if dc := akt.kanal; dc != nil {
-		akt.kanal = nil
+		akt.kanalKoy(nil)
 		time.AfterFunc(200*time.Millisecond, func() { dc.Close() })
 	}
 	if akt.bag != nil {
@@ -1002,7 +1031,7 @@ func (u *Uygulama) indirmeBitti(akt *gelenAktarim, hata string) {
 	if dc := akt.kanal; dc != nil {
 		go dc.Close()
 	}
-	akt.kanal = nil
+	akt.kanalKoy(nil)
 	if akt.bag != nil {
 		delete(akt.bag.aktarimlar, akt)
 	}
@@ -1120,6 +1149,7 @@ func (d *dosyaDurumu) hepsiniKapat() {
 		if akt.f != nil {
 			akt.f.Close()
 			akt.f = nil
+			os.Remove(akt.hedef + ".part") // yarım kalan sonraki açılışta sürdürülmez
 		}
 		akt.mu.Unlock()
 	}

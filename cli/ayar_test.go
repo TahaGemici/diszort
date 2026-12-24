@@ -50,6 +50,17 @@ func TestAdresDuzelt(t *testing.T) {
 	if !ok || k != "https://chat.ornek.com" || an != "a+b" {
 		t.Fatalf("%q %q %v", k, an, ok)
 	}
+	// Aynı sunucunun başka yazılışları aynı adrestir (yoksa anahtar unutulurdu); anahtardaki + boşluk değildir.
+	for _, a := range []string{"https://Chat.Ornek.com/", "HTTPS://chat.ornek.com:443", "chat.ornek.com:443/#anahtar=a+b"} {
+		if k, an, ok := adresDuzelt(a); !ok || k != "https://chat.ornek.com" || (an != "" && an != "a+b") {
+			t.Errorf("%q → %q %q %v", a, k, an, ok)
+		}
+	}
+	for a, beklenen := range map[string]string{"http://10.0.0.5:80": "http://10.0.0.5", "http://10.0.0.5:3000": "http://10.0.0.5:3000", "https://x.com:80": "https://x.com:80", "http://[::1]:80/": "http://[::1]"} {
+		if k, _, ok := adresDuzelt(a); !ok || k != beklenen {
+			t.Errorf("%q → %q %v", a, k, ok)
+		}
+	}
 	if _, _, ok := adresDuzelt("   "); ok {
 		t.Fatal("boş adres kabul edildi")
 	}

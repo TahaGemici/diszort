@@ -42,9 +42,15 @@ type MikAyari struct {
 	YankiEngel bool    // hoparlörden çalınanı mikrofondan çıkar
 }
 
+// aygitiFarkli: mikrofonun yeniden açılması gerekiyor (seviye ve eşik açıkken de değişir).
+func (a MikAyari) aygitiFarkli(b MikAyari) bool {
+	return a.Aygit != b.Aygit || a.YankiEngel != b.YankiEngel
+}
+
 // Motor: ses motoru. Yöntemleri her goroutine'den çağrılabilir.
 type Motor struct {
 	mu        sync.Mutex
+	baglanMu  sync.Mutex // ses sunucusuna aynı anda tek bağlantı kurulsun
 	pb        *pulse.Baglanti
 	kaynaklar map[*Kaynak]bool
 	tonlar    [][]float32
@@ -115,6 +121,8 @@ func (m *Motor) durt() {
 
 // pulseAl: ses sunucusu bağlantısı (yoksa kurar).
 func (m *Motor) pulseAl() (*pulse.Baglanti, error) {
+	m.baglanMu.Lock()
+	defer m.baglanMu.Unlock()
 	m.mu.Lock()
 	pb := m.pb
 	m.mu.Unlock()
@@ -166,7 +174,10 @@ func (m *Motor) Cikis(acik bool, aygit string) {
 // Mikrofon: mikrofonu aç/kapat ya da ayarını değiştir (seviye ve eşik konuşurken de geçerli).
 func (m *Motor) Mikrofon(acik bool, a MikAyari) {
 	m.mu.Lock()
-	aygitDegisti := m.mikAyar.Aygit != a.Aygit || m.mikAyar.YankiEngel != a.YankiEngel
+	aygitDegisti := m.mikAyar.aygitiFarkli(a)
+	if !acik {
+		delete(m.sonHata, "mik") // yeniden açılınca aynı hata yeniden söylensin
+	}
 	m.mikIstendi, m.mikAyar = acik, a
 	mk := m.mik
 	m.mu.Unlock()
@@ -185,6 +196,9 @@ func (m *Motor) Mikrofon(acik bool, a MikAyari) {
 func (m *Motor) Paylasim(acik bool, aygit string) {
 	m.mu.Lock()
 	degisti := m.payAygit != aygit
+	if !acik {
+		delete(m.sonHata, "pay")
+	}
 	m.payIstendi, m.payAygit = acik, aygit
 	p := m.pay
 	if p != nil && (degisti || !acik) {
@@ -231,15 +245,27 @@ func (m *Motor) esitle() {
 	mikIstendi, mikAyar := m.mikIstendi, m.mikAyar
 	payIstendi, payAygit := m.payIstendi, m.payAygit
 	calma, mk, p := m.calma, m.mik, m.pay
+	// Artık istenmeyenler (açılırken vazgeçilenler de) kapanır.
+	if !cikisIstendi {
+		m.calma = nil
+	}
+	if !mikIstendi {
+		m.mik = nil
+	}
+	if !payIstendi {
+		m.pay = nil
+	}
 	m.mu.Unlock()
-
+	if !cikisIstendi && calma != nil {
+		calma.Kapat()
+	}
+	if !mikIstendi && mk != nil {
+		mk.kapat()
+	}
+	if !payIstendi && p != nil {
+		p.kapat()
+	}
 	if !cikisIstendi && !mikIstendi && !payIstendi {
-		if calma != nil {
-			calma.Kapat()
-			m.mu.Lock()
-			m.calma = nil
-			m.mu.Unlock()
-		}
 		return
 	}
 	pb, err := m.pulseAl()
@@ -252,12 +278,7 @@ func (m *Motor) esitle() {
 	// Çıkış
 	if cikisIstendi && (calma == nil || calma.Kapali()) {
 		m.cikisAc(pb, cikisAygit)
-	} else if !cikisIstendi && calma != nil {
-		calma.Kapat()
-		m.mu.Lock()
-		m.calma = nil
-		m.mu.Unlock()
-	} else if calma != nil {
+	} else if cikisIstendi {
 		// Boşalma (alt taşma) olduysa tampon büyütülür (en çok 150 ms) ve akış yeniden açılır.
 		b := calma.Bosalma.Load()
 		if b > m.sonBosalma && m.cikisHedefMs < 150 && m.calanVar() {
@@ -274,11 +295,6 @@ func (m *Motor) esitle() {
 	// Mikrofon
 	if mikIstendi && (mk == nil || mk.bitti()) {
 		m.mikAc(pb, mikAyar)
-	} else if !mikIstendi && mk != nil {
-		mk.kapat()
-		m.mu.Lock()
-		m.mik = nil
-		m.mu.Unlock()
 	}
 
 	// Paylaşım
@@ -291,11 +307,20 @@ func (m *Motor) esitle() {
 		}
 		p.kod = kod
 		m.mu.Lock()
-		m.pay = p
+		// Bu arada vazgeçildi ya da başka bir aygıt istendi: denetçi yeniden bakar.
+		uygun := m.payIstendi && m.payAygit == payAygit
+		if uygun {
+			m.pay = p
+		}
 		m.mu.Unlock()
+		if !uygun {
+			kod.Kapat()
+			m.durt()
+			return
+		}
 		go p.dongu()
 	}
-	if p != nil {
+	if payIstendi {
 		p.durt()
 	}
 }
@@ -329,8 +354,13 @@ func (m *Motor) cikisAc(pb *pulse.Baglanti, aygit string) {
 	m.bildir("cikis", "", false)
 	m.mu.Lock()
 	m.calma = c
+	degisti := !m.cikisIstendi || m.cikisAygit != aygit
 	m.mu.Unlock()
 	go m.cikisDongusu(c)
+	if degisti { // açılırken vazgeçildi ya da başka bir aygıt seçildi: denetçi yeniden bakar
+		c.Kapat()
+		m.durt()
+	}
 }
 
 func (m *Motor) cikisDongusu(c *pulse.Calma) {
@@ -515,6 +545,7 @@ func (m *Motor) mikAc(pb *pulse.Baglanti, a MikAyari) {
 	mk.sonSes.Store(-1)
 	m.mu.Lock()
 	m.mik = mk
+	istendi, simdi := m.mikIstendi, m.mikAyar
 	m.mu.Unlock()
 	go func() {
 		// Aygıt çıkarıldı / ses sunucusu kapandı: denetçi yeniden açsın.
@@ -523,6 +554,12 @@ func (m *Motor) mikAc(pb *pulse.Baglanti, a MikAyari) {
 		mk.serbest()
 		m.durt()
 	}()
+	// Açılırken vazgeçildiyse ya da ayar değiştiyse şimdi uygulanır.
+	if !istendi || simdi.aygitiFarkli(a) {
+		mk.kapat()
+	} else {
+		mk.yol.Ayarla(simdi.Kazanc, simdi.EsikDb)
+	}
 }
 
 func (mk *mikrofon) bitti() bool { return mk.bittiMi.Load() || mk.kayit.Kapali() }
@@ -840,7 +877,7 @@ func (m *Motor) cikisIndeksi(pb *pulse.Baglanti) uint32 {
 	m.mu.Unlock()
 	ad := ""
 	if c != nil && !c.Kapali() {
-		ad = c.Aygit
+		ad = c.Aygit()
 	}
 	if ad == "" {
 		bilgi, err := pb.SunucuBilgisi()
@@ -931,7 +968,10 @@ func AygitBul(liste []AygitBilgisi, ara string) (AygitBilgisi, error) {
 // Kapat: her şeyi kapat (program çıkarken).
 func (m *Motor) Kapat() {
 	m.Paylasim(false, "")
-	m.Mikrofon(false, m.mikAyar)
+	m.mu.Lock()
+	a := m.mikAyar
+	m.mu.Unlock()
+	m.Mikrofon(false, a)
 	m.mu.Lock()
 	m.cikisIstendi = false
 	c := m.calma

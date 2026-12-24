@@ -39,12 +39,17 @@ var errZatenAcik = errors.New("zaten açık")
 
 // konsolAdi: soketin adı (başındaki @: soyut ad alanı).
 func konsolAdi(ayarDosyasi string) string {
+	return fmt.Sprintf("@diszort-%d-%s", os.Getuid(), ayarKimligi(ayarDosyasi))
+}
+
+// ayarKimligi: ayar dosyasının yolundan: aynı dosyayı kullananlar birbirini bulur, başkaları karışmaz.
+func ayarKimligi(ayarDosyasi string) string {
 	yol, err := filepath.Abs(ayarDosyasi)
 	if err != nil {
 		yol = ayarDosyasi
 	}
 	h := sha256.Sum256([]byte(yol))
-	return fmt.Sprintf("@diszort-%d-%x", os.Getuid(), h[:8])
+	return fmt.Sprintf("%x", h[:8])
 }
 
 func konsolAdresi(ad string) *net.UnixAddr { return &net.UnixAddr{Name: ad, Net: "unix"} }

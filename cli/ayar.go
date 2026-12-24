@@ -259,5 +259,8 @@ func adresDuzelt(girdi string) (koken, anahtar string, ok bool) {
 			anahtar = urlAc(strings.TrimPrefix(p, "anahtar="))
 		}
 	}
-	return u.Scheme + "://" + u.Host, anahtar, true
+	// Aynı sunucu hep aynı yazılsın: büyük harf ya da öntanımlı port ayarda duranla fark etmesin
+	// (başka sunucu sanılır, anahtar unutulurdu).
+	host := strings.TrimSuffix(strings.ToLower(u.Host), map[string]string{"https": ":443", "http": ":80"}[u.Scheme])
+	return u.Scheme + "://" + host, anahtar, true
 }

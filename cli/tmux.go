@@ -19,10 +19,11 @@ import (
 // Bölmelerdeki programlar ortamdan ne olduklarını bilir: DISZORT_BOLME=sohbet|komut, DISZORT_TMUX=
 // ozel (Diszort'un tmux'u) | kullanici (kullanıcının tmux'u; DISZORT_KONSOL_BOLMESI: konsolun bölmesi).
 
-const (
-	tmuxSunucu = "diszort"
-	tmuxOturum = "diszort"
-)
+const tmuxSunucu = "diszort"
+
+// tmuxOturumu: her ayar dosyasının (klasörün) kendi oturumu: başka bir klasördeki Diszort aynı anda
+// açılabilir, biri kapanınca öbürü kapanmaz.
+func tmuxOturumu(ayarDosyasi string) string { return "diszort-" + ayarKimligi(ayarDosyasi) }
 
 var errTmuxYok = errors.New(`tmux bulunamadı. Diszort sohbeti ve komutları tmux'ta yan yana açar; kur:
   sudo apt install tmux        (Fedora: sudo dnf install tmux · Arch: sudo pacman -S tmux)`)
@@ -54,13 +55,14 @@ func baslat(argv []string, ayarDosyasi string) error {
 		}
 		arg = append(arg, a)
 	}
+	oturum := tmuxOturumu(ayarDosyasi)
 	// Zaten açık mı (aynı klasördeki program)? Diszort'un tmux'undaysa ona bağlan.
 	if acikMi(ayarDosyasi) {
-		if os.Getenv("TMUX") == "" && tmuxKomutu(tmux, "has-session", "-t", "="+tmuxOturum).Run() == nil {
+		if os.Getenv("TMUX") == "" && tmuxKomutu(tmux, "has-session", "-t", "="+oturum).Run() == nil {
 			if len(arg) > 0 {
 				fmt.Println("Diszort zaten açık; verilen adres kullanılmadı.")
 			}
-			return syscall.Exec(tmux, append([]string{"tmux"}, tmuxArgumanlari("attach-session", "-t", "="+tmuxOturum)...), os.Environ())
+			return syscall.Exec(tmux, append([]string{"tmux"}, tmuxArgumanlari("attach-session", "-t", "="+oturum)...), os.Environ())
 		}
 		return errors.New("Diszort bu klasörde zaten açık (başka bir terminalde ya da tmux penceresinde)")
 	}
@@ -107,7 +109,7 @@ func baslat(argv []string, ayarDosyasi string) error {
 		"set-option", "-g", "set-titles-string", "Diszort", ";",
 		"bind-key", "-n", "M-Left", "select-pane", "-L", ";",
 		"bind-key", "-n", "M-Right", "select-pane", "-R", ";",
-		"new-session", "-s", tmuxOturum, "-n", "diszort", sohbet, ";",
+		"new-session", "-s", oturum, "-n", "diszort", sohbet, ";",
 	)
 	k = append(k, append(append([]string{"split-window", "-h", "-d"}, boy...), konsol)...)
 	return syscall.Exec(tmux, append([]string{"tmux"}, k...), os.Environ())
@@ -135,14 +137,14 @@ func acikMi(ayarDosyasi string) bool {
 
 // tmuxKapat: sohbet bitince: Diszort'un tmux'undaysa oturum (iki bölme de) kapanır; kullanıcının
 // tmux'undaysa yalnızca komut konsolunun bölmesi (sohbetin bölmesinde kullanıcının kabuğu kalır).
-func tmuxKapat() {
+func tmuxKapat(ayarDosyasi string) {
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		return
 	}
 	switch os.Getenv("DISZORT_TMUX") {
 	case "ozel":
-		tmuxKomutu(tmux, "kill-session", "-t", "="+tmuxOturum).Run()
+		tmuxKomutu(tmux, "kill-session", "-t", "="+tmuxOturumu(ayarDosyasi)).Run()
 	case "kullanici":
 		if b := os.Getenv("DISZORT_KONSOL_BOLMESI"); strings.HasPrefix(b, "%") {
 			exec.Command(tmux, "kill-pane", "-t", b).Run()

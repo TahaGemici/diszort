@@ -1,19 +1,19 @@
 package pulse
 
 import (
+	"bytes"
 	"math"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/TahaGemici/diszort/cli/pulse/deneme"
 )
 
-// Gerçek bir ses sunucusu gerekir (PULSE_DENE=1): aygıtları listeler, bir uygulama gibi ton çalar ve
-// yalnızca o uygulamanın akışını kaydeder; Diszort'un kendi çaldığı karışmamalı.
+// Aygıtları listeler, bir uygulama gibi ton çalar ve yalnızca o uygulamanın akışını kaydeder;
+// Diszort'un kendi çaldığı karışmamalı.
 func TestGercekSunucu(t *testing.T) {
-	if os.Getenv("PULSE_DENE") != "1" {
-		t.Skip("PULSE_DENE=1 ile çalışır")
-	}
+	deneme.PulseAudio(t)
 	b, err := Baglan("Diszort deneme")
 	if err != nil {
 		t.Fatal(err)
@@ -64,10 +64,15 @@ func TestGercekSunucu(t *testing.T) {
 		}
 	}()
 	defer close(durdur)
-	// Başka bir uygulama: 440 Hz (paplay).
-	uyg := exec.Command("paplay", "--client-name=uygulama", os.Getenv("TON_440"))
+	// Başka bir uygulama: 440 Hz.
+	ton := make([]float32, 2*48000*5)
+	for i := range ton {
+		ton[i] = float32(0.3 * math.Sin(2*math.Pi*440*float64(i/2)/48000))
+	}
+	uyg := exec.Command("pacat", "--playback", "--client-name=uygulama", "--rate=48000", "--channels=2", "--format=float32le")
+	uyg.Stdin = bytes.NewReader(ornekBaytlari(ton))
 	if err := uyg.Start(); err != nil {
-		t.Skip("paplay yok:", err)
+		t.Fatal(err)
 	}
 	defer uyg.Process.Kill()
 	time.Sleep(800 * time.Millisecond)

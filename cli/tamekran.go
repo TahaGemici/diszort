@@ -48,6 +48,8 @@ type TamEkran struct {
 	bildirimZaman time.Time
 
 	soru         *ekranSorusu
+	taslak       string // soru sorulurken kenara konan yazı
+	geriKonan    string // yazma satırının başındaki, gönderilemeyip geri gelen mesajlar
 	komutUyarisi string
 
 	canli atomic.Bool // sesli kanalda: konuşanlar için sık çiz
@@ -366,7 +368,7 @@ func (e *TamEkran) sohbet(w, h int) []string {
 		return orta(ui.Soluk("bağlanıyor…"))
 	case u.aktifKanal == "":
 		return orta(ui.Soluk("Yazılı kanal yok (komut: kanal ekle yazı <ad>)"))
-	case len(u.mesajlar) == 0 && u.gecmisIstegi == u.aktifKanal:
+	case len(u.mesajlar) == 0 && u.gecmisIstegi.kanal == u.aktifKanal:
 		return orta(ui.Soluk("yükleniyor…"))
 	case len(u.mesajlar) == 0:
 		return orta(ui.Soluk("Henüz mesaj yok. İlk mesajı sen yaz."))
@@ -377,12 +379,9 @@ func (e *TamEkran) sohbet(w, h int) []string {
 	ms := u.mesajlar
 	i := len(ms) - 1
 	for ; i >= 0 && len(ters) < gerek; i-- {
-		satirlar := sar(u.mesajSatiri(ms[i]), w, 6)
+		satirlar := e.blok(ms, i, w)
 		for j := len(satirlar) - 1; j >= 0; j-- {
 			ters = append(ters, satirlar[j])
-		}
-		if i == 0 || gunEtiketi(ms[i-1].Zaman) != gunEtiketi(ms[i].Zaman) {
-			ters = append(ters, gunAyraci(ui, gunEtiketi(ms[i].Zaman), w))
 		}
 	}
 	if i < 0 {
@@ -391,7 +390,7 @@ func (e *TamEkran) sohbet(w, h int) []string {
 			ters = append(ters, ui.Soluk(kes("── #"+u.kanalAdi(u.aktifKanal)+" kanalının başı ──", w)))
 		} else {
 			ters = append(ters, ui.Soluk("daha eski mesajlar yükleniyor…"))
-			if e.kaydirma+h >= len(ters) && u.gecmisIstegi == "" && u.bagli {
+			if e.kaydirma+h >= len(ters) && u.gecmisIstegi.kanal == "" && u.bagli {
 				u.eskiIste()
 			}
 		}
@@ -406,6 +405,15 @@ func (e *TamEkran) sohbet(w, h int) []string {
 		}
 	}
 	return gorunen
+}
+
+// blok: i. mesajın satırları (günün ilkiyse üstünde gün ayracı).
+func (e *TamEkran) blok(ms []Mesaj, i, w int) []string {
+	satirlar := sar(e.u.mesajSatiri(ms[i]), w, 6)
+	if gun := gunEtiketi(ms[i].Zaman); i == 0 || gunEtiketi(ms[i-1].Zaman) != gun {
+		satirlar = append([]string{gunAyraci(e.u.ui, gun, w)}, satirlar...)
+	}
+	return satirlar
 }
 
 func gunAyraci(ui *Arayuz, gun string, w int) string {
@@ -522,23 +530,85 @@ func (e *TamEkran) kanalDegisti() {
 	e.komutUyarisi = ""
 }
 
-// mesajEklendi: açık kanala mesaj geldi: yukarıdayken görünen yer kaymasın.
-func (e *TamEkran) mesajEklendi(m Mesaj, oncekiGun string) {
-	if e.kaydirma == 0 {
-		return
+// yeriTut: geçmişe bakılırken mesajlar değişecek (yenisi, eskisi eklenir; silineni gider). Dönen işlev,
+// değişiklikten sonra görünen yeri geri bulur: alttaki satırın mesajı yine altta kalır.
+func (e *TamEkran) yeriTut() func() {
+	ms, w := e.u.mesajlar, max(10, e.sohbetG)
+	if e.kaydirma == 0 || len(ms) == 0 {
+		return func() {}
 	}
-	n := len(sar(e.u.mesajSatiri(m), max(10, e.sohbetG), 6))
-	if gunEtiketi(m.Zaman) != oncekiGun {
-		n++
+	i, kalan := len(ms)-1, e.kaydirma
+	for ; i > 0; i-- {
+		n := len(e.blok(ms, i, w))
+		if kalan < n {
+			break
+		}
+		kalan -= n
 	}
-	e.kaydirma += n
-	e.yeniAltta++
+	id := ms[i].ID
+	return func() {
+		ms, alt := e.u.mesajlar, 0
+		for i := len(ms) - 1; i >= 0 && ms[i].ID >= id; i-- {
+			if ms[i].ID == id {
+				alt += kalan
+			} else {
+				alt += len(e.blok(ms, i, w))
+			}
+		}
+		e.kaydirma = alt
+	}
 }
 
-// Sor: yazma satırında soru (ad sorusu ya da evet/hayır). Esc: vazgeç.
+// altaEklendi: geçmişe bakılırken alta gelen mesajlar bilgi satırında sayılır.
+func (e *TamEkran) altaEklendi(liste []Mesaj) {
+	for _, m := range liste {
+		if e.kaydirma > 0 && m.Ad != e.u.ben {
+			e.yeniAltta++
+		}
+	}
+}
+
+// yaziGeriKoy: gönderilemeyen mesaj yazma satırına döner: o arada yazılanın önüne, art arda gelenler
+// sırayla.
+func (e *TamEkran) yaziGeriKoy(metin string) {
+	simdi := string(e.girdi)
+	if e.soru != nil {
+		simdi = e.taslak
+	}
+	sonra, var_ := strings.CutPrefix(simdi+"\n", e.geriKonan)
+	if !var_ {
+		e.geriKonan = "" // geri konan bu arada değiştirilmiş
+	}
+	e.geriKonan += metin + "\n"
+	yeni := strings.TrimRight(e.geriKonan+strings.TrimLeft(sonra, "\n"), "\n")
+	if e.soru != nil {
+		e.taslak = yeni
+	} else {
+		e.girdiKoy(yeni)
+	}
+}
+
+func (e *TamEkran) girdiKoy(s string) {
+	e.girdi = []rune(s)
+	e.imlec, e.kaydir = len(e.girdi), 0
+}
+
+// Sor: yazma satırında soru (ad sorusu ya da evet/hayır). Esc: vazgeç. O sırada yazılmakta olan mesaj
+// cevaptan sonra geri gelir.
 func (e *TamEkran) Sor(metin string, evetHayir bool, cevap func(string)) {
+	if e.soru == nil {
+		e.taslak = string(e.girdi)
+	}
 	e.soru = &ekranSorusu{metin: metin, evetHayir: evetHayir, cevap: cevap}
-	e.girdi, e.imlec, e.kaydir = nil, 0, 0
+	e.girdiKoy("")
+}
+
+func (e *TamEkran) soruyuKapat() *ekranSorusu {
+	so := e.soru
+	e.soru = nil
+	e.girdiKoy(e.taslak)
+	e.taslak = ""
+	return so
 }
 
 // ---------------------------------------------------------------- tuşlar
@@ -568,7 +638,7 @@ func (e *TamEkran) yapistir(s string) {
 				if evetMi(c) {
 					u.dosyalariPaylas(yollar)
 				} else {
-					e.girdi, e.imlec = []rune(s), len([]rune(s))
+					e.girdiKoy(s)
 				}
 			})
 			return
@@ -581,10 +651,8 @@ func (e *TamEkran) yapistir(s string) {
 func (e *TamEkran) gonder() {
 	u := e.u
 	s := string(e.girdi)
-	if so := e.soru; so != nil {
-		e.soru = nil
-		e.girdi, e.imlec, e.kaydir = nil, 0, 0
-		if so.evetHayir {
+	if e.soru != nil {
+		if so := e.soruyuKapat(); so.evetHayir {
 			so.cevap("e")
 		} else {
 			so.cevap(s)
@@ -604,9 +672,12 @@ func (e *TamEkran) gonder() {
 		}
 	}
 	e.komutUyarisi = ""
-	e.girdi, e.imlec, e.kaydir = nil, 0, 0
+	if !u.sohbetMesaji(s) {
+		return // gönderilmedi: yazılan durur
+	}
+	e.girdiKoy("")
+	e.geriKonan = ""
 	e.kaydirma = 0
-	u.sohbetMesaji(s)
 }
 
 // kanalaGec: yazılı kanallar arasında (fark: -1 önceki, +1 sonraki) ya da sırayla no (1'den).
@@ -655,9 +726,7 @@ func (e *TamEkran) tus(ad string) {
 	case "esc":
 		switch {
 		case e.soru != nil:
-			so := e.soru
-			e.soru = nil
-			so.cevap("")
+			e.soruyuKapat().cevap("")
 		case e.kaydirma > 0:
 			e.kaydirma = 0
 		}

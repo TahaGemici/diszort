@@ -397,6 +397,13 @@ type yanit struct {
 	h error
 }
 
+// bekleyenKomut: yanıtı beklenen komut. isle: yanıt, okuma goroutine'inde, sonraki paketlerden önce
+// işlenir (açılan akış, ona ait ilk istek ya da veri gelmeden kayıtlı olsun).
+type bekleyenKomut struct {
+	c    chan yanit
+	isle func(*okur)
+}
+
 // Olay: abonelik olayı (aygıt/akış eklendi, değişti, silindi).
 type Olay struct {
 	Tesis  int    // TesisCikis, TesisGiris, TesisCalmaAkisi, TesisSunucu...
@@ -410,7 +417,7 @@ type Baglanti struct {
 	yazMu       sync.Mutex
 	mu          sync.Mutex
 	etiket      uint32
-	bekleyen    map[uint32]chan yanit
+	bekleyen    map[uint32]bekleyenKomut
 	calmalar    map[uint32]*Calma
 	kayitlar    map[uint32]*Kayit
 	esleme      uint32
@@ -439,7 +446,7 @@ func Baglan(ad string) (*Baglanti, error) {
 			son = err
 			continue
 		}
-		b := &Baglanti{soket: s, bekleyen: map[uint32]chan yanit{}, calmalar: map[uint32]*Calma{}, kayitlar: map[uint32]*Kayit{}, esleme: 1, surum: surum, kapandi: make(chan struct{}), Yol: yol}
+		b := &Baglanti{soket: s, bekleyen: map[uint32]bekleyenKomut{}, calmalar: map[uint32]*Calma{}, kayitlar: map[uint32]*Kayit{}, esleme: 1, surum: surum, kapandi: make(chan struct{}), Yol: yol}
 		go b.okumaDongusu()
 		r, err := b.komut(kKimlik, func(w *yazar) { w.u32(surum).bayt(kimlikAnahtari()) })
 		if err == nil {
@@ -481,10 +488,10 @@ func (b *Baglanti) koptu(h error) {
 	}
 	b.soket.Close()
 	b.mu.Lock()
-	for _, c := range b.bekleyen {
-		c <- yanit{h: errors.New("ses sunucusu bağlantısı kapandı")}
+	for _, k := range b.bekleyen {
+		k.c <- yanit{h: errors.New("ses sunucusu bağlantısı kapandı")}
 	}
-	b.bekleyen = map[uint32]chan yanit{}
+	b.bekleyen = map[uint32]bekleyenKomut{}
 	calmalar, kayitlar := b.calmalar, b.kayitlar
 	b.calmalar, b.kayitlar = map[uint32]*Calma{}, map[uint32]*Kayit{}
 	b.mu.Unlock()
@@ -525,6 +532,10 @@ func (b *Baglanti) paket(kanal uint32, yuk []byte) error {
 }
 
 func (b *Baglanti) komut(kod uint32, doldur func(*yazar)) (*okur, error) {
+	return b.komutIsle(kod, doldur, nil)
+}
+
+func (b *Baglanti) komutIsle(kod uint32, doldur func(*yazar), isle func(*okur)) (*okur, error) {
 	if b.kapali.Load() {
 		return nil, errors.New("ses sunucusu bağlantısı kapalı")
 	}
@@ -532,7 +543,7 @@ func (b *Baglanti) komut(kod uint32, doldur func(*yazar)) (*okur, error) {
 	b.mu.Lock()
 	etiket := b.etiket
 	b.etiket++
-	b.bekleyen[etiket] = c
+	b.bekleyen[etiket] = bekleyenKomut{c: c, isle: isle}
 	b.mu.Unlock()
 	w := &yazar{}
 	w.u32(kod).u32(etiket)
@@ -596,17 +607,20 @@ func (b *Baglanti) komutGeldi(r *okur) {
 	switch kod {
 	case kYanit, kHata:
 		b.mu.Lock()
-		c := b.bekleyen[etiket]
+		k, var_ := b.bekleyen[etiket]
 		delete(b.bekleyen, etiket)
 		b.mu.Unlock()
-		if c == nil {
+		if !var_ {
 			return
 		}
 		if kod == kHata {
-			c <- yanit{h: &Hata{Kod: r.u32()}}
-		} else {
-			c <- yanit{r: r}
+			k.c <- yanit{h: &Hata{Kod: r.u32()}}
+			return
 		}
+		if k.isle != nil {
+			k.isle(r)
+		}
+		k.c <- yanit{r: r, h: r.h}
 		return
 	case kAboneOlayi:
 		olay := r.u32()
@@ -654,12 +668,10 @@ func (b *Baglanti) komutGeldi(r *okur) {
 	case kCalmaTasindi:
 		if calma != nil {
 			r.u32()
-			calma.Aygit = r.metin()
-		}
-	case kKayitTasindi:
-		if kayitA != nil {
-			r.u32()
-			kayitA.Aygit = r.metin()
+			ad := r.metin()
+			b.mu.Lock()
+			calma.aygit = ad
+			b.mu.Unlock()
 		}
 	}
 }
@@ -867,8 +879,8 @@ type Calma struct {
 	Indeks  uint32
 	Kanal   int
 	Hiz     int
-	Aygit   string
-	Hedef   int64 // sunucunun kabul ettiği hedef uzunluk (bayt)
+	aygit   string // çaldığı çıkışın adı (kullanıcı taşıyınca değişir; b.mu)
+	Hedef   int64  // sunucunun kabul ettiği hedef uzunluk (bayt)
 	kredi   atomic.Int64
 	Bosalma atomic.Int64 // sunucu sesin bittiğini kaç kez bildirdi
 	kapali  atomic.Bool
@@ -888,32 +900,39 @@ func (b *Baglanti) CalmaAc(aygit string, kanal int, hedefMs int, ad string, ozel
 	esleme := b.esleme
 	b.esleme++
 	b.mu.Unlock()
-	r, err := b.komut(kCalmaAc, func(w *yazar) {
+	a := &Calma{b: b, Kanal: kanal, Hiz: hiz, Bitti: make(chan struct{})}
+	_, err := b.komutIsle(kCalmaAc, func(w *yazar) {
 		akisBasi(w, uint8(kanal), hiz, aygit)
 		w.u32(gecersiz).mantik(false).u32(bayt(hedefMs)).u32(0).u32(bayt(min(10, max(1, hedefMs/2)))).u32(esleme).sesDuzeyleri(uint8(kanal))
 		akisBayraklari(w)
 		w.mantik(false).mantik(true).ozellikler(o)
 		w.mantik(false).mantik(false).mantik(false).mantik(false).mantik(false).mantik(false).mantik(false).u8(0)
+	}, func(r *okur) {
+		a.no = r.u32()
+		a.Indeks = r.u32()
+		a.kredi.Store(int64(r.u32()))
+		r.atla(1)
+		a.Hedef = int64(r.u32())
+		r.atla(4)
+		r.atla(1)
+		a.aygit = r.metin()
+		if r.h == nil {
+			b.mu.Lock()
+			b.calmalar[a.no] = a
+			b.mu.Unlock()
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
-	a := &Calma{b: b, Kanal: kanal, Hiz: hiz, Bitti: make(chan struct{})}
-	a.no = r.u32()
-	a.Indeks = r.u32()
-	a.kredi.Store(int64(r.u32()))
-	r.atla(1)
-	a.Hedef = int64(r.u32())
-	r.atla(4)
-	r.atla(1)
-	a.Aygit = r.metin()
-	if r.h != nil {
-		return nil, r.h
-	}
-	b.mu.Lock()
-	b.calmalar[a.no] = a
-	b.mu.Unlock()
 	return a, nil
+}
+
+// Aygit: çaldığı çıkışın adı.
+func (a *Calma) Aygit() string {
+	a.b.mu.Lock()
+	defer a.b.mu.Unlock()
+	return a.aygit
 }
 
 // Kredi: sunucunun istediği, henüz yazılmamış ses (örnek çerçevesi).
@@ -962,7 +981,7 @@ type Kayit struct {
 	no     uint32
 	Indeks uint32
 	Kanal  int
-	Aygit  string
+	Aygit  string // açıldığı girişin adı
 	Veri   func([]float32)
 	kapali atomic.Bool
 	Bitti  chan struct{}
@@ -974,7 +993,7 @@ func (b *Baglanti) KayitAc(aygit string, kanal int, parcaMs int, calmaAkisi uint
 	const hiz = 48000
 	cerceve := kanal * 4
 	a := &Kayit{b: b, Kanal: kanal, Veri: veri, Bitti: make(chan struct{})}
-	r, err := b.komut(kKayitAc, func(w *yazar) {
+	_, err := b.komutIsle(kKayitAc, func(w *yazar) {
 		akisBasi(w, uint8(kanal), hiz, aygit)
 		w.u32(gecersiz).mantik(false).u32(uint32(max(cerceve, hiz*parcaMs/1000*cerceve)))
 		akisBayraklari(w)
@@ -986,22 +1005,22 @@ func (b *Baglanti) KayitAc(aygit string, kanal int, parcaMs int, calmaAkisi uint
 				w.mantik(false)
 			}
 		}
+	}, func(r *okur) {
+		a.no = r.u32()
+		a.Indeks = r.u32()
+		r.atla(2)
+		r.atla(2)
+		r.atla(1)
+		a.Aygit = r.metin()
+		if r.h == nil {
+			b.mu.Lock()
+			b.kayitlar[a.no] = a
+			b.mu.Unlock()
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
-	a.no = r.u32()
-	a.Indeks = r.u32()
-	r.atla(2)
-	r.atla(2)
-	r.atla(1)
-	a.Aygit = r.metin()
-	if r.h != nil {
-		return nil, r.h
-	}
-	b.mu.Lock()
-	b.kayitlar[a.no] = a
-	b.mu.Unlock()
 	return a, nil
 }
 

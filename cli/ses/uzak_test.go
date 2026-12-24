@@ -9,6 +9,11 @@ import (
 // Ton kodlanır, paketler titreşimli ve kayıplı (RED'li ve RED'siz) gelir; çıkan ses sürekli olmalı
 // (uydurma az, tampon hedefin yakınında).
 func denemeAkisi(t *testing.T, kayip float64, red bool, titresimMs float64) (uydurulan, kurtarilan uint64, sessizBlok int, tampon float64) {
+	return damgaliAkis(t, kayip, red, titresimMs, 12345, 0)
+}
+
+// damgaliAkis: RTP zaman damgası ilkTs'den başlar; 10. saniyede atla kadar sıçrar.
+func damgaliAkis(t *testing.T, kayip float64, red bool, titresimMs float64, ilkTs, atla uint32) (uydurulan, kurtarilan uint64, sessizBlok int, tampon float64) {
 	k, err := YeniKodlayici(1, false)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +39,7 @@ func denemeAkisi(t *testing.T, kayip float64, red bool, titresimMs float64) (uyd
 	cikis := make([]float32, 960)
 	const sure = 20000.0 // ms
 	sonrakiPaket := 0.0
-	var ts uint32 = 12345
+	ts := ilkTs
 	for adim := 0; float64(adim)*10 < sure; adim++ {
 		saat = float64(adim) * 10
 		for saat >= sonrakiPaket {
@@ -57,6 +62,9 @@ func denemeAkisi(t *testing.T, kayip float64, red bool, titresimMs float64) (uyd
 			}
 			ts += 960
 			sonrakiPaket += 20
+			if sonrakiPaket == 10000 {
+				ts += atla
+			}
 		}
 		kalan := yolda[:0]
 		for _, g := range yolda {
@@ -102,6 +110,26 @@ func TestUzakSesKayipRed(t *testing.T) {
 	// çerçevenin kendisi sonraki pakette gelir.
 	if (uy+ku)*3 > uy2+ku2 {
 		t.Fatalf("RED kayıpları azaltmadı (%d, RED'siz %d)", uy+ku, uy2+ku2)
+	}
+}
+
+// Zaman damgası 32 bittir ve rastgele bir yerden başlar: görüşme sürerken sıfırdan geçince gecikme artmaz.
+func TestUzakSesDamgaDonunce(t *testing.T) {
+	uy, _, ses, tm := damgaliAkis(t, 0, false, 5, uint32(1<<32-8*48000), 0)
+	t.Logf("8. saniyede sıfırdan geçiş: uydurulan %d, sessiz blok %d, tampon %.0f ms", uy, ses, tm)
+	if uy > 2 || ses > 2 || tm > 100 {
+		t.Fatal("zaman damgası sıfırdan geçince tampon şişti ya da ses kesildi")
+	}
+}
+
+// Gönderen akışa baştan başlarsa (damga geri ya da ileri sıçrar) ses sürer.
+func TestUzakSesDamgaSicrayinca(t *testing.T) {
+	for _, atla := range []uint32{1 << 30, 1<<32 - 1<<30} {
+		_, _, ses, tm := damgaliAkis(t, 0, false, 5, 12345, atla)
+		t.Logf("sıçrama %d: sessiz blok %d, tampon %.0f ms", int32(atla), ses, tm)
+		if ses > 20 || tm > 100 {
+			t.Fatal("damga sıçrayınca ses kesildi")
+		}
 	}
 }
 

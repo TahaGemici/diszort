@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ func init() {
 		{[]string{"sağır", "d"}, "", "gelen sesleri kapat/aç (Alt+D)", func(u *Uygulama, _ string) { u.sagirDegistir() }, "Sesli kanal"},
 		{[]string{"seviye"}, "<kişi> [paylaşım] <0-100>", "birinin sesi (yalnızca sende)", (*Uygulama).kSeviye, "Sesli kanal"},
 		{[]string{"sustur"}, "<kişi> [paylaşım]", "birini yalnızca kendin için sustur / aç", (*Uygulama).kSustur, "Sesli kanal"},
-		{[]string{"paylaş", "p"}, "[ekran [no] | ses [aygıt] | gizle | göster | dur [ekran|ses]]", "ekranını ve/veya bilgisayarının sesini paylaş", (*Uygulama).kPaylas, "Sesli kanal"},
+		{[]string{"paylaş", "p"}, "[ekran [no] | ses [aygıt|uygulamalar] | gizle | göster | dur [ekran|ses]]", "ekranını ve/veya bilgisayarının sesini paylaş", (*Uygulama).kPaylas, "Sesli kanal"},
 		{[]string{"ekranlar"}, "", "paylaşılabilecek monitörler (X11)", (*Uygulama).kEkranlar, "Sesli kanal"},
 
 		{[]string{"kişiler", "u"}, "", "çevrimiçi ve çevrimdışı kişiler", (*Uygulama).kKisiler, "Kişiler ve sunucu"},
@@ -89,24 +90,29 @@ func (u *Uygulama) satirGeldi(s string) {
 	if strings.TrimSpace(s) == "" {
 		return
 	}
-	if !u.oturumVardi && !u.bekleyenIstek && !u.durduruldu {
-		if k := komutBul(strings.Fields(strings.TrimPrefix(s, "/") + " ")[0]); !strings.HasPrefix(s, "/") || k == nil || !girmedenOlur[k.adlar[0]] {
-			if len(u.bekleyenler) < 50 {
-				u.bekleyenler = append(u.bekleyenler, func() { u.satirGeldi(s) })
-			}
-			if !u.betik {
-				u.durum("Girince yapılacak (bağlanılıyor…).", false)
-			}
-			return
-		}
-	}
-	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
-		ad, arg, _ := strings.Cut(strings.TrimSpace(s[1:]), " ")
-		k := komutBul(ad)
-		if k == nil {
+	// Yalnızca dosya yolları yapıştırıldıysa (terminale sürükle-bırak) komut sayılmaz ("/ev/resim.png").
+	yollar := yollariAyir(s)
+	dosyaMi := len(yollar) > 0 && hepsiDosyaMi(yollar)
+	var k *komut
+	var arg string
+	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") && !dosyaMi {
+		var ad string
+		ad, arg, _ = strings.Cut(strings.TrimSpace(s[1:]), " ")
+		if k = komutBul(ad); k == nil {
 			u.durum("Bilinmeyen komut: /"+ad+" (/yardım)", true)
 			return
 		}
+	}
+	if !u.oturumVardi && !u.bekleyenIstek && !u.durduruldu && (k == nil || !girmedenOlur[k.adlar[0]]) {
+		if len(u.bekleyenler) < 50 {
+			u.bekleyenler = append(u.bekleyenler, func() { u.satirGeldi(s) })
+		}
+		if !u.betik {
+			u.durum("Girince yapılacak (bağlanılıyor…).", false)
+		}
+		return
+	}
+	if k != nil {
 		k.fn(u, strings.TrimSpace(arg))
 		return
 	}
@@ -117,8 +123,7 @@ func (u *Uygulama) satirGeldi(s string) {
 		u.durum("Henüz girmedin; mesaj gönderilemez.", true)
 		return
 	}
-	// Yalnızca bir dosya yolu yapıştırıldıysa (terminale sürükle-bırak): paylaşmak isteyip istemediğini sor.
-	if yollar := yollariAyir(s); len(yollar) > 0 && hepsiDosyaMi(yollar) {
+	if dosyaMi { // paylaşmak isteyip istemediğini sor
 		u.ui.Sor(fmt.Sprintf("%d dosya paylaşılsın mı? (e/h) ", len(yollar)), false, func(c string) {
 			u.calistir(func() {
 				if evetMi(c) {
@@ -144,15 +149,15 @@ func (u *Uygulama) konsolSatiri(s string) {
 		u.durum("Mesajlar sohbet penceresinden yazılır; burası yalnızca komutlar için.", true)
 		return
 	}
-	if !strings.HasPrefix(s, "/") {
-		if yollar := yollariAyir(s); len(yollar) > 0 && hepsiDosyaMi(yollar) {
-			if u.aktifKanal == "" || !u.bagli {
-				u.durum("Dosya paylaşmak için önce sunucuya bağlan ve bir yazılı kanal seç.", true)
-				return
-			}
-			u.onayla(fmt.Sprintf("%d dosya #%s kanalında paylaşılsın mı?", len(yollar), u.kanalAdi(u.aktifKanal)), func() { u.dosyalariPaylas(yollar) })
+	if yollar := yollariAyir(s); len(yollar) > 0 && hepsiDosyaMi(yollar) {
+		if u.aktifKanal == "" || !u.bagli {
+			u.durum("Dosya paylaşmak için önce sunucuya bağlan ve bir yazılı kanal seç.", true)
 			return
 		}
+		u.onayla(fmt.Sprintf("%d dosya #%s kanalında paylaşılsın mı?", len(yollar), u.kanalAdi(u.aktifKanal)), func() { u.dosyalariPaylas(yollar) })
+		return
+	}
+	if !strings.HasPrefix(s, "/") {
 		ad, _, _ := strings.Cut(s, " ")
 		if komutBul(ad) == nil {
 			u.durum("Bilinmeyen komut: "+ad+" (komutların listesi: yardım; mesajlar sohbet penceresinden yazılır)", true)
@@ -163,21 +168,25 @@ func (u *Uygulama) konsolSatiri(s string) {
 	u.satirGeldi(s)
 }
 
-// sohbetMesaji: tam ekranda yazılan: her zaman açık kanala mesaj (komut değil).
-func (u *Uygulama) sohbetMesaji(s string) {
+// sohbetMesaji: tam ekranda yazılan: her zaman açık kanala mesaj (komut değil). Dönüş false: gönderilmedi.
+func (u *Uygulama) sohbetMesaji(s string) bool {
 	if strings.TrimSpace(s) == "" {
-		return
+		return true
 	}
 	if !u.oturumVardi {
 		if !u.bekleyenIstek && !u.durduruldu && len(u.bekleyenler) < 50 {
-			u.bekleyenler = append(u.bekleyenler, func() { u.sohbetMesaji(s) })
+			u.bekleyenler = append(u.bekleyenler, func() {
+				if !u.sohbetMesaji(s) {
+					u.yaziGeriKoy(s)
+				}
+			})
 			u.durum("Girince gönderilecek (bağlanılıyor…).", false)
-			return
+			return true
 		}
 		u.durum("Henüz girmedin; mesaj gönderilemedi.", true)
-		return
+		return false
 	}
-	u.yaziGonder(s)
+	return u.yaziGonder(s)
 }
 
 func hepsiDosyaMi(yollar []string) bool {
@@ -447,8 +456,7 @@ func (u *Uygulama) eskiIste() {
 	if len(u.mesajlar) > 0 {
 		once = u.mesajlar[0].ID
 	}
-	u.gecmisIstegi = u.aktifKanal
-	u.gonder(map[string]any{"type": "gecmis", "kanal": u.aktifKanal, "once": once})
+	u.gecmisIste(once, 0)
 }
 
 func (u *Uygulama) kKanal(arg string) {
@@ -542,30 +550,26 @@ func (u *Uygulama) kSes(arg string) {
 	u.sesAc(k.ID)
 }
 
-// kisiArgumani: "<kişi> [paylaşım] <değer>" → kişi, paylaşım mı, kalan.
+// kisiArgumani: "<kişi> [paylaşım] <değer>" → kişi ("" = tanınmadı), paylaşım mı, kalan.
 func (u *Uygulama) kisiArgumani(arg string) (string, bool, string) {
 	parcalar := strings.Fields(arg)
-	if len(parcalar) == 0 {
-		return "", false, ""
-	}
-	ad := strings.TrimPrefix(parcalar[0], "@")
 	// Adda boşluk olabilir: bilinen bir adla en uzun eşleşme.
 	for n := len(parcalar); n >= 1; n-- {
-		aday := strings.TrimPrefix(strings.Join(parcalar[:n], " "), "@")
-		if u.kisiVarMi(aday) {
-			ad = u.kisiAdi(aday)
-			parcalar = parcalar[n:]
-			goto bulundu
+		ad := u.kisiBul(strings.TrimPrefix(strings.Join(parcalar[:n], " "), "@"))
+		if ad == "" {
+			continue
 		}
+		kalan := parcalar[n:]
+		pay := len(kalan) > 0 && strings.HasPrefix(sadelestir(kalan[0]), "payl")
+		if pay {
+			kalan = kalan[1:]
+		}
+		return ad, pay, strings.Join(kalan, " ")
 	}
-	parcalar = parcalar[1:]
-bulundu:
-	pay := false
-	if len(parcalar) > 0 && strings.HasPrefix(sadelestir(parcalar[0]), "payl") {
-		pay = true
-		parcalar = parcalar[1:]
+	if len(parcalar) > 0 {
+		u.durum("Kim? \""+arg+"\" kimseyle (ya da tek kişiyle) eşleşmiyor (/kişiler)", true)
 	}
-	return ad, pay, strings.Join(parcalar, " ")
+	return "", false, ""
 }
 
 func (u *Uygulama) bilinenAdlar() []string {
@@ -593,27 +597,23 @@ func (u *Uygulama) bilinenAdlar() []string {
 	return l
 }
 
-func (u *Uygulama) kisiVarMi(ad string) bool {
-	for _, a := range u.bilinenAdlar() {
-		if sadelestir(a) == sadelestir(ad) {
-			return true
-		}
+// kisiBul: yazılan ad bilinen kişilerden hangisi ("" = kimse ya da hangisi olduğu belli değil).
+func (u *Uygulama) kisiBul(ad string) string {
+	adlar := u.bilinenAdlar()
+	if i := adEsle(adlar, ad); i >= 0 {
+		return adlar[i]
 	}
-	return false
+	return ""
 }
 
-func (u *Uygulama) kisiAdi(ad string) string {
-	for _, a := range u.bilinenAdlar() {
-		if sadelestir(a) == sadelestir(ad) {
-			return a
-		}
-	}
-	return ad
-}
+func (u *Uygulama) kisiAdi(ad string) string { return firstNonEmpty(u.kisiBul(ad), ad) }
 
 func (u *Uygulama) kSeviye(arg string) {
 	ad, pay, kalan := u.kisiArgumani(arg)
-	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(kalan, "%"), "%"))
+	if ad == "" && arg != "" {
+		return
+	}
+	n, err := strconv.Atoi(strings.Trim(kalan, "%"))
 	if ad == "" || err != nil || n < 0 || n > 100 {
 		u.durum("Kullanım: /seviye <kişi> [paylaşım] <0-100>", true)
 		return
@@ -638,7 +638,9 @@ func (u *Uygulama) kSeviye(arg string) {
 func (u *Uygulama) kSustur(arg string) {
 	ad, pay, _ := u.kisiArgumani(arg)
 	if ad == "" {
-		u.durum("Kullanım: /sustur <kişi> [paylaşım]", true)
+		if arg == "" {
+			u.durum("Kullanım: /sustur <kişi> [paylaşım]", true)
+		}
 		return
 	}
 	k := u.ayar.kisi(ad)
@@ -693,8 +695,10 @@ func (u *Uygulama) kPaylas(arg string) {
 		}
 		u.paylasEkran(no)
 	case "ses":
-		aygit := ""
-		if kalan != "" {
+		aygit := u.ayar.Ses.YayinAygit
+		if uygulamaSesiMi(kalan) {
+			aygit = ""
+		} else if kalan != "" {
 			girisler, _, err := u.motor.Aygitlar()
 			if err != nil {
 				u.durum("Ses aygıtları okunamadı: "+err.Error(), true)
@@ -735,8 +739,13 @@ func (u *Uygulama) kPaylas(arg string) {
 			u.yayinDurdur(true)
 		}
 	default:
-		u.durum("Kullanım: /paylaş · /paylaş ekran [no|tümü] · /paylaş ses [aygıt] · /paylaş gizle|göster · /paylaş dur [ekran|ses]", true)
+		u.durum("Kullanım: /paylaş · /paylaş ekran [no|tümü] · /paylaş ses [aygıt|uygulamalar] · /paylaş gizle|göster · /paylaş dur [ekran|ses]", true)
 	}
+}
+
+// uygulamaSesiMi: paylaşılacak ses aygıtı yerine "uygulamalar" ya da "varsayılan" yazıldı.
+func uygulamaSesiMi(s string) bool {
+	return strings.HasPrefix(sadelestir(s), "uygulama") || sadelestir(s) == "varsayilan"
 }
 
 func (u *Uygulama) kEkranlar(string) {
@@ -806,26 +815,21 @@ func (u *Uygulama) kKarar(arg string, kabul bool) {
 		u.durum("Bekleyen giriş isteği yok.", false)
 		return
 	}
-	var sec *istek
-	if arg == "" && len(u.istekler) == 1 {
-		sec = &u.istekler[0]
-	} else {
-		for i := range u.istekler {
-			if sadelestir(u.istekler[i].ad) == sadelestir(strings.TrimPrefix(arg, "@")) || u.istekler[i].id == arg {
-				sec = &u.istekler[i]
-				break
-			}
-		}
+	var adlar []string
+	for _, i := range u.istekler {
+		adlar = append(adlar, i.ad)
 	}
-	if sec == nil {
-		var adlar []string
-		for _, i := range u.istekler {
-			adlar = append(adlar, i.ad)
-		}
+	sec := adEsle(adlar, strings.TrimPrefix(arg, "@"))
+	if arg == "" && len(u.istekler) == 1 {
+		sec = 0
+	} else if sec < 0 {
+		sec = slices.IndexFunc(u.istekler, func(i istek) bool { return i.id == arg })
+	}
+	if sec < 0 {
 		u.durum("Kimin? Bekleyenler: "+strings.Join(adlar, ", "), true)
 		return
 	}
-	id, ad := sec.id, sec.ad
+	id, ad := u.istekler[sec].id, u.istekler[sec].ad
 	u.gonder(map[string]any{"type": "giris-karari", "id": id, "kabul": kabul})
 	u.istekSil(id)
 	if !kabul {
@@ -864,22 +868,39 @@ func (u *Uygulama) kLimit(arg string) {
 	u.gonder(map[string]any{"type": "kisi-limiti", "deger": n})
 }
 
+// temizlikArgumani: "[#kanal] [gün]" (gün başta da olur). Kanalın adında boşluk ve sayı olabilir.
+func (u *Uygulama) temizlikArgumani(arg string) (kanal string, gun int, ok bool) {
+	if arg == "" {
+		return "", 0, true
+	}
+	if n, err := strconv.Atoi(arg); err == nil {
+		return "", n, true
+	}
+	if k := u.kanalTam(arg, "yazi"); k != nil {
+		return k.ID, 0, true
+	}
+	p := strings.Fields(arg)
+	for _, d := range [][2]string{{p[len(p)-1], strings.Join(p[:len(p)-1], " ")}, {p[0], strings.Join(p[1:], " ")}} {
+		if n, err := strconv.Atoi(d[0]); err == nil {
+			if k := u.kanalBul(d[1], "yazi"); k != nil {
+				return k.ID, n, true
+			}
+		}
+	}
+	if k := u.kanalBul(arg, "yazi"); k != nil {
+		return k.ID, 0, true
+	}
+	return "", 0, false
+}
+
 func (u *Uygulama) kTemizle(arg string) {
 	if !u.bagliMi() {
 		return
 	}
-	kanal, gun := "", 0
-	for _, p := range strings.Fields(arg) {
-		if n, err := strconv.Atoi(p); err == nil {
-			gun = n
-			continue
-		}
-		k := u.kanalBul(p, "yazi")
-		if k == nil {
-			u.durum("Böyle bir yazılı kanal yok: "+p, true)
-			return
-		}
-		kanal = k.ID
+	kanal, gun, ok := u.temizlikArgumani(arg)
+	if !ok {
+		u.durum("Böyle bir yazılı kanal yok: "+arg+" (kullanım: /temizle [#kanal] [gün])", true)
+		return
 	}
 	kapsam := "Tüm yazılı kanallardaki"
 	if kanal != "" {
@@ -1068,7 +1089,7 @@ func (u *Uygulama) kAyar(arg string) {
 			u.durum("Yeni kare hızı bir sonraki ekran paylaşımında geçerli.", false)
 		}
 	case "paylasim-aygit", "paylasimaygit":
-		if deger == "" || strings.HasPrefix(sadelestir(deger), "uygulama") || sadelestir(deger) == "varsayilan" {
+		if deger == "" || uygulamaSesiMi(deger) {
 			s.YayinAygit = ""
 		} else {
 			girisler, _, err := u.motor.Aygitlar()
@@ -1180,6 +1201,20 @@ func (u *Uygulama) denemeIstemi() string {
 
 // ---------------------------------------------------------------- Tab tamamlama
 
+// konsolTamamlayicisi: komut bölmesinde baştaki "/" yazılmaz.
+func konsolTamamlayicisi(u *Uygulama) func(string) (string, []string) {
+	return func(girdi string) (string, []string) {
+		if strings.HasPrefix(girdi, "/") {
+			return u.tamamla(girdi)
+		}
+		y, adaylar := u.tamamla("/" + girdi)
+		for i := range adaylar {
+			adaylar[i] = strings.TrimPrefix(adaylar[i], "/")
+		}
+		return strings.TrimPrefix(y, "/"), adaylar
+	}
+}
+
 func (u *Uygulama) tamamla(girdi string) (string, []string) {
 	sonuc := make(chan [2]any, 1)
 	u.calistir(func() {
@@ -1266,6 +1301,7 @@ func (u *Uygulama) tamamlaIc(girdi string) (string, []string) {
 	if i := strings.LastIndex(arg, " "); i >= 0 {
 		son = arg[i+1:]
 	}
+	// Tek bir ad alan komutlar: ad boşluk içerebilir ("/git Film Ge").
 	kanallar := func(tur string) []string {
 		var l []string
 		for _, c := range u.kanallar {
@@ -1277,17 +1313,18 @@ func (u *Uygulama) tamamlaIc(girdi string) (string, []string) {
 	}
 	switch k.adlar[0] {
 	case "git":
-		return tamamlaListe(girdi, son, kanallar("yazi"), false)
+		return tamamlaListe(girdi, arg, kanallar("yazi"), false)
 	case "ses":
-		return tamamlaListe(girdi, son, kanallar("ses"), false)
+		return tamamlaListe(girdi, arg, kanallar("ses"), false)
 	case "temizle":
-		return tamamlaListe(girdi, son, kanallar("yazi"), true)
+		return tamamlaListe(girdi, arg, kanallar("yazi"), true)
 	case "kanal":
-		if !strings.Contains(arg, " ") {
+		alt, kalan, var_ := strings.Cut(arg, " ")
+		if !var_ {
 			return tamamlaListe(girdi, son, []string{"ekle", "sil"}, true)
 		}
-		if strings.HasPrefix(sadelestir(arg), "sil ") {
-			return tamamlaListe(girdi, son, kanallar(""), false)
+		if sadelestir(alt) == "sil" {
+			return tamamlaListe(girdi, kalan, kanallar(""), false)
 		}
 		if strings.HasPrefix(sadelestir(arg), "ekle ") && strings.Count(arg, " ") == 1 {
 			return tamamlaListe(girdi, son, []string{"yazı", "ses"}, true)
@@ -1297,12 +1334,12 @@ func (u *Uygulama) tamamlaIc(girdi string) (string, []string) {
 		for _, i := range u.istekler {
 			l = append(l, i.ad)
 		}
-		return tamamlaListe(girdi, son, l, false)
+		return tamamlaListe(girdi, arg, l, false)
 	case "at", "seviye", "sustur":
-		if !strings.Contains(arg, " ") {
-			return tamamlaListe(girdi, son, u.bilinenAdlar(), true)
+		if y, l := tamamlaListe(girdi, arg, u.bilinenAdlar(), true); y != girdi || l != nil {
+			return y, l
 		}
-		if k.adlar[0] != "at" {
+		if k.adlar[0] != "at" && strings.Contains(arg, " ") {
 			return tamamlaListe(girdi, son, []string{"paylaşım"}, true)
 		}
 	case "paylaş":
@@ -1330,17 +1367,45 @@ func (u *Uygulama) tamamlaIc(girdi string) (string, []string) {
 		for _, id := range u.dosyalar.numaralar {
 			l = append(l, u.dosyalar.bilgiler[id].Ad)
 		}
-		return tamamlaListe(girdi, son, l, false)
+		return tamamlaListe(girdi, arg, l, false)
 	case "dosya":
-		return yolTamamla(girdi, son)
+		return yolTamamla(girdi, arg)
 	}
 	return girdi, nil
 }
 
-// yolTamamla: dosya yolu (boşluklar kaçışlı).
-func yolTamamla(girdi, son string) (string, []string) {
-	ham := strings.ReplaceAll(son, `\ `, " ")
-	acik := yolAc(ham)
+var yolKacisi = strings.NewReplacer(`\`, `\\`, " ", `\ `, "'", `\'`, `"`, `\"`)
+
+// yolTamamla: yazılan yolların sonuncusu (yollariAyir'ın okuduğu gibi: boşluk ve tırnak kaçışlı).
+func yolTamamla(girdi, yollar string) (string, []string) {
+	// Son yolun başı: tırnak dışındaki, kaçışsız son boşluktan sonrası.
+	bas0, tirnak := 0, ""
+	for i := 0; i < len(yollar); i++ {
+		switch h := yollar[i : i+1]; {
+		case h == `\` && tirnak != "'":
+			i++
+		case h == tirnak:
+			tirnak = ""
+		case tirnak == "" && (h == "'" || h == `"`):
+			tirnak = h
+		case tirnak == "" && h == " ":
+			bas0 = i + 1
+		}
+	}
+	yaz := yolKacisi.Replace
+	if tirnak != "" {
+		yaz = func(s string) string { return s }
+	}
+	son := yollar[bas0:]
+	acik := son
+	if l := yollariAyir(son); len(l) > 0 {
+		acik = l[0]
+	}
+	if strings.HasPrefix(acik, "~/") {
+		if ev, err := os.UserHomeDir(); err == nil {
+			acik = ev + acik[1:]
+		}
+	}
 	klasor, bas := filepath.Split(acik)
 	if klasor == "" {
 		klasor = "."
@@ -1367,18 +1432,15 @@ func yolTamamla(girdi, son string) (string, []string) {
 		return girdi, nil
 	}
 	sort.Strings(adaylar)
-	kacir := func(s string) string { return strings.ReplaceAll(s, " ", `\ `) }
-	onEk := girdi[:len(girdi)-len(son)]
-	klasorYazi := son[:len(son)-len(kacir(bas))]
+	onEk := girdi[:len(girdi)-len(son)] + son[:strings.LastIndex(son, "/")+1]
 	if len(adaylar) == 1 {
 		ek := ""
 		if !strings.HasSuffix(adaylar[0], "/") {
-			ek = " "
+			ek = tirnak + " "
 		}
-		return onEk + klasorYazi + kacir(adaylar[0]) + ek, nil
+		return onEk + yaz(adaylar[0]) + ek, nil
 	}
-	o := ortakBas(adaylar)
-	return onEk + klasorYazi + kacir(o), adaylar
+	return onEk + yaz(ortakBas(adaylar)), adaylar
 }
 
 // durumJSON: makinece okunur durum (denemeler için): "DURUM {...}".

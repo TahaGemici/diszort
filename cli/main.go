@@ -128,7 +128,7 @@ func main() {
 		}
 	}
 	if bolmede() {
-		tmuxKapat()
+		tmuxKapat(ayarDosyasi)
 	}
 	if err != nil {
 		os.Exit(1)
@@ -163,7 +163,8 @@ func calistir(argv []string, ayarDosyasi string, betik bool) error {
 		}
 		dinleyici = nil
 	}
-	sunucu, anahtar := ayar.Sunucu, ""
+	onceki, _, _ := adresDuzelt(ayar.Sunucu)
+	sunucu, anahtar := onceki, ""
 	if adresArg != "" {
 		k, an, ok := adresDuzelt(adresArg)
 		if !ok {
@@ -186,8 +187,7 @@ func calistir(argv []string, ayarDosyasi string, betik bool) error {
 		}
 		sunucu, anahtar = k, an
 	}
-	k, _, _ := adresDuzelt(ayar.Sunucu)
-	if k != sunucu {
+	if onceki != sunucu {
 		// Başka bir sunucu: eski sunucunun anahtarı ve kişileri taşınmaz.
 		ayar.Anahtar, ayar.Ad, ayar.Kanal, ayar.Paylasilanlar = "", "", "", nil
 	}
@@ -350,8 +350,9 @@ func acilistaGuncelle(ayar *Ayar) {
 
 func urlCoz(s string) (*url.URL, error) { return url.Parse(s) }
 
+// urlAc: %20 gibi kaçışlar ("+" olduğu gibi kalır: dosya adında ve anahtarda boşluk demek değildir).
 func urlAc(s string) string {
-	if v, err := url.QueryUnescape(s); err == nil {
+	if v, err := url.PathUnescape(s); err == nil {
 		return v
 	}
 	return s

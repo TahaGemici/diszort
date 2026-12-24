@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"strings"
 	"time"
@@ -22,6 +23,8 @@ type tusAlici struct {
 	Yapistir func(s string)
 	Bitti    func() // girdi kapandı
 }
+
+const yapistirmaSonu = "\x1b[201~"
 
 // tuslariOku: r kapanana kadar okur (kendi goroutine'inde çağrılır).
 func tuslariOku(r io.Reader, a tusAlici) {
@@ -72,16 +75,17 @@ func tuslariOku(r io.Reader, a tusAlici) {
 		}
 		for len(tampon) > 0 {
 			if yapistir {
-				i := strings.Index(string(tampon), "\x1b[201~")
+				// Bitiş işareti iki okumaya bölünmüş olabilir: önceki parçanın sonuyla birlikte aranır.
+				bas := max(0, len(yapisan)-len(yapistirmaSonu)+1)
+				yapisan = append(yapisan, tampon...)
+				tampon = nil
+				i := bytes.Index(yapisan[bas:], []byte(yapistirmaSonu))
 				if i < 0 {
-					yapisan = append(yapisan, tampon...)
-					tampon = nil
 					break
 				}
-				yapisan = append(yapisan, tampon[:i]...)
-				tampon = tampon[i+6:]
+				tampon = append(tampon, yapisan[bas+i+len(yapistirmaSonu):]...)
 				yapistir = false
-				s := strings.ReplaceAll(strings.ReplaceAll(string(yapisan), "\r\n", "\n"), "\r", "\n")
+				s := strings.ReplaceAll(strings.ReplaceAll(string(yapisan[:bas+i]), "\r\n", "\n"), "\r", "\n")
 				yapisan = nil
 				if a.Yapistir != nil {
 					a.Yapistir(s)

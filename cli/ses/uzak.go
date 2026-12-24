@@ -23,6 +23,7 @@ type UzakSes struct {
 	cerceve   int
 	enYeni    uint32
 	enYeniVar bool
+	tsUzun    int64 // son paketin zaman damgası, 64 bite açılmış
 	sonGelis  float64
 	ilkGelis  float64
 	ardisik   int
@@ -104,16 +105,28 @@ func (u *UzakSes) PaketGeldi(ts uint32, yuk []byte, red bool, opusPT uint8) {
 	u.ekle(ts, yuk, simdi, true)
 }
 
+// tsAtlama: zaman damgası bu kadar (10 sn) atladıysa akış baştan başlamıştır (ya da uzun süre durmuştur).
+const tsAtlama = 10 * 48000
+
 func (u *UzakSes) ekle(ts uint32, veri []byte, simdi float64, birincil bool) {
+	if f := int32(ts - u.enYeni); u.enYeniVar && (f > tsAtlama || f < -tsAtlama) {
+		clear(u.paket)
+		u.basladi, u.enYeniVar = false, false
+		for i := range u.gecis {
+			u.gecis[i] = math.NaN()
+		}
+	}
+	if !u.basladi && len(u.paket) == 0 {
+		u.ilkGelis = simdi
+	}
 	if birincil {
 		u.alinan++
 		u.sonGelis = simdi
-		// Geliş gecikmesi (göreli): titreşim ölçümü.
-		u.gecis[u.gecisI] = simdi - float64(ts)/48
+		// Geliş gecikmesi (göreli): titreşim ölçümü. Zaman damgası 32 bittir ve rastgele bir yerden başlar:
+		// görüşmenin ortasında sıfırdan geçebilir, o an gecikme sanılmasın.
+		u.tsUzun += int64(int32(ts - uint32(u.tsUzun)))
+		u.gecis[u.gecisI] = simdi - float64(u.tsUzun)/48
 		u.gecisI = (u.gecisI + 1) % len(u.gecis)
-		if !u.basladi && len(u.paket) == 0 {
-			u.ilkGelis = simdi
-		}
 	}
 	if u.basladi && once(ts, u.oynat) {
 		if birincil {

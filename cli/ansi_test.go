@@ -131,6 +131,33 @@ func TestTuslariOku(t *testing.T) {
 	}
 }
 
+// Yapıştırmanın bitiş işareti iki okumaya bölünebilir (uzun metin, ssh): klavye kilitlenmemeli.
+func TestYapistirmaBolununce(t *testing.T) {
+	for i := 1; i < len(yapistirmaSonu); i++ {
+		r, w := io.Pipe()
+		gelen := make(chan string, 8)
+		go tuslariOku(r, tusAlici{
+			Tus:      func(ad string) { gelen <- "tuş " + ad },
+			Harf:     func(r rune) { gelen <- "harf " + string(r) },
+			Yapistir: func(s string) { gelen <- "yapıştır " + s },
+		})
+		w.Write([]byte("\x1b[200~uzun\rmetin" + yapistirmaSonu[:i]))
+		time.Sleep(5 * time.Millisecond)
+		w.Write([]byte(yapistirmaSonu[i:] + "x\x03"))
+		for _, beklenen := range []string{"yapıştır uzun\nmetin", "harf x", "tuş ctrl+c"} {
+			select {
+			case g := <-gelen:
+				if g != beklenen {
+					t.Fatalf("%d. bayttan bölününce: %q, beklenen %q", i, g, beklenen)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%d. bayttan bölününce klavye kilitlendi (%q beklenirken)", i, beklenen)
+			}
+		}
+		w.Close()
+	}
+}
+
 func TestDuzenle(t *testing.T) {
 	g, i := []rune("merhaba dünya"), 13
 	g, i, _ = duzenle(g, i, "ctrl+w")

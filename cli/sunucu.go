@@ -31,7 +31,9 @@ func yeniSoket(c *websocket.Conn) *soket {
 		for {
 			select {
 			case v := <-s.gid:
-				if err := s.yaz(v); err != nil {
+				if yazildi, ok := v.(chan struct{}); ok { // bosalt
+					close(yazildi)
+				} else if err := s.yaz(v); err != nil {
 					s.kapat()
 					return
 				}
@@ -69,6 +71,17 @@ func (s *soket) kapat() {
 	}
 }
 
+// bosalt: sıradakiler yazılana kadar bekle (en çok sure kadar).
+func (s *soket) bosalt(sure time.Duration) {
+	yazildi := make(chan struct{})
+	s.sirala(yazildi)
+	select {
+	case <-yazildi:
+	case <-s.bitti:
+	case <-time.After(sure):
+	}
+}
+
 func (u *Uygulama) wsAdresi() string {
 	a := u.ayar.Sunucu
 	if strings.HasPrefix(a, "https://") {
@@ -87,6 +100,8 @@ func (u *Uygulama) baglan() {
 		u.ws = nil
 	}
 	u.durduruldu = false
+	u.baglanma++
+	bu := u.baglanma
 	adres := u.wsAdresi()
 	koken := u.ayar.Sunucu
 	go func() {
@@ -96,13 +111,16 @@ func (u *Uygulama) baglan() {
 		baslik.Set("User-Agent", "Diszort-CLI/"+surum)
 		c, _, err := d.Dial(adres, baslik)
 		u.calistir(func() {
+			if bu != u.baglanma || u.durduruldu {
+				// Bu arada yeni bir denemeye başlandı ya da vazgeçildi.
+				if err == nil {
+					c.Close()
+				}
+				return
+			}
 			if err != nil {
 				u.gunluk("bağlanılamadı: " + err.Error())
 				u.baglantiKoptu()
-				return
-			}
-			if u.durduruldu {
-				c.Close()
 				return
 			}
 			c.SetReadLimit(1 << 20)
