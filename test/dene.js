@@ -679,14 +679,13 @@ async function turnAl(port, kullanici, sifre) {
 		b.topla();
 		a.yolla({ type: 'dosya-paylas', kanal: YAZI_KANAL, id, ad, boyut, tur: 'application/zip' });
 		const m = await b.bekle((x) => x.type === 'yazi' && x.mesaj.dosya && x.mesaj.dosya.id === id);
+		// Paylaşan bağlıyken dosya "sunuluyor" görünür; bu, iletisi geldiğinde bilinir (hemen indirilebilsin).
+		assert.ok(b.topla().some((x) => x.type === 'dosya-durum' && x.sunulan.includes(id)), 'sunulduğu iletisinden önce duyurulmalı');
 		assert.equal(m.kanal, YAZI_KANAL);
 		assert.equal(m.mesaj.ad, 'p2p-a-' + kimlik, 'paylaşan adı sunucudan gelir');
 		assert.equal(m.mesaj.dosya.ad, ad);
 		assert.equal(m.mesaj.dosya.boyut, boyut, 'boyut sınırı yok');
 		assert.equal(m.mesaj.dosya.tur, 'application/zip');
-		// Paylaşan bağlıyken dosya "sunuluyor" görünür.
-		const durum = await b.bekle((x) => x.type === 'dosya-durum' && x.sunulan.includes(id));
-		assert.ok(durum.sunulan.includes(id));
 		// Geçmişten okununca da kaydı gelir.
 		b.yolla({ type: 'gecmis', kanal: YAZI_KANAL });
 		const g = await b.bekle('gecmis');

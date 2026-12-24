@@ -706,7 +706,7 @@ function adSahibi(ad) {
 // kişi "kapıyı çalar": içerideki herkese sorulur, biri kabul ederse o kişiye özel yeni bir anahtar
 // üretilir (istemci localStorage'ında saklar). Reddedilirse ya da kimse içeride değilse giremez.
 
-const bekleyenler = new Map(); // istek id -> { ad, ip, zaman, ws, kimlik }
+const bekleyenler = new Map(); // istek id -> { ad, ip, zaman, ws, kimlik, kayitli }
 const kapiDenemeleri = new Map(); // ip -> { bas, adet } (dakikalık giriş denemesi sayacı)
 const KAPI_PENCERE_MS = 60000;
 const beklemeSuresi = 120000; // 2 dakika içinde karar verilmezse düşer
@@ -728,6 +728,12 @@ function oturumAc(ws, ad, kimlik, anahtar, sesDevam) {
 	// Aynı adla açık başka bir bağlantı varsa (sekme yenilendi / yeniden onaylandı) onu düşür.
 	const eski = adSahibi(ad);
 	if (eski && eski !== ws) eskiOturumuKapat(eski, kimlik);
+	// Bu bağlantı içeride başka bir adlaydı: o ad çıkar. Sesli kanaldaki yeri askıda da tutulmaz, dönecek
+	// kimse yok.
+	if (ws.ad && ws.ad !== ad) {
+		sesCikar(ws);
+		ayril(ws);
+	}
 	ws.ad = ad;
 	ws.kimlik = kimlik || '';
 	if (ws.sayaclar) delete ws.sayaclar.yazi;
@@ -762,7 +768,7 @@ function oturumAc(ws, ad, kimlik, anahtar, sesDevam) {
 	});
 	// Bu kişi bağlı değilken kapıyı çalanlar da ona sorulsun (yeni gelen ya da bağlantısı kopup dönen).
 	for (const [id, b] of bekleyenler) {
-		if (b.ws !== ws && !b.karar) gonder(ws, { type: 'giris-istegi', id, ad: b.ad, kayitli: !!b.kayitli });
+		if (b.ws !== ws) gonder(ws, { type: 'giris-istegi', id, ad: b.ad, kayitli: b.kayitli });
 	}
 	durumYayinla();
 }
@@ -853,10 +859,13 @@ function girisYap(ws, m) {
 		// Aynı anahtar başka bir bağlantıda açıksa son giren kazanır (oturumAc eskisini kapatır).
 		// Bir anahtar tek cihaza aittir (yeni cihaz onaylanınca anahtar değişir); ikinci bağlantı
 		// ya aynı cihazın başka sekmesidir ya da ağ değişince kopmuş eski bağlantının yerine gelendir.
-		if (ws.ad && ws.ad !== kisi.ad) ayril(ws);
 		oturumAc(ws, kisi.ad, kimlik, anahtar, sesDevam);
 		console.log(`[giriş] ${kisi.ad} anahtarıyla girdi`);
-		db.kisiSonGiris(kisi.ad);
+		try {
+			db.kisiSonGiris(kisi.ad);
+		} catch (e) {
+			console.error('[beyaz liste] son giriş zamanı yazılamadı:', e.message); // girişe engel değil
+		}
 		return;
 	}
 
@@ -1119,14 +1128,15 @@ function sunulanListesi() {
 	return [...hepsi];
 }
 
-// Sunulan dosyalar değişti: herkese duyur (art arda değişiklikler tek yayında birleşir).
 let sunulanZamanlayici = null;
+function sunulanlariYayinla() {
+	clearTimeout(sunulanZamanlayici);
+	sunulanZamanlayici = null;
+	herkes({ type: 'dosya-durum', sunulan: sunulanListesi() });
+}
+// Sunulan dosyalar değişti: herkese duyur (art arda değişiklikler tek yayında birleşir).
 function sunulanDegisti() {
-	if (sunulanZamanlayici) return;
-	sunulanZamanlayici = setTimeout(() => {
-		sunulanZamanlayici = null;
-		herkes({ type: 'dosya-durum', sunulan: sunulanListesi() });
-	}, 30);
+	if (!sunulanZamanlayici) sunulanZamanlayici = setTimeout(sunulanlariYayinla, 30);
 }
 
 function dosyaPaylas(ws, m) {
@@ -1149,8 +1159,8 @@ function dosyaPaylas(ws, m) {
 		return red('Dosya paylaşılamadı; tekrar dene.');
 	}
 	if (ws.sunulan.size < EN_FAZLA_SUNULAN) ws.sunulan.add(id);
+	sunulanlariYayinla(); // iletisinden önce: yeni dosya "çevrimdışı" sanılmasın, hemen indirilebilsin
 	herkes({ type: 'yazi', kanal, mesaj });
-	sunulanDegisti();
 	console.log(`[dosya] ${ws.ad} → ${kanal}: ${dosyaAd} (${boyut} bayt, P2P)`);
 }
 

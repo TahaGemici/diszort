@@ -725,6 +725,37 @@ func TestCiftBaglanma(t *testing.T) {
 	}
 }
 
+// Giriş yanıtı ya da kapıdaki karar beklenirken bağlantı ölürse (hiçbir şey gelmez) yoklanır, yeniden
+// bağlanılır; TCP bunu dakikalarca fark etmeyebilir.
+func TestGirmedenOlenBaglanti(t *testing.T) {
+	eski := canlilikYaniti
+	canlilikYaniti = 50 * time.Millisecond
+	t.Cleanup(func() { canlilikYaniti = eski })
+	s := sahteSunucuAc(t)
+	u := denemeUygulamasi(t)
+	u.ayar.Sunucu = s.adres
+	u.bagli, u.oturumVardi = false, false
+	u.baglan()
+	s.bekle(t, u, "giris")
+	u.canlilikDenetle()
+	if u.canlilik != nil {
+		t.Fatal("yeni açılan bağlantı hemen yoklandı")
+	}
+	u.sonSunucu = time.Now().Add(-26 * time.Second)
+	u.canlilikDenetle()
+	s.bekle(t, u, "ping")
+	donene(t, u, "yeniden bağlanma", func() bool { n, _ := s.sayilar(); return n == 2 })
+
+	// Kapıda beklerken: istek düşmüştür, ad yeniden sorulur.
+	s.bekle(t, u, "giris")
+	s.yolla(t, 1, `{"type":"bekleniyor","ad":"taha"}`)
+	donene(t, u, "kapıda", func() bool { return u.bekleyenIstek })
+	u.sonSunucu = time.Now().Add(-26 * time.Second)
+	u.canlilikDenetle()
+	s.bekle(t, u, "ping")
+	donene(t, u, "istek düştü", func() bool { return !u.bekleyenIstek && u.ws == nil && u.ekran.soru != nil })
+}
+
 // Kanala girerken vazgeçilir (/ses, hemen ardından /ayrıl): sunucunun yanıtı sonra gelirse girilmez.
 func TestVazgecilenKanal(t *testing.T) {
 	t.Setenv("PULSE_SERVER", "unix:/olmayan")

@@ -96,7 +96,53 @@ function gir(s) {
 	});
 }
 
+// Açık kalan bağlantı: gelen iletileri biriktirir.
+function baglan(s) {
+	const ws = new WebSocket(s.adres.replace('http', 'ws') + '/rtc');
+	const b = { gelen: [], yolla: (m) => ws.send(JSON.stringify(m)), kapat: () => ws.close() };
+	ws.onmessage = (e) => b.gelen.push(JSON.parse(e.data));
+	b.acildi = new Promise((coz, red) => ((ws.onopen = coz), (ws.onerror = () => red(new Error('WebSocket açılamadı')))));
+	b.bekle = (tur, uyan = () => true) => kosul(`${tur} geldi`, () => b.gelen.find((m) => m.type === tur && uyan(m)));
+	return b;
+}
+
 const DENEMELER = {
+	'içerideyken başka bir adla kapıyı çalıp kabul edilenin eski adı sesli kanalda kalmaz': async () => {
+		const s = sunucuAc('ad-degisen', { ortam: { GIRIS_ARALIK_MS: '0', SES_ASKI_MS: '0' } });
+		await s.acildi();
+		const b = baglan(s);
+		await b.acildi;
+		b.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR });
+		await b.bekle('hazir');
+		b.yolla({ type: 'ses-gir', kanal: 'sesli-sohbet' });
+		await b.bekle('ses-girdi');
+		b.yolla({ type: 'giris', id: 'a', ad: 'mehmet' });
+		b.yolla({ type: 'giris-karari', id: (await b.bekle('giris-istegi')).id, kabul: true });
+		await b.bekle('hazir', (m) => m.ad === 'mehmet');
+		assert.equal((await s.saglik()).kisi, 0, 'sesli kanalda hayalet kaldı');
+		b.kapat();
+		s.surec.kill('SIGTERM');
+		await s.bitti;
+	},
+
+	'son giriş zamanı yazılamasa da (disk dolu) girene hata gösterilmez': async () => {
+		const dolu = path.join(GECICI, 'dolu.js');
+		fs.writeFileSync(dolu, 'const { DatabaseSync } = require("node:sqlite"); const asil = DatabaseSync.prototype.prepare; DatabaseSync.prototype.prepare = function (sql) { if (/^UPDATE kisi SET son_giris/.test(sql)) throw new Error("database or disk is full"); return asil.call(this, sql); };');
+		const s = sunucuAc('dolu-disk', { bayraklar: ['--require', dolu] });
+		await s.acildi();
+		const b = baglan(s);
+		await b.acildi;
+		b.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR });
+		b.yolla({ type: 'ping' });
+		await b.bekle('pong');
+		assert.deepEqual(b.gelen.filter((m) => m.type === 'hata'), []);
+		assert.ok(b.gelen.some((m) => m.type === 'hazir'));
+		assert.match(s.gunluk, /disk is full/);
+		b.kapat();
+		s.surec.kill('SIGTERM');
+		await s.bitti;
+	},
+
 	'saat 1 saat geri alınınca giriş kilitlenmez': async () => {
 		const kaydir = path.join(GECICI, 'saat.js');
 		fs.writeFileSync(kaydir, 'const asil = Date.now; let kayma = 0; Date.now = () => asil() + kayma; process.on("SIGUSR2", () => { kayma = -3600000; console.log("saat kaydı"); });');

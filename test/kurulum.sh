@@ -128,6 +128,16 @@ if [ -n "$DOCKER" ]; then
 	denetle "geçiş: konteynere dokunulmadı" esit "$(docker inspect -f '{{.State.StartedAt}}' diszort)" "$BASLADI"
 
 	yayinla v26.12.02-bbbbbbb
+	mkdir "$T/kesen"
+	printf '#!/bin/sh\n%s "$@" || exit\n[ "$1" != stop ] || kill -KILL $PPID\n' "$(command -v docker)" >"$T/kesen/docker"
+	chmod +x "$T/kesen/docker"
+	(PATH="$T/kesen:$PATH" && kur >/dev/null 2>&1) || true
+	denetle "geçiş: konteyner durunca elektrik kesilirse yeni hizmet açılışta çalışır" esit \
+		"$(docker inspect -f '{{.State.Running}}' diszort) $(systemctl is-enabled diszort) $(cat /opt/diszort/simdi/SURUM)" "false enabled v26.12.02-bbbbbbb"
+	systemctl disable diszort 2>/dev/null
+	docker start diszort >/dev/null
+	calisiyor v26.11.25-0000000
+
 	CIKTI=$(eski_guncelleyici) || CIKTI="hata verdi: $CIKTI"
 	denetle "geçiş: Docker kapatıldı" iceriyor "$CIKTI" "Docker kapatıldı"
 	denetle "geçiş: makine açılınca da açılmaz" esit "$(systemctl is-active docker) $(systemctl is-enabled docker.service docker.socket | tr '\n' ' ')" "inactive disabled disabled "
@@ -171,6 +181,7 @@ denetle "root'un geri koyduğu verilerle açılır" calisiyor v26.12.02-bbbbbbb
 
 # ---------------------------------------------------------------- güncelleme
 
+mkdir /opt/diszort/yabanci # bizim olmayan klasöre dokunulmamalı
 echo OTOMATIK_GUNCELLEME=0 >>"$VERI/.env"
 denetle "OTOMATIK_GUNCELLEME=0 iken güncellenmez" iceriyor "$(guncelleyici)" "otomatik güncelleme kapalı"
 sed -i '/^OTOMATIK_GUNCELLEME=/d' "$VERI/.env"
@@ -187,12 +198,14 @@ PID=$(pid)
 denetle "açılmayan sürüm bir daha denenmez" iceriyor "$(guncelleyici)" "açılmamıştı"
 yayinla v26.12.04-ddddddd ozetsiz
 denetle "özeti tutmayan paket kurulmaz" iceriyor "$(guncelleyici)" "özeti tutmuyor"
+echo v26.12.04-ddddddd >/opt/diszort/acilmayan
+denetle "açılmayan sürüm elle yeniden denenebilir (systemd'nin açtığı kabukta da)" iceriyor "$(INVOCATION_ID=1 kur)" "özeti tutmuyor"
 denetle "bu arada hizmet yeniden başlamadı" esit "$(pid)" "$PID"
 
 yayinla v26.12.04-eeeeeee
 denetle "otomatik güncelleme (aynı gün, başka commit)" iceriyor "$(guncelleyici)" "güncelleniyor: v26.12.02-bbbbbbb -> v26.12.04-eeeeeee"
 denetle "yeni sürüm çalışıyor, mesaj duruyor" esit "$(surum) $(sayi mesaj)" "v26.12.04-eeeeeee 1"
-denetle "yalnızca çalışan sürüm kaldı" esit "$(find /opt/diszort -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" "guncelle simdi v26.12.04-eeeeeee "
+denetle "sürümlerden yalnızca çalışan kaldı" esit "$(find /opt/diszort -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" "guncelle simdi v26.12.04-eeeeeee yabanci "
 PID=$(pid)
 guncelleyici >/dev/null
 denetle "yeni sürüm yokken dokunulmaz" esit "$(pid)" "$PID"
@@ -203,7 +216,8 @@ CIKTI=$(kur -s v26.11.25) || true
 denetle "Docker'lı eski sürüme dönülemeyeceği söylenir" iceriyor "$CIKTI" "Docker'lı eski bir sürüm"
 kur -s v26.12.02 >/dev/null
 denetle "belirli bir sürüme dönülür, otomatik güncelleme kapanır" esit "$(surum) $(systemctl is-active diszort-guncelle.timer) $(systemctl is-enabled diszort-guncelle.timer)" "v26.12.02-bbbbbbb inactive disabled"
-MAX_KULLANICI=9 kur >/dev/null
+# http_proxy tanımlı makinede de: sağlık sorusu vekile gitmemeli (9. kapıda kimse yok).
+MAX_KULLANICI=9 http_proxy=http://127.0.0.1:9 no_proxy=localhost DISZORT_YAYIN="http://localhost:$PORT" kur >/dev/null || true
 denetle "argümansız çalıştırınca son sürüm ve otomatik güncelleme" esit "$(surum) $(systemctl is-active diszort-guncelle.timer)" "v26.12.04-eeeeeee active"
 denetle "ayarlar korunur, ortamda verilen yazılır" esit "$(grep -c '^ILK_ANAHTAR=' "$VERI/.env") $(grep '^MAX_KULLANICI=' "$VERI/.env")" "1 MAX_KULLANICI=9"
 

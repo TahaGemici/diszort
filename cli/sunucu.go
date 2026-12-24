@@ -209,15 +209,18 @@ func (u *Uygulama) yenidenBaglanmayiPlanla(bekle time.Duration) {
 	})
 }
 
-// canlilikDenetle: sunucudan uzun süre ses çıkmadıysa yokla; yanıt gelmezse bağlantı ölüdür.
+var canlilikYaniti = 10 * time.Second // yoklamanın yanıtına tanınan süre
+
+// canlilikDenetle: sunucudan uzun süre ses çıkmadıysa yokla; yanıt gelmezse bağlantı ölüdür. Girişin
+// yanıtı ve kapıdaki karar beklenirken de: o sırada kopan bağlantıyı TCP dakikalarca fark etmeyebilir.
 func (u *Uygulama) canlilikDenetle() {
-	if !u.bagli || u.ws == nil || u.canlilik != nil || time.Since(u.sonSunucu) < 25*time.Second {
+	if u.ws == nil || u.canlilik != nil || time.Since(u.sonSunucu) < 25*time.Second {
 		return
 	}
 	s := u.ws
 	bas := time.Now()
-	u.gonder(map[string]any{"type": "ping"})
-	u.canlilik = u.sonra(10*time.Second, func() {
+	s.sirala(map[string]any{"type": "ping"})
+	u.canlilik = u.sonra(canlilikYaniti, func() {
 		u.canlilik = nil
 		if u.ws != s || u.sonSunucu.After(bas) {
 			return

@@ -55,7 +55,7 @@ saglik() {
 	ADRES=$(ayar HOST)
 	case "$ADRES" in '' | 0.0.0.0 | ::) ADRES=127.0.0.1 ;; *:*) ADRES="[$ADRES]" ;; esac
 	PORT=$(ayar PORT)
-	curl -fsS --max-time 5 "http://$ADRES:${PORT:-8080}/saglik" 2>/dev/null
+	curl -fsS --noproxy '*' --max-time 5 "http://$ADRES:${PORT:-8080}/saglik" 2>/dev/null
 }
 
 # ---------------------------------------------------------------- hazırlık: coturn, ayarlar
@@ -88,7 +88,7 @@ ipv4mu() {
 # dis_ip_ayarla: TURN'ün duyuracağı dış IPv4. GCP'de sunucu kendisi bulur; IP ağ kartındaysa zaten bilir.
 # Başka bir NAT'ın arkasındaysa (AWS, Oracle, ev modemi) öğrenemez: .env'e yazılır.
 dis_ip_ayarla() {
-	IP=$(curl -fsS --max-time 2 -H 'Metadata-Flavor: Google' \
+	IP=$(curl -fsS --noproxy '*' --max-time 2 -H 'Metadata-Flavor: Google' \
 		http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip 2>/dev/null) || IP=
 	if ipv4mu "$IP"; then
 		echo "  dış IP: $IP (kendiliğinden izlenir)"
@@ -242,11 +242,13 @@ otomatik_olur_mu() {
 	echo "güncelleniyor: ${SIMDIKI:-?} -> $YAPI"
 }
 
-# baslat: $1 sürümünü çalıştırır, sağlıklı yanıt verene kadar bekler (en çok 30 sn).
+# baslat: $1 sürümünü çalıştırır, sağlıklı yanıt verene kadar bekler (en çok 30 sn). Eski konteyner, hizmet
+# açılışa eklendikten sonra durdurulur: tam o sırada elektrik kesilse de makine açılınca biri çalışır.
 baslat() {
 	ln -sfn "$1" "$PROGRAM/simdi"
 	systemctl daemon-reload
 	systemctl enable "$AD.service" >/dev/null 2>&1 || true
+	[ -z "$KONTEYNER" ] || docker stop -t 15 "$AD" >/dev/null 2>&1 || true
 	systemctl restart "$AD.service" || true
 	i=0
 	while [ "$i" -lt 30 ]; do
@@ -306,7 +308,7 @@ dockeri_birak() {
 	DOCKER_BILGI="eski konteyner silindi; Docker açık kaldı (başka işler için kullanılıyor)"
 	[ -z "$(docker ps -aq)" ] && [ "$(docker info -f '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = inactive ] || return 0
 	DURACAK="docker.socket docker.service"
-	[ -n "$(ctr namespaces list -q 2>/dev/null | grep -vx moby)" ] || DURACAK="$DURACAK containerd.service"
+	ctr namespaces list -q 2>/dev/null | grep -qvx moby || DURACAK="$DURACAK containerd.service"
 	for HIZMETI in $DURACAK; do
 		systemctl disable --now "$HIZMETI" >/dev/null 2>&1 || true # tek tek: biri yoksa öbürleri atlanmasın
 	done
@@ -373,9 +375,9 @@ main() {
 		OZET=$(alan "$BILGI" "$PAKET_ADI")
 		[ "$YAPI" != - ] || hata "sürüm bilgisi anlaşılamadı: $INDIR/surum.json"
 		[ -n "$OZET" ] || hata "$YAPI Docker'lı eski bir sürüm; bu betikle kurulamaz."
-		# Kendiliğinden çalışırken (systemd: INVOCATION_ID; Docker'lı eski güncelleyici de böyle çalıştırır)
-		# açılmadığı bilinen sürüm için hizmet saatte bir yeniden durdurulmasın.
-		if [ -n "${INVOCATION_ID:-}" ] && [ "$(cat "$PROGRAM/acilmayan" 2>/dev/null)" = "$YAPI" ]; then
+		# Kendiliğinden çalışırken açılmadığı bilinen sürüm için hizmet saatte bir yeniden durdurulmasın.
+		# (Docker'lı eski güncelleyici betiği argümansız çalıştırır; systemd'nin INVOCATION_ID'sinden tanınır.)
+		if [ -n "$OTOMATIK${KONTEYNER:+${INVOCATION_ID:-}}" ] && [ "$(cat "$PROGRAM/acilmayan" 2>/dev/null)" = "$YAPI" ]; then
 			echo "$YAPI bu sunucuda açılmamıştı; bir sonraki sürüm bekleniyor"
 			exit 0
 		fi
@@ -405,7 +407,6 @@ main() {
 	rm -rf "${PROGRAM:?}/$YAPI"
 	mv "$GECICI/diszort" "$PROGRAM/$YAPI"
 	BASLANGIC=$(date +%s)
-	[ -z "$KONTEYNER" ] || docker stop -t 15 "$AD" >/dev/null
 	baslat "$YAPI" || geri_al
 
 	# 4) Çalışıyor: otomatik güncellemeyi ayarla, eskileri kaldır
@@ -424,7 +425,7 @@ main() {
 		fi
 	fi
 	rm -f "$PROGRAM/acilmayan"
-	find "$PROGRAM" -mindepth 1 -maxdepth 1 -type d ! -name "$YAPI" -exec rm -rf {} +
+	find "$PROGRAM" -mindepth 1 -maxdepth 1 -type d \( -name 'v*-*' -o -name 'yerel-*' -o -name '.gecici.*' \) ! -name "$YAPI" -exec rm -rf {} +
 	DOCKER_BILGI=
 	[ -z "$KONTEYNER" ] || dockeri_birak
 
