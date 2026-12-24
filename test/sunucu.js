@@ -31,7 +31,12 @@ async function kosul(aciklama, fn, ms = 10000) {
 
 const acikSunucular = new Set();
 process.on('exit', () => {
-	for (const s of acikSunucular) s.surec.kill('SIGKILL');
+	for (const s of acikSunucular) {
+		try {
+			process.kill(s.coturn(), 'SIGKILL'); // sunucu öldürülünce yetim kalırdı
+		} catch {}
+		s.surec.kill('SIGKILL');
+	}
 	fs.rmSync(GECICI, { recursive: true, force: true });
 });
 
