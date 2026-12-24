@@ -9,7 +9,7 @@
 //   - coturn'ü (STUN/TURN) başlatıp izler ve içeridekilere geçici TURN şifresi verir.
 //
 // Yalnızca yazılı kanallar diske yazılır; ses/görüntü ve dosyaların içeriği sunucuya hiç gelmez.
-// Ayarlar .env'den okunur (sunucuda /var/lib/chat/.env, konteynerde /veri/.env); hepsi isteğe bağlı.
+// Ayarlar .env'den okunur (sunucuda /var/lib/chat/.env); hepsi isteğe bağlı.
 // Kendi bilgisayarında:  npm install && node sunucu/sunucu.js   ->  http://127.0.0.1:8080
 'use strict';
 
@@ -131,8 +131,11 @@ const ANAHTAR_KALIBI = /^[0-9a-f]{128}$/;
 // GIRIS_KOVA=N ise N deneme birikebilir.
 const GIRIS_ARALIK_MS = sayiAyar('GIRIS_ARALIK_MS', 10000, 0, 600000);
 const GIRIS_KOVA = sayiAyar('GIRIS_KOVA', 1, 1, 100);
+// Süre ölçen her şey (fren, hız sınırları, kapıda bekleme) bu sayaca bakar: sistem saati geri alınırsa
+// (açılışta NTP düzeltmesi) Date.now() geri gider, kova eksiye düşer ve saat yetişene kadar kimse giremezdi.
+const gecenMs = () => performance.now();
 let girisJetonu = GIRIS_KOVA; // açılışta kova dolu
-let girisDolumZamani = Date.now();
+let girisDolumZamani = gecenMs();
 // Sesli kanaldayken bağlantısı beklenmedik şekilde kopan kişinin yeri bu süre kadar "askıda" tutulur.
 // Aynı kişi bu sürede geri bağlanıp kanala devam ederse diğerlerine çıktı/girdi denmez: P2P ses
 // sunucudan geçmediği için konuşma hiç kesilmeden sürer (ağ değişimi, sunucu güncellemesi, telefonun
@@ -160,9 +163,17 @@ const TURN_IZINLI_IP = ayar('TURN_IZINLI_IP')
 	.split(',')
 	.map((x) => x.trim())
 	.filter(Boolean);
-// Docker imajı sürümü SURUM ortam değişkeniyle verir (Dockerfile: ARG SURUM); kendi bilgisayarında "yerel".
-const SURUM = process.env.SURUM || 'yerel';
-const VERI_KLASORU = ayar('VERI_KLASORU') || (fs.existsSync('/veri') ? '/veri' : path.join(KOK, 'veri'));
+// Yayınlanan pakette sürüm, kodun yanındaki SURUM dosyasındadır (kurulum/paketle.sh yazar): kod hangi
+// sürümse o görünür. Depodan çalışırken "yerel".
+function surumOku() {
+	try {
+		return fs.readFileSync(path.join(KOK, 'SURUM'), 'utf8').trim();
+	} catch {
+		return '';
+	}
+}
+const SURUM = process.env.SURUM || surumOku() || 'yerel';
+const VERI_KLASORU = ayar('VERI_KLASORU') || path.join(KOK, 'veri');
 
 if (ILK_ANAHTAR && !ANAHTAR_KALIBI.test(ILK_ANAHTAR)) {
 	console.error(`Ayar hatası: ILK_ANAHTAR ${ANAHTAR_UZUNLUK} karakterlik hex olmalı (512 bit) ya da boş bırakılmalı.`);
@@ -294,10 +305,19 @@ function dosyaSun(req, res, yol) {
 
 let turnDurumu = 'kapalı'; // 'açılıyor' | 'çalışıyor' | 'kapalı'
 let turn = null;
+let turnKlasoru = '';
 let kapaniyor = false;
+
+// Sunucu nasıl çıkarsa çıksın (ayar hatası, dolu port, çökme) coturn geride kalmasın: yetim kalırsa portu
+// tutar, sonraki açılış başarısız olur. TURN sırrını taşıyan geçici ayar dosyası da silinir.
+process.on('exit', () => {
+	turn?.kill('SIGKILL');
+	if (turnKlasoru) fs.rmSync(turnKlasoru, { recursive: true, force: true });
+});
 
 function turnAyarDosyasi() {
 	const klasor = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-'));
+	turnKlasoru = klasor;
 	const satirlar = [
 		`listening-port=${TURN_PORT}`,
 		'listening-ip=0.0.0.0',
@@ -379,7 +399,7 @@ function turnBaslat() {
 		turn = null;
 		turnDurumu = 'kapalı';
 		if (kapaniyor || !vardi) return;
-		// coturn düştüyse sunucu da çıkar; Docker konteyneri iki saniye sonra yeniden başlatır.
+		// coturn düştüyse sunucu da çıkar; systemd iki saniye sonra ikisini birden yeniden başlatır.
 		console.error(`[turn] coturn beklenmedik şekilde kapandı (${sinyal || kod}); sunucu da kapanıyor.`);
 		process.exit(1);
 	});
@@ -497,7 +517,8 @@ function iceSunuculari(host) {
 //                                              coturn yeniden başlamıştır (TURN bağlantıları yenilenir)
 //   {type:'bekleniyor', ad, anahtarGecersiz}   kapıyı çaldın, karar bekleniyor
 //   {type:'giris-red', message, kod, bekle?}   kod: fren, anahtar, ad, ad-kullaniliyor, dolu, kimse-yok,
-//                                              reddedildi, cok-istek, zaman-asimi
+//                                              reddedildi, cok-istek, zaman-asimi, yeni-istek (aynı adla
+//                                              sonradan gelen istek bunun yerine geçti)
 //   {type:'giris-istegi', id, ad, kayitli} / {type:'istek-kapandi', id, kabul}
 //                                              içeridekilere onay isteği ve sonucu (kayitli: ad zaten
 //                                              beyaz listede)
@@ -507,27 +528,41 @@ function iceSunuculari(host) {
 //   {type:'kanallar', kanallar} / {type:'kimler', kimler, beyazListe, beyazListeAdlari, maxKullanici}
 //                                              (kanallar'da bağlantısı kopan kişi askida:true, ekran
 //                                              paylaşan yayin:{goruntu, ses} ile görünür)
-//   {type:'yazi', kanal, mesaj} / {type:'gecmis', kanal, mesajlar, bitti}
+//   {type:'yazi', kanal, mesaj} / {type:'gecmis', kanal, once, mesajlar, bitti, ilk}
 //                                              mesaj.dosya: {id, ad, boyut, tur}; dosya paylaşanın
-//                                              tarayıcısında (P2P)
+//                                              tarayıcısında (P2P). once: istekteki. ilk: kanalda duran
+//                                              en eski mesajın id'si (0: boş). Ondan eskiler silinmiştir;
+//                                              bağlantı kopukken yapılan temizlik böyle anlaşılır
 //   {type:'yaziyor', kanal, ad} / {type:'sessiz', ad, sessiz, sagir}
 //   {type:'ses-girdi', kanal, kisiler, ice, devam} / {type:'ses-kisi-girdi', kanal, ad, devam} /
 //   {type:'ses-kisi-cikti', kanal, ad} / {type:'ses-kapatildi', kanal}
 //   {type:'sdp', from, sdp, oturum} / {type:'ice', from, ice, oturum} / {type:'yenile', from, oturum, tam, teklif}
 //   {type:'izle', from, izle}
 //   {type:'dosya-durum', sunulan}              şu an çevrimiçi biri tarafından sunulan dosya id'leri
-//   {type:'dosya-sun', idler}                  dosya-sun yanıtı: geçerli sayılanlar (gerisi bırakılır)
+//   {type:'dosya-sun', idler, red}             dosya-sun yanıtı: geçerli sayılanlar ve sayılmayanlar
+//                                              (mesajı silinmiş ya da başkasının: istemci bırakır)
 //   {type:'dosya-sinyal', from, veri}          (hedef çevrimiçi değilse from: hedef, veri.tur:'ulasilamadi')
 //   {type:'sunucu-bilgi', veritabani, mesaj, dosya, bosAlan, surum}   boyutlar bayt
 //   {type:'sohbet-temizlendi', kanal, gun, ad, silinen}
 //   {type:'ice-sunuculari', ice}
-//   {type:'hata', message, kod?}               kod: ses-dolu, ses-kanal-yok, ...
+//   {type:'hata', message, kod?, id?}          kod: ses-dolu, ses-kanal-yok, giris-gerekli, yazi-red
+//                                              (sıradaki ilk 'yazi' kaydedilmedi), dosya-red (id'li
+//                                              dosya paylaşılmadı)
 //   {type:'pong'}
 // Her çiftte teklifi adı alfabetik olarak büyük olan yapar (çakışma olmaz). Adlar sunucu genelinde benzersiz.
 
 const sesliKanallar = new Map(); // kanal id -> Map<ad, ws>  (bağlantısı kopan kişi kısa süre askıda kalır)
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 let db = null;
+
+// Bunların dışındaki her ileti oturum ister; denetim tek yerdedir (bağlantının 'message' olayı), yeni
+// eklenen bir ileti türü yanlışlıkla herkese açık kalmasın.
+const GIRISSIZ_ILETILER = new Set(['giris', 'giris-iptal', 'ping']);
+// Girişsiz gelince yanıtsız atlananlar: kullanıcının isteği değil, arka planda akanlar (WebRTC tanışması,
+// durum bildirimleri). Yeniden bağlanan istemci bunları 'hazir' gelmeden yollayabilir; hata görmesin.
+const SESSIZCE_ATLANANLAR = new Set(['sdp', 'ice', 'yenile', 'izle', 'yayin', 'sessiz', 'yaziyor', 'ses-cik', 'dosya-sun', 'dosya-sinyal', 'ice-iste', 'tani']);
+// Giriş yapmayan ve kapıda da beklemeyen bağlantı bu kadar durabilir (boş bağlantı birikmesin).
+const GIRISSIZ_SURE_MS = 60000;
 
 function gonder(ws, nesne) {
 	if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(nesne));
@@ -553,20 +588,10 @@ function kanalDurumu() {
 		return o;
 	});
 }
-let beyazListeSayisi = 0; // son bilinen beyaz liste boyutu (yanıtlarda gösterilir)
 let beyazListeAdlari = []; // beyaz listedeki adlar (çevrimdışı olanlar da arayüzde görünsün)
 
-// Beyaz listeyi diskten tazele: adlar + boyut, sonra herkese duyur.
-// Dönüşü beklemeden çağrılabilir; hata sunucuyu düşürmesin.
-function beyazListeTazele(yayinla = true) {
-	return db
-		.kisiler()
-		.then((satirlar) => {
-			beyazListeAdlari = satirlar.map((s) => s.ad);
-			beyazListeSayisi = beyazListeAdlari.length;
-			if (yayinla) durumYayinla();
-		})
-		.catch((e) => console.error('[beyaz liste] adlar okunamadı:', e.message));
+function beyazListeTazele() {
+	beyazListeAdlari = db.kisiler().map((k) => k.ad);
 }
 
 function kimler() {
@@ -583,20 +608,22 @@ function durumYayinla() {
 	for (const ws of wss.clients) {
 		if (!ws.ad) continue;
 		gonder(ws, { type: 'kanallar', kanallar });
-		gonder(ws, { type: 'kimler', kimler: kim, beyazListe: beyazListeSayisi, beyazListeAdlari, maxKullanici: maxKullanici });
+		gonder(ws, { type: 'kimler', kimler: kim, beyazListe: beyazListeAdlari.length, beyazListeAdlari, maxKullanici: maxKullanici });
 	}
 }
 
 // Hız sınırı: s sayacında son pencere (ms) içindeki deneme sayısı sınırı aşmadıysa true.
-function sayac(s, pencereMs, sinir, simdi = Date.now()) {
+function sayac(s, pencereMs, sinir) {
+	const simdi = gecenMs();
 	if (simdi - s.bas > pencereMs) {
 		s.bas = simdi;
 		s.adet = 0;
 	}
 	return ++s.adet <= sinir;
 }
+const yeniSayac = () => ({ bas: gecenMs(), adet: 0 });
 // Bağlantının adlı sayacı (yazı, dosya, sinyal, kişi, kanal).
-const wsSayaci = (ws, ad, pencereMs, sinir) => sayac(((ws.sayaclar ||= {})[ad] ||= { bas: 0, adet: 0 }), pencereMs, sinir);
+const wsSayaci = (ws, ad, pencereMs, sinir) => sayac(((ws.sayaclar ||= {})[ad] ||= yeniSayac()), pencereMs, sinir);
 
 // Sesli kanaldan kalıcı olarak çıkar (kendi isteğiyle, kanal değiştirince ya da askı süresi dolunca).
 function koltukBirak(kanal, ad, ws) {
@@ -681,14 +708,10 @@ function adSahibi(ad) {
 
 const bekleyenler = new Map(); // istek id -> { ad, ip, zaman, ws, kimlik }
 const kapiDenemeleri = new Map(); // ip -> { bas, adet } (dakikalık giriş denemesi sayacı)
+const KAPI_PENCERE_MS = 60000;
 const beklemeSuresi = 120000; // 2 dakika içinde karar verilmezse düşer
 
-function temizAd(ham) {
-	return String(ham ?? '')
-		.replace(/[\u0000-\u001f\u007f]/g, '')
-		.trim()
-		.slice(0, 32);
-}
+const temizAd = (ham) => sadeMetin(ham, 32);
 
 // Aynı adın başka bir bağlantısı oturumu bırakır. Başka sekme/cihazsa ona haber verilir ve o sekme
 // kendiliğinden yeniden bağlanmaz ("Bu sekmede devam et" düğmesi çıkar); aynı sekme yeniden
@@ -712,7 +735,7 @@ function oturumAc(ws, ad, kimlik, anahtar, sesDevam) {
 	ws.sagir = false;
 	ws.yayin = null;
 	ws.sunulan = new Set(); // istemci 'dosya-sun' ile bildirir
-	ws.kuyruk = Promise.resolve(); // mesajlar, dosya-paylas, dosya-sun sırayla işlensin (kisiSirasi)
+	if (ws.knockId) istekKapat(ws.knockId, false); // kapıyı çaldıktan sonra anahtarıyla girdi
 	// Askıdaki sesli kanal yeri: istemci o kanala devam etmeyecekse hemen bırak (diğerleri boşuna beklemesin).
 	const askida = askidakiKoltuk(ad);
 	if (askida && askida.kanal !== sesDevam && koltukBirak(askida.kanal, ad, askida.ws)) {
@@ -725,7 +748,7 @@ function oturumAc(ws, ad, kimlik, anahtar, sesDevam) {
 		kimler: kimler(),
 		max: MAX_KISI,
 		maxKullanici: maxKullanici,
-		beyazListe: beyazListeSayisi,
+		beyazListe: beyazListeAdlari.length,
 		beyazListeAdlari,
 		sunulanDosyalar: sunulanListesi(),
 		anahtar: anahtar || undefined,
@@ -745,33 +768,33 @@ function oturumAc(ws, ad, kimlik, anahtar, sesDevam) {
 }
 
 // Bekleyen isteği kapat ve herkese haber ver.
-function istekKapat(id, kabul, ad) {
+function istekKapat(id, kabul) {
 	const kayit = bekleyenler.get(id);
-	if (!kayit) return null;
+	if (!kayit) return;
 	bekleyenler.delete(id);
 	kayit.ws.knockId = null;
-	for (const x of wss.clients) if (x.ad) gonder(x, { type: 'istek-kapandi', id, kabul: !!kabul, ad: kayit.ad });
-	return kayit;
+	herkes({ type: 'istek-kapandi', id, kabul, ad: kayit.ad });
 }
 
 function girisRed(ws, message, kod, ek) {
 	gonder(ws, { type: 'giris-red', message, kod, ...ek });
 }
 
-async function kapiCal(ws, ad, anahtarGecersiz) {
-	let kisiSayisi = 0;
-	let kayitli = false;
-	try {
-		kisiSayisi = await db.kisiSayisi();
-		kayitli = !!(await db.kisiAd(ad));
-	} catch {}
-	if (ws.readyState !== WebSocket.OPEN) return;
-	if (kisiSayisi >= maxKullanici && !kayitli) {
+function kapiCal(ws, ad, anahtarGecersiz) {
+	const kayitli = !!db.kisiAd(ad);
+	if (db.kisiSayisi() >= maxKullanici && !kayitli) {
 		return girisRed(ws, `Sunucu dolu (en fazla ${maxKullanici} kişi).`, 'dolu');
 	}
 	const cevrimici = [...wss.clients].filter((x) => x.ad);
 	if (!cevrimici.length) {
 		return girisRed(ws, 'Şu an içeride kimse yok; biraz sonra tekrar dene.', 'kimse-yok');
+	}
+	// Bu bağlantının ve bu adın eski isteği düşer (adını düzeltip yeniden çalan kendi sınırına takılmasın).
+	// Aynı adla başka biri bekliyorsa ona söylenir; yoksa karşılığı hiç gelmeyecek bir yanıtı beklerdi.
+	for (const [id, b] of bekleyenler) {
+		if (b.ws !== ws && b.ad !== ad) continue;
+		istekKapat(id, false);
+		if (b.ws !== ws) girisRed(b.ws, 'Aynı adla yeni bir istek geldi; bu istek düştü.', 'yeni-istek');
 	}
 	// Aynı IP'den istek yağmasın: aynı anda en fazla 3 bekleyen, dakikada en fazla 600 deneme.
 	// (Aynı ev/NAT arkasındaki birkaç kişi birbirini engellemesin diye pencere geniş tutuldu.)
@@ -779,17 +802,15 @@ async function kapiCal(ws, ad, anahtarGecersiz) {
 	if (ip) {
 		const ayniIp = [...bekleyenler.values()].filter((b) => b.ip === ip);
 		if (ayniIp.length >= 3) return girisRed(ws, 'Çok fazla istek; biraz bekle.', 'cok-istek');
-		if (!kapiDenemeleri.has(ip)) kapiDenemeleri.set(ip, { bas: Date.now(), adet: 0 });
+		if (!kapiDenemeleri.has(ip)) kapiDenemeleri.set(ip, yeniSayac());
 		// Dakikada 600 deneme: insan trafiği için bol, otomatik flood için sınır.
-		if (!sayac(kapiDenemeleri.get(ip), 60000, 600)) return girisRed(ws, 'Çok fazla giriş denemesi; bir dakika bekle.', 'cok-istek');
+		if (!sayac(kapiDenemeleri.get(ip), KAPI_PENCERE_MS, 600)) return girisRed(ws, 'Çok fazla giriş denemesi; bir dakika bekle.', 'cok-istek');
 	}
-	// Aynı ad için eski bekleyen isteği düşür.
-	for (const [id, b] of bekleyenler) if (b.ad === ad) istekKapat(id, false, ad);
 
 	const id = crypto.randomBytes(6).toString('hex');
 	// kayitli: bu ad zaten beyaz listede (yeni cihaz ya da adı taklit eden biri). Kabul edilirse
 	// eski anahtar iptal olur; içeridekilere bu yüzden ayrıca gösterilir.
-	bekleyenler.set(id, { ad, ip, zaman: Date.now(), ws, kimlik: ws.kimlik || '', kayitli });
+	bekleyenler.set(id, { ad, ip, zaman: gecenMs(), ws, kimlik: ws.kimlik || '', kayitli });
 	ws.knockId = id;
 	gonder(ws, { type: 'bekleniyor', ad, anahtarGecersiz: !!anahtarGecersiz });
 	for (const x of cevrimici) gonder(x, { type: 'giris-istegi', id, ad, kayitli });
@@ -800,8 +821,9 @@ async function kapiCal(ws, ad, anahtarGecersiz) {
 // bir dolar. Bekleme sunucuda tutulmaz: jeton yoksa istek hemen reddedilir ve ne kadar beklenmesi
 // gerektiği söylenir (istemci o kadar bekleyip kendiliğinden yeniden dener).
 // Dönüş: 0 = geçebilir (jeton harcandı), >0 = beklenecek ms.
-function girisFreni(simdi) {
+function girisFreni() {
 	if (!GIRIS_ARALIK_MS) return 0;
+	const simdi = gecenMs();
 	girisJetonu = Math.min(GIRIS_KOVA, girisJetonu + (simdi - girisDolumZamani) / GIRIS_ARALIK_MS);
 	girisDolumZamani = simdi;
 	if (girisJetonu >= 1) {
@@ -811,7 +833,7 @@ function girisFreni(simdi) {
 	return Math.max(1, Math.ceil((1 - girisJetonu) * GIRIS_ARALIK_MS));
 }
 
-async function girisYap(ws, m) {
+function girisYap(ws, m) {
 	const ad = temizAd(m.ad);
 	const kimlik = String(m.id ?? '').slice(0, 64);
 	const anahtar = String(m.anahtar ?? '').trim().slice(0, ANAHTAR_UZUNLUK);
@@ -819,31 +841,23 @@ async function girisYap(ws, m) {
 	ws.kimlik = kimlik;
 
 	// Önce fren: DB'ye bile gitmeden reddedilir.
-	const kalan = girisFreni(Date.now());
+	const kalan = girisFreni();
 	if (kalan > 0) {
 		return girisRed(ws, `Çok sık deneme; ${Math.ceil(kalan / 1000)} saniye sonra tekrar dene.`, 'fren', { bekle: kalan });
 	}
 
 	// 1) Geçerli anahtar → doğrudan giriş (ad, anahtarın sahibinden gelir).
 	// Yalnızca 512 bit (128 hex) anahtarlar sorgulanır; eski biçimdeki anahtarlar geçersizdir.
-	if (anahtar && ANAHTAR_KALIBI.test(anahtar)) {
-		let kisi = null;
-		try {
-			kisi = await db.kisiAnahtarla(anahtar);
-		} catch (e) {
-			console.error('[beyaz liste] anahtar okunamadı:', e.message);
-		}
-		if (ws.readyState !== WebSocket.OPEN) return;
-		if (kisi) {
-			// Aynı anahtar başka bir bağlantıda açıksa son giren kazanır (oturumAc eskisini kapatır).
-			// Bir anahtar tek cihaza aittir (yeni cihaz onaylanınca anahtar değişir); ikinci bağlantı
-			// ya aynı cihazın başka sekmesidir ya da ağ değişince kopmuş eski bağlantının yerine gelendir.
-			if (ws.ad && ws.ad !== kisi.ad) ayril(ws);
-			oturumAc(ws, kisi.ad, kimlik, anahtar, sesDevam);
-			console.log(`[giriş] ${kisi.ad} anahtarıyla girdi`);
-			db.kisiSonGiris(kisi.ad).catch(() => {});
-			return;
-		}
+	const kisi = ANAHTAR_KALIBI.test(anahtar) ? db.kisiAnahtarla(anahtar) : null;
+	if (kisi) {
+		// Aynı anahtar başka bir bağlantıda açıksa son giren kazanır (oturumAc eskisini kapatır).
+		// Bir anahtar tek cihaza aittir (yeni cihaz onaylanınca anahtar değişir); ikinci bağlantı
+		// ya aynı cihazın başka sekmesidir ya da ağ değişince kopmuş eski bağlantının yerine gelendir.
+		if (ws.ad && ws.ad !== kisi.ad) ayril(ws);
+		oturumAc(ws, kisi.ad, kimlik, anahtar, sesDevam);
+		console.log(`[giriş] ${kisi.ad} anahtarıyla girdi`);
+		db.kisiSonGiris(kisi.ad);
+		return;
 	}
 
 	// 2) Anahtarsız / geçersiz anahtar → kapıyı çal.
@@ -854,56 +868,41 @@ async function girisYap(ws, m) {
 	if (sahibi && sahibi !== ws && (!kimlik || sahibi.kimlik !== kimlik)) {
 		return girisRed(ws, `"${ad}" adı şu anda kullanılıyor; başka bir ad seç.`, 'ad-kullaniliyor');
 	}
-	await kapiCal(ws, ad, !!anahtar);
+	kapiCal(ws, ad, !!anahtar);
 }
 
 // İçerideki biri kabul/red verir.
-async function girisKarari(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce giriş yap.' });
+function girisKarari(ws, m) {
 	const id = String(m.id ?? '');
 	const kayit = bekleyenler.get(id);
-	// karar: aynı isteği iki kişi aynı anda kabul ederse ikinci kabul düşer (eskiden iki anahtar
-	// üretilip iki 'hazir' gidiyordu).
-	if (!kayit || kayit.karar) return gonder(ws, { type: 'hata', message: 'Bu giriş isteği artık geçerli değil.' });
+	if (!kayit) return gonder(ws, { type: 'hata', message: 'Bu giriş isteği artık geçerli değil.' });
 
 	if (!m.kabul) {
-		istekKapat(id, false, kayit.ad);
+		istekKapat(id, false);
 		girisRed(kayit.ws, 'Giriş isteğin reddedildi.', 'reddedildi');
 		console.log(`[kapı] ${kayit.ad} reddedildi (${ws.ad})`);
 		return;
 	}
-	kayit.karar = ws.ad;
-
-	let sayi = 0;
-	let mevcut = null;
-	try {
-		sayi = await db.kisiSayisi();
-		mevcut = await db.kisiAd(kayit.ad);
-	} catch {}
-	// Kapıyı çalan bu arada vazgeçtiyse (sekmeyi kapattı) anahtar üretme: kimseye ulaşmayacak.
-	if (kayit.ws.readyState !== WebSocket.OPEN) {
-		istekKapat(id, false, kayit.ad);
-		return;
-	}
+	// Kapıyı çalan vazgeçtiyse (sekmesi kapanıyor) anahtar üretme: kimseye ulaşmayacak.
+	if (kayit.ws.readyState !== WebSocket.OPEN) return istekKapat(id, false);
+	const sayi = db.kisiSayisi();
+	const mevcut = db.kisiAd(kayit.ad);
 	if (sayi >= maxKullanici && !mevcut) {
 		gonder(ws, { type: 'hata', message: `Beyaz liste dolu (${sayi}/${maxKullanici}); önce birini at.` });
-		istekKapat(id, false, kayit.ad);
+		istekKapat(id, false);
 		girisRed(kayit.ws, `Sunucu dolu (en fazla ${maxKullanici} kişi).`, 'dolu');
 		return;
 	}
 
 	const yeniAnahtar = crypto.randomBytes(ANAHTAR_BAYT).toString('hex');
 	try {
-		await db.kisiKaydet({ ad: kayit.ad, anahtar: yeniAnahtar });
+		db.kisiKaydet({ ad: kayit.ad, anahtar: yeniAnahtar });
 	} catch (e) {
 		console.error('[beyaz liste] kişi kaydedilemedi:', e.message);
-		kayit.karar = null; // başka biri (ya da aynı kişi) yeniden deneyebilsin
-		return gonder(ws, { type: 'hata', message: 'Kişi kaydedilemedi; tekrar dene.' });
+		return gonder(ws, { type: 'hata', message: 'Kişi kaydedilemedi; tekrar dene.' }); // istek duruyor
 	}
-	beyazListeSayisi = mevcut ? sayi : sayi + 1;
-	await beyazListeTazele(false); // adlar listesine yeni kişiyi ekle (yayın oturumAc'ta yapılır)
-	istekKapat(id, true, kayit.ad);
-	if (kayit.ws.readyState !== WebSocket.OPEN) return;
+	beyazListeTazele(); // yayın oturumAc'ta
+	istekKapat(id, true);
 	oturumAc(kayit.ws, kayit.ad, kayit.kimlik, yeniAnahtar);
 	console.log(`[kapı] ${kayit.ad} kabul edildi (${ws.ad}) → anahtar verildi${mevcut ? ' (eski anahtar iptal)' : ''}`);
 }
@@ -912,11 +911,11 @@ async function girisKarari(ws, m) {
 // bağlantı durumu, çalmayan ses...) gönderir. Bağlantı başına saniyede 1 satır yazılır; olaylar
 // art arda gelirse 8 satıra kadar birikebilir (hepsi görünsün). Satır en çok 6000 karakter. Yalnızca
 // hata ayıklama içindir; DB'ye yazmaz, başka istemciye göndermez. Okumak:
-//   sudo docker logs diszort 2>&1 | grep -a '\[tanı\]' | tail -20
+//   sudo journalctl -u diszort -g '\[tanı\]' -n 20
 function taniKaydet(ws, m) {
-	if (!ws.ad || !TANI) return;
-	const simdi = Date.now();
-	ws.taniJeton = Math.min(8, (ws.taniJeton ?? 8) + (simdi - (ws.taniZaman || simdi)) / 1000);
+	if (!TANI) return;
+	const simdi = gecenMs();
+	ws.taniJeton = Math.min(8, (ws.taniJeton ?? 8) + (simdi - (ws.taniZaman ?? simdi)) / 1000);
 	ws.taniZaman = simdi;
 	if (ws.taniJeton < 1) return;
 	ws.taniJeton -= 1;
@@ -930,8 +929,7 @@ function taniKaydet(ws, m) {
 }
 
 // Beyaz listedekiler kişi limitini çalışırken arttırıp azaltabilir (DB'ye yazılır, yeniden başlatmada korunur).
-async function kisiLimitiAyarla(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce giriş yap.' });
+function kisiLimitiAyarla(ws, m) {
 	const deger = Math.round(Number(m.deger));
 	if (!Number.isFinite(deger) || deger < MIN_KISI_LIMITI || deger > MAKS_KISI_LIMITI) {
 		return gonder(ws, { type: 'hata', message: `Kişi limiti ${MIN_KISI_LIMITI}–${MAKS_KISI_LIMITI} arasında olmalı.` });
@@ -939,17 +937,13 @@ async function kisiLimitiAyarla(ws, m) {
 	if (deger === maxKullanici) return;
 	const once = maxKullanici;
 	try {
-		await db.ayarYaz('kisi_limiti', deger);
+		db.ayarYaz('kisi_limiti', deger);
 	} catch (e) {
 		console.error('[ayar] kişi limiti yazılamadı: ' + e.message);
 		return gonder(ws, { type: 'hata', message: 'Kişi limiti kaydedilemedi; tekrar dene.' });
 	}
 	maxKullanici = deger;
-	let sayi = 0;
-	try {
-		sayi = await db.kisiSayisi();
-	} catch {}
-	beyazListeSayisi = sayi || beyazListeSayisi;
+	const sayi = beyazListeAdlari.length;
 	durumYayinla();
 	console.log(`[beyaz liste] ${ws.ad} kişi limitini ${once} → ${deger} yaptı (kayıtlı kişi: ${sayi})`);
 	if (deger < sayi) {
@@ -961,28 +955,20 @@ async function kisiLimitiAyarla(ws, m) {
 }
 
 // Beyaz listeden at: anahtar iptal edilir, bağlantı düşürülür.
-async function kisiAt(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce giriş yap.' });
-	const ad = String(m.ad ?? '').trim().slice(0, 32);
+function kisiAt(ws, m) {
+	const ad = String(m.ad ?? ''); // listedeki ad aynen aranır (eskiden sonunda boşluk kalmış adlar da atılabilsin)
 	if (!ad) return gonder(ws, { type: 'hata', message: 'Kim atılacak?' });
 	if (ad === ws.ad) return gonder(ws, { type: 'hata', message: 'Kendini atamazsın; çıkmak için sekmeyi kapat.' });
 	if (!kisiHizi(ws)) return;
-	let kayit = null;
-	let sayi = 0;
+	if (!db.kisiAd(ad)) return gonder(ws, { type: 'hata', message: 'Bu kişi beyaz listede değil.' });
+	if (db.kisiSayisi() <= 1) return gonder(ws, { type: 'hata', message: 'Son kişi atılamaz.' });
 	try {
-		kayit = await db.kisiAd(ad);
-		sayi = await db.kisiSayisi();
-	} catch {}
-	if (!kayit) return gonder(ws, { type: 'hata', message: 'Bu kişi beyaz listede değil.' });
-	if (sayi <= 1) return gonder(ws, { type: 'hata', message: 'Son kişi atılamaz.' });
-	try {
-		await db.kisiSil(ad);
+		db.kisiSil(ad);
 	} catch (e) {
 		console.error('[beyaz liste] silinemedi:', e.message);
 		return gonder(ws, { type: 'hata', message: 'Kişi silinemedi; tekrar dene.' });
 	}
-	beyazListeSayisi = Math.max(0, sayi - 1);
-	await beyazListeTazele(); // atılan kişi arayüzdeki listeden de düşsün (yayın içinde)
+	beyazListeTazele();
 	const hedef = adSahibi(ad);
 	console.log(`[beyaz liste] ${ws.ad} → ${ad} atıldı`);
 	if (hedef) {
@@ -997,37 +983,36 @@ async function kisiAt(ws, m) {
 	durumYayinla();
 }
 
-async function yaziGonder(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce adını gir.' });
+function yaziGonder(ws, m) {
+	const red = (message) => gonder(ws, { type: 'hata', message, kod: 'yazi-red' });
 	const kanal = String(m.kanal ?? '');
-	if (!yaziKanali(kanal)) return gonder(ws, { type: 'hata', message: 'Bilinmeyen kanal.' });
+	if (!yaziKanali(kanal)) return red('Bilinmeyen kanal.');
 	let metin = String(m.metin ?? '')
 		.replace(/\r\n/g, '\n')
 		// Kontrol karakterleri (satır sonu ve sekme hariç) metne karışmasın.
 		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
 		.trim();
 	if (!metin) return;
-	if (metin.length > 2000) metin = metin.slice(0, 2000);
-	if (!wsSayaci(ws, 'yazi', 10000, 12)) return gonder(ws, { type: 'hata', message: 'Çok hızlı yazıyorsun; birkaç saniye bekle.' });
-	const ad = ws.ad;
-	return kisiSirasi(ws, async () => {
-		try {
-			const mesaj = await db.mesajEkle({ kanal, ad, metin });
-			herkes({ type: 'yazi', kanal, mesaj });
-		} catch (e) {
-			console.error('[veritabanı] mesaj yazılamadı:', e.message);
-			gonder(ws, { type: 'hata', message: 'Mesaj kaydedilemedi; tekrar dene.' });
-		}
-	});
+	metin = kes(metin, 2000);
+	if (!wsSayaci(ws, 'yazi', 10000, 12)) return red('Çok hızlı yazıyorsun; birkaç saniye bekle.');
+	let mesaj;
+	try {
+		mesaj = db.mesajEkle({ kanal, ad: ws.ad, metin });
+	} catch (e) {
+		console.error('[veritabanı] mesaj yazılamadı:', e.message);
+		return red('Mesaj kaydedilemedi; tekrar dene.');
+	}
+	herkes({ type: 'yazi', kanal, mesaj });
 }
 
-async function gecmisGonder(ws, m) {
+function gecmisGonder(ws, m) {
 	const kanal = String(m.kanal ?? '');
 	if (!yaziKanali(kanal)) return gonder(ws, { type: 'hata', message: 'Bilinmeyen kanal.' });
-	const once = Number(m.once) > 0 ? Math.floor(Number(m.once)) : 0;
+	const once = Number.isSafeInteger(m.once) && m.once > 0 ? m.once : 0;
 	try {
-		const mesajlar = await db.mesajlar(kanal, once, 50);
-		gonder(ws, { type: 'gecmis', kanal, mesajlar, bitti: mesajlar.length < 50 });
+		const mesajlar = db.mesajlar(kanal, once, 50);
+		const ilk = db.ilkMesaj(kanal);
+		gonder(ws, { type: 'gecmis', kanal, once, mesajlar, bitti: !mesajlar.length || mesajlar[0].id <= ilk, ilk });
 	} catch (e) {
 		console.error('[veritabanı] geçmiş okunamadı:', e.message);
 		gonder(ws, { type: 'hata', message: 'Sohbet geçmişi okunamadı.' });
@@ -1038,7 +1023,6 @@ async function gecmisGonder(ws, m) {
 // koptu ve geri geldi, ya da sunucu yeniden başladı); bu bayrak diğerlerine de iletilir ki onlar da
 // bağlantıyı yeniden kurmak yerine sürdürsün. Askıda bir yeri varsa (bkz. sesAskiyaAl) ona oturur.
 function sesGir(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce adını gir.' });
 	const kanal = String(m.kanal ?? '');
 	if (!sesKanali(kanal)) return gonder(ws, { type: 'hata', message: 'Bilinmeyen sesli kanal.', kod: 'ses-kanal-yok' });
 	const devam = !!m.devam;
@@ -1082,7 +1066,7 @@ function sesGir(ws, m) {
 // üretir); alıcı eski bir bağlantıya ait aday/yanıtları bununla ayırır. yenile: "bağlantımız bozuk ya
 // da bende yok, yeniden kur" isteği (yalnızca yanıtlayan taraf gönderir, teklif eden yeni teklif verir).
 function sdpIlet(ws, m, tur) {
-	if (!ws.sesKanal || !ws.ad) return;
+	if (!ws.sesKanal) return;
 	const hedef = String(m.to ?? '');
 	const uyeler = sesliKanallar.get(ws.sesKanal);
 	const karsi = uyeler && uyeler.get(hedef);
@@ -1111,7 +1095,7 @@ function yayinAyarla(ws, y) {
 const yayinMetni = (y) => (!y ? 'yok' : y.goruntu ? (y.ses ? 'ekran + ses' : 'ekran') : 'ekransız (yalnızca ses)');
 
 function yayinDurumu(ws, m) {
-	if (!ws.ad || !ws.sesKanal) return;
+	if (!ws.sesKanal) return;
 	const once = yayinMetni(ws.yayin);
 	yayinAyarla(ws, m.yayin);
 	const sonra = yayinMetni(ws.yayin);
@@ -1145,70 +1129,47 @@ function sunulanDegisti() {
 	}, 30);
 }
 
-// Aynı bağlantının mesajları ve dosya işleri sırayla işlenir: veritabanı sorguları paralel çalışır;
-// sıra olmasa art arda gönderilen mesajlar (ya da mesajın hemen ardından paylaşılan dosya) herkese
-// karışık sırayla gidebilir, paylaşım ile "şunları sunuyorum" yarışabilirdi.
-function kisiSirasi(ws, is) {
-	ws.kuyruk = (ws.kuyruk || Promise.resolve()).then(is, is).catch((e) => console.error('[sıra] beklenmeyen hata:', e && e.stack ? e.stack : e));
-	return ws.kuyruk;
-}
-
 function dosyaPaylas(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce giriş yap.' });
+	const id = String(m.id ?? '').slice(0, 24);
+	const red = (message) => gonder(ws, { type: 'hata', message, kod: 'dosya-red', id });
+	if (!P2P_KIMLIK.test(id)) return red('Dosya kimliği geçersiz.');
 	const kanal = String(m.kanal ?? '');
-	if (!yaziKanali(kanal)) return gonder(ws, { type: 'hata', message: 'Bilinmeyen kanal.' });
-	const id = String(m.id ?? '');
-	if (!P2P_KIMLIK.test(id)) return gonder(ws, { type: 'hata', message: 'Dosya kimliği geçersiz.' });
+	if (!yaziKanali(kanal)) return red('Bilinmeyen kanal.');
 	const boyut = Number(m.boyut);
-	if (!Number.isSafeInteger(boyut) || boyut <= 0) return gonder(ws, { type: 'hata', message: 'Boş dosya paylaşılamaz.' });
-	if (!wsSayaci(ws, 'dosya', 10000, 20)) return gonder(ws, { type: 'hata', message: 'Çok hızlı dosya paylaşıyorsun; birkaç saniye bekle.' });
+	if (!Number.isSafeInteger(boyut) || boyut <= 0) return red('Boş dosya paylaşılamaz.');
+	if (!wsSayaci(ws, 'dosya', 10000, 20)) return red('Çok hızlı dosya paylaşıyorsun; birkaç saniye bekle.');
 	const dosyaAd = guvenliAd(String(m.ad ?? 'dosya'));
 	const hamTur = String(m.tur ?? '').trim().slice(0, 100);
 	const tur = ONIZLEME_TURLERI[uzanti(dosyaAd)] || (MIME_KALIBI.test(hamTur) ? hamTur.toLowerCase() : 'application/octet-stream');
-	return kisiSirasi(ws, async () => {
-		if (!ws.ad) return;
-		const kayit = { id, kanal, dosyaAd, boyut, tur };
-		let mesaj;
-		try {
-			await db.dosyaEkle(kayit);
-			mesaj = await db.mesajEkle({ kanal, ad: ws.ad, metin: '', dosya: kayit });
-		} catch (e) {
-			console.error('[dosya] kaydedilemedi:', e.message);
-			return gonder(ws, { type: 'hata', message: 'Dosya paylaşılamadı; tekrar dene.' });
-		}
-		if (ws.sunulan && ws.sunulan.size < EN_FAZLA_SUNULAN) ws.sunulan.add(id);
-		herkes({ type: 'yazi', kanal, mesaj });
-		sunulanDegisti();
-		console.log(`[dosya] ${ws.ad} → ${kanal}: ${dosyaAd} (${boyut} bayt, P2P)`);
-	});
+	let mesaj;
+	try {
+		mesaj = db.dosyaMesajiEkle({ kanal, ad: ws.ad, dosya: { id, dosyaAd, boyut, tur } });
+	} catch (e) {
+		console.error('[dosya] kaydedilemedi:', e.message);
+		return red('Dosya paylaşılamadı; tekrar dene.');
+	}
+	if (ws.sunulan.size < EN_FAZLA_SUNULAN) ws.sunulan.add(id);
+	herkes({ type: 'yazi', kanal, mesaj });
+	sunulanDegisti();
+	console.log(`[dosya] ${ws.ad} → ${kanal}: ${dosyaAd} (${boyut} bayt, P2P)`);
 }
 
 // İstemci şu an sunduğu dosyaları bildirir (yeniden bağlanınca, paylaşımı durdurunca). Yalnızca
 // kendi paylaştığı ve mesajı hâlâ duran dosyalar kabul edilir; yanıtta geçerli olanlar döner.
 // (Ad bilerek farklı: dosyaSun web dosyalarını sunar.)
 function sunulanlariAyarla(ws, m) {
-	if (!ws.ad) return;
-	const istenen = [...new Set((Array.isArray(m.idler) ? m.idler : []).map(String).filter((x) => P2P_KIMLIK.test(x)))].slice(0, EN_FAZLA_SUNULAN);
-	return kisiSirasi(ws, async () => {
-		if (!ws.ad) return;
-		let gecerli = [];
-		try {
-			gecerli = await db.sahipDosyalari(ws.ad, istenen);
-		} catch (e) {
-			console.error('[dosya] sunulanlar okunamadı:', e.message);
-			return;
-		}
-		if (!ws.ad) return;
-		ws.sunulan = new Set(gecerli);
-		gonder(ws, { type: 'dosya-sun', idler: gecerli });
-		sunulanDegisti();
-	});
+	const istenen = [...new Set((Array.isArray(m.idler) ? m.idler : []).map(String).filter((x) => P2P_KIMLIK.test(x)))];
+	const gecerli = db.sahipDosyalari(ws.ad, istenen.slice(0, EN_FAZLA_SUNULAN));
+	ws.sunulan = new Set(gecerli);
+	// Sayılmayanlar ayrıca söylenir: istemci, bu yanıt yoldayken paylaştığı (burada sorulmamış) dosyayı
+	// "geçersiz" sanıp bırakmasın.
+	gonder(ws, { type: 'dosya-sun', idler: gecerli, red: istenen.filter((id) => !ws.sunulan.has(id)) });
+	sunulanDegisti();
 }
 
 // İki tarayıcının P2P dosya bağlantısı için tanışma mesajları (teklif/yanıt/aday/kapat). Sesli
 // kanaldan bağımsızdır: herhangi iki çevrimiçi kişi arasında. Hedef yoksa gönderene hemen söylenir.
 function dosyaSinyal(ws, m) {
-	if (!ws.ad) return;
 	const veri = m.veri;
 	if (!veri || typeof veri !== 'object' || Array.isArray(veri)) return;
 	if (!wsSayaci(ws, 'sinyal', 10000, 600)) return;
@@ -1223,32 +1184,25 @@ function dosyaSinyal(ws, m) {
 
 // --- veritabanı bilgisi ve sohbet temizliği
 
-async function sunucuBilgisi() {
-	const [veritabaniBayt, s] = await Promise.all([db.boyut(), db.sayilar()]);
-	return { veritabani: veritabaniBayt, mesaj: s.mesaj, dosya: s.dosya, bosAlan: bosAlan(), surum: SURUM };
+function sunucuBilgisiGonder(ws) {
+	gonder(ws, { type: 'sunucu-bilgi', veritabani: db.boyut(), ...db.sayilar(), bosAlan: bosAlan(), surum: SURUM });
 }
 
 const TEMIZLIK_GUNLERI = [0, 1, 7, 30, 90];
-let temizlikSuruyor = false;
 
-async function sohbetTemizle(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce giriş yap.' });
+function sohbetTemizle(ws, m) {
 	const kanal = String(m.kanal ?? '');
 	if (kanal && !yaziKanali(kanal)) return gonder(ws, { type: 'hata', message: 'Bilinmeyen kanal.' });
 	const gun = Number(m.gun ?? 0);
-	if (!TEMIZLIK_GUNLERI.includes(gun)) return gonder(ws, { type: 'hata', message: 'Geçersiz süre.' });
-	if (temizlikSuruyor) return gonder(ws, { type: 'hata', message: 'Temizlik zaten sürüyor; biraz bekle.' });
-	temizlikSuruyor = true;
+	if (!TEMIZLIK_GUNLERI.includes(gun)) return gonder(ws, { type: 'hata', message: 'Geçersiz süre (1, 7, 30 ya da 90 gün).' });
 	const once = gun ? Date.now() - gun * 86400000 : 0;
 	const kapsam = `${kanal ? '#' + kanal : 'tüm kanallar'}${gun ? `, ${gun} günden eski` : ''}`;
 	let sonuc;
 	try {
-		sonuc = await db.sohbetiTemizle({ kanal, once });
+		sonuc = db.sohbetiTemizle({ kanal, once });
 	} catch (e) {
 		console.error('[veritabanı] temizlenemedi:', e.message);
 		return gonder(ws, { type: 'hata', message: 'Sohbet temizlenemedi; tekrar dene.' });
-	} finally {
-		temizlikSuruyor = false;
 	}
 	// Mesajı silinen dosyalar artık sunulmaz.
 	if (sonuc.dosyalar.length) {
@@ -1259,13 +1213,10 @@ async function sohbetTemizle(ws, m) {
 	const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
 	console.log(`[veritabanı] ${ws.ad} sohbeti temizledi (${kapsam}): ${sonuc.mesaj} mesaj, ${sonuc.dosyalar.length} dosya kaydı; veritabanı ${mb(sonuc.onceki)} → ${mb(sonuc.sonraki)}`);
 	herkes({ type: 'sohbet-temizlendi', kanal, gun, ad: ws.ad, silinen: sonuc.mesaj });
-	try {
-		gonder(ws, { type: 'sunucu-bilgi', ...(await sunucuBilgisi()) });
-	} catch {}
+	sunucuBilgisiGonder(ws);
 }
 
-
-// --- kanal ekleme / silme (hesap yok: giriş yapan herkes yapabilir; saatte 10 işlemle sınırlı)
+// --- kanal ekleme / silme (hesap yok: giriş yapan herkes yapabilir; dakikada 10 işlemle sınırlı)
 
 // Atma işlemleri kanal işlemlerinden ayrı sayılır (temizlik sırasında 10/dk sınırına takılmasın).
 function kisiHizi(ws) {
@@ -1279,15 +1230,10 @@ function kanalHizi(ws) {
 	return false;
 }
 
-async function kanalEkleHandler(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce adını gir.' });
+function kanalEkleHandler(ws, m) {
 	const tur = m.tur === 'ses' ? 'ses' : m.tur === 'yazi' ? 'yazi' : '';
 	if (!tur) return gonder(ws, { type: 'hata', message: 'Kanal türü yazılı (yazi) ya da sesli (ses) olmalı.' });
-	const ad = String(m.ad ?? '')
-		.replace(/[\u0000-\u001f\u007f]/g, '')
-		.trim()
-		.replace(/\s+/g, ' ')
-		.slice(0, 24);
+	const ad = sadeMetin(m.ad, 24);
 	if (!ad) return gonder(ws, { type: 'hata', message: 'Kanal adı gerekli.' });
 	if (kanallar.length >= EN_FAZLA_KANAL) return gonder(ws, { type: 'hata', message: `En fazla ${EN_FAZLA_KANAL} kanal olabilir.` });
 	if (kanallar.some((k) => k.tur === tur && k.ad.toLocaleLowerCase('tr') === ad.toLocaleLowerCase('tr'))) {
@@ -1296,7 +1242,7 @@ async function kanalEkleHandler(ws, m) {
 	if (!kanalHizi(ws)) return;
 	const id = benzersizKimlik(ad);
 	try {
-		await db.kanalEkle({ id, ad, tur });
+		db.kanalEkle({ id, ad, tur });
 	} catch (e) {
 		console.error('[kanal] eklenemedi:', e.message);
 		return gonder(ws, { type: 'hata', message: 'Kanal eklenemedi; tekrar dene.' });
@@ -1306,8 +1252,7 @@ async function kanalEkleHandler(ws, m) {
 	durumYayinla();
 }
 
-async function kanalSilHandler(ws, m) {
-	if (!ws.ad) return gonder(ws, { type: 'hata', message: 'Önce adını gir.' });
+function kanalSilHandler(ws, m) {
 	const id = String(m.kanal ?? '');
 	const kanal = kanallar.find((k) => k.id === id);
 	if (!kanal) return gonder(ws, { type: 'hata', message: 'Kanal bulunamadı.' });
@@ -1317,19 +1262,14 @@ async function kanalSilHandler(ws, m) {
 	}
 	if (!kanalHizi(ws)) return;
 
-	// Kanal bellekten hemen düşer (silinirken içine mesaj/dosya yazılamasın); veritabanı silemezse
-	// eski yerine geri konur (eskiden DB hatasında kanal arayüzden kayboluyor, yeniden başlatınca
-	// geri geliyordu).
-	const sira = kanallar.findIndex((k) => k.id === id);
-	kanallar = kanallar.filter((k) => k.id !== id);
 	let silinenDosyalar;
 	try {
-		silinenDosyalar = await db.kanalSil(id);
+		silinenDosyalar = db.kanalSil(id);
 	} catch (e) {
 		console.error('[kanal] silinemedi:', e.message);
-		if (!kanallar.some((k) => k.id === id)) kanallar.splice(Math.min(sira, kanallar.length), 0, kanal);
 		return gonder(ws, { type: 'hata', message: 'Kanal silinemedi; tekrar dene.' });
 	}
+	kanallar = kanallar.filter((k) => k.id !== id);
 	let sunulanAzaldi = false;
 	for (const d of silinenDosyalar) {
 		for (const x of wss.clients) if (x.sunulan && x.sunulan.delete(d)) sunulanAzaldi = true;
@@ -1350,35 +1290,19 @@ async function kanalSilHandler(ws, m) {
 	durumYayinla();
 }
 
-// Async işleyicilerdeki beklenmedik bir istisna süreci düşürmesin (unhandled rejection Node'u
-// kapatır → konteyner yeniden başlar → herkesin bağlantısı kopar). Günlüğe yazıp devam ederiz.
-function guvenli(ad, is) {
-	try {
-		const sonuc = is();
-		if (sonuc && typeof sonuc.catch === 'function') sonuc.catch((e) => console.error(`[${ad}] beklenmeyen hata:`, e && e.stack ? e.stack : e));
-	} catch (e) {
-		console.error(`[${ad}] beklenmeyen hata:`, e && e.stack ? e.stack : e);
-	}
-}
 
 const ISLEYICILER = {
 	giris: girisYap,
 	'giris-karari': girisKarari,
-	'giris-iptal': (ws) => ws.knockId && istekKapat(ws.knockId, false, null),
+	'giris-iptal': (ws) => ws.knockId && istekKapat(ws.knockId, false),
 	at: kisiAt,
 	'kisi-limiti': kisiLimitiAyarla,
 	tani: taniKaydet,
-	'beyaz-liste': (ws) => {
-		if (!ws.ad) return;
-		return db
-			.kisiler()
-			.then((kisiler) => gonder(ws, { type: 'beyaz-liste', kisiler, maxKullanici: maxKullanici }))
-			.catch(() => gonder(ws, { type: 'hata', message: 'Beyaz liste okunamadı.' }));
-	},
+	'beyaz-liste': (ws) => gonder(ws, { type: 'beyaz-liste', kisiler: db.kisiler(), maxKullanici: maxKullanici }),
 	yazi: yaziGonder,
 	gecmis: gecmisGonder,
 	yaziyor: (ws, m) => {
-		if (ws.ad && yaziKanali(String(m.kanal ?? ''))) herkes({ type: 'yaziyor', kanal: String(m.kanal), ad: ws.ad }, ws);
+		if (yaziKanali(String(m.kanal ?? ''))) herkes({ type: 'yaziyor', kanal: String(m.kanal), ad: ws.ad }, ws);
 	},
 	'ses-gir': sesGir,
 	'ses-cik': (ws) => {
@@ -1395,22 +1319,16 @@ const ISLEYICILER = {
 	'dosya-paylas': dosyaPaylas,
 	'dosya-sun': sunulanlariAyarla,
 	'dosya-sinyal': dosyaSinyal,
-	'sunucu-bilgi': (ws) => {
-		if (!ws.ad) return;
-		return sunucuBilgisi()
-			.then((b) => gonder(ws, { type: 'sunucu-bilgi', ...b }))
-			.catch(() => gonder(ws, { type: 'hata', message: 'Sunucu bilgisi okunamadı.' }));
-	},
+	'sunucu-bilgi': sunucuBilgisiGonder,
 	'sohbet-temizle': sohbetTemizle,
 	sessiz: (ws, m) => {
-		if (!ws.ad) return;
 		ws.sessiz = !!m.sessiz;
 		ws.sagir = !!m.sagir;
 		herkes({ type: 'sessiz', ad: ws.ad, sessiz: ws.sessiz, sagir: ws.sagir });
 		durumYayinla();
 	},
 	// Uzun süre açık kalan sekme (TURN şifresi 24 saatlik) ya da sunucu yeniden başladıktan sonra.
-	'ice-iste': (ws) => ws.ad && gonder(ws, { type: 'ice-sunuculari', ice: iceSunuculari(ws.host) }),
+	'ice-iste': (ws) => gonder(ws, { type: 'ice-sunuculari', ice: iceSunuculari(ws.host) }),
 	ping: (ws) => gonder(ws, { type: 'pong' }),
 };
 
@@ -1419,6 +1337,7 @@ wss.on('connection', (ws, req) => {
 		.split(',')[0]
 		.trim() || (req && req.socket ? req.socket.remoteAddress : '') || '';
 	ws.host = String((req && req.headers && req.headers.host) || '');
+	ws.acilis = gecenMs();
 	ws.ad = null;
 	ws.sesKanal = null;
 	ws.sessiz = false;
@@ -1436,12 +1355,22 @@ wss.on('connection', (ws, req) => {
 			return;
 		}
 		if (!m || typeof m !== 'object') return;
-		const isleyici = Object.prototype.hasOwnProperty.call(ISLEYICILER, m.type) ? ISLEYICILER[m.type] : null;
-		if (isleyici) guvenli(m.type, () => isleyici(ws, m));
+		if (!Object.hasOwn(ISLEYICILER, m.type)) return;
+		if (!ws.ad && !GIRISSIZ_ILETILER.has(m.type)) {
+			if (!SESSIZCE_ATLANANLAR.has(m.type)) gonder(ws, { type: 'hata', message: 'Önce giriş yap.', kod: 'giris-gerekli' });
+			return;
+		}
+		// Bir iletideki beklenmedik hata sunucuyu (ve herkesin bağlantısını) düşürmesin.
+		try {
+			ISLEYICILER[m.type](ws, m);
+		} catch (e) {
+			console.error(`[${m.type}] beklenmeyen hata:`, e?.stack || e);
+			gonder(ws, { type: 'hata', message: 'Sunucuda bir hata oldu; tekrar dene.' });
+		}
 	});
 	const kapandi = () => {
 		ws.canli = false;
-		if (ws.knockId) istekKapat(ws.knockId, false, null);
+		if (ws.knockId) istekKapat(ws.knockId, false);
 		ayril(ws);
 	};
 	ws.on('close', kapandi);
@@ -1450,12 +1379,14 @@ wss.on('connection', (ws, req) => {
 
 // Kapıda bekleyen istekler 2 dakikada bir düşsün (kimse karar vermezse).
 const kapiZamanlayici = setInterval(() => {
-	const simdi = Date.now();
+	const simdi = gecenMs();
 	for (const [id, b] of bekleyenler) {
 		if (simdi - b.zaman < beklemeSuresi) continue;
-		istekKapat(id, false, b.ad);
+		istekKapat(id, false);
 		girisRed(b.ws, 'İstek zaman aşımına düştü; tekrar dene.', 'zaman-asimi');
 	}
+	for (const [ip, s] of kapiDenemeleri) if (simdi - s.bas > KAPI_PENCERE_MS) kapiDenemeleri.delete(ip);
+	for (const ws of wss.clients) if (!ws.ad && !ws.knockId && simdi - ws.acilis > GIRISSIZ_SURE_MS) ws.terminate();
 }, 15000);
 
 // Kopan bağlantıları (telefon uykuya geçti, ağ değişti...) 15 saniyede bir yokla. Telefonlar arka
@@ -1479,7 +1410,7 @@ const nabiz = setInterval(() => {
 }, NABIZ_MS);
 
 // Dış IP değişirse (bulutun geçici IP'si) STUN/TURN sessizce ölür: relay adayı hiç oluşmaz,
-// ses bağlantısı kurulmaz. Konteyneri bilerek yeniden başlatıyoruz; açılışta yeni IP okunur.
+// ses bağlantısı kurulmaz. Bilerek çıkılır: systemd yeniden başlatır, açılışta yeni IP okunur.
 // .env'de DIS_IP sabitlenmişse karışmayız (kullanıcı bilerek yazmıştır).
 function disIpIzle() {
 	const zamanlayici = setInterval(async () => {
@@ -1513,15 +1444,25 @@ const ONIZLEME_TURLERI = {
 
 const uzanti = (ad) => (String(ad).split('.').pop() || '').toLowerCase();
 
+// En çok n birim; bir emojinin (iki birimlik karakter) ortasından kesilmez.
+const kes = (metin, n) => (metin.length > n ? metin.slice(0, n).replace(/[\ud800-\udbff]$/, '') : metin);
+
+// Kontrol karakterleri ve görünmeyenler: sıfır genişlikli boşluk/birleştirici, yazı yönü değiştiriciler,
+// boş görünen harfler. Kişi adında "taha" gibi görünen ikinci bir ad, dosya adında gizlenmiş bir uzantı
+// ("resimexe.png" görünen "resim<ters yaz>gnp.exe") olamasın.
+const GORUNMEZ = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/gu;
+
+// Kişi ve kanal adları: görünmeyenler atılır, boşluklar teke iner, sonda boşluk kalmaz.
+function sadeMetin(ham, enCok) {
+	const metin = String(ham ?? '').normalize('NFC').replace(GORUNMEZ, '').replace(/\s+/g, ' ').trim();
+	return kes(metin, enCok).trimEnd();
+}
+
 function guvenliAd(ham) {
-	return (
-		String(ham)
-			.replace(/[\u0000-\u001f\u007f]/g, '')
-			.replace(/[\\/]/g, '_')
-			.replace(/^\.+/, '')
-			.trim()
-			.slice(0, 120) || 'dosya'
-	);
+	const ad = String(ham).replace(GORUNMEZ, '').replace(/[\\/]/g, '_').replace(/^\.+/, '').trim();
+	// Uzun adda uzantı korunur (yoksa indirilen dosya neyle açılacağını bilmez).
+	const uz = ad.match(/\.[^.\s]{1,10}$/)?.[0] || '';
+	return (ad.length > 120 ? kes(ad, 120 - uz.length).trimEnd() + uz : ad) || 'dosya';
 }
 
 // Diskte boş yer (bayt); okunamazsa null.
@@ -1566,14 +1507,13 @@ const sunucu = http.createServer((req, res) => {
 			sesAskiMs: SES_ASKI_MS,
 			disIp: disIp || null, // STUN/TURN'ün duyurduğu dış IP (yanlışsa ses hiç kurulmaz)
 			turnAdresi: turnAdresi || null,
-			veritabani: db ? 'açık' : 'kapalı',
 		};
-		const yaz = (veri) => yanit(res, iyi ? 200 : 503, JSON.stringify(veri) + '\n', { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-		const sayilar = db ? Promise.all([db.sayilar(), db.kisiSayisi(), db.boyut()]) : Promise.resolve([{ mesaj: 0, dosya: 0 }, 0, 0]);
-		return sayilar.then(
-			([s, kisiSayisi, boyut]) => yaz({ ...govde, mesaj: s.mesaj, dosya: s.dosya, beyazListe: kisiSayisi, veritabaniBayt: boyut }),
-			() => yaz(govde),
-		);
+		try {
+			Object.assign(govde, { veritabani: 'açık', ...db.sayilar(), beyazListe: beyazListeAdlari.length, veritabaniBayt: db.boyut() });
+		} catch (e) {
+			govde.veritabani = 'hatalı: ' + e.message;
+		}
+		return yanit(res, iyi ? 200 : 503, JSON.stringify(govde) + '\n', { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
 	}
 	dosyaSun(req, res, yol);
 });
@@ -1590,7 +1530,7 @@ sunucu.on('upgrade', (req, soket, bas) => {
 	wss.handleUpgrade(req, soket, bas, (ws) => wss.emit('connection', ws, req));
 });
 
-async function kapat(sinyal) {
+function kapat(sinyal) {
 	if (kapaniyor) return;
 	kapaniyor = true;
 	console.log(`Kapanıyor (${sinyal}).`);
@@ -1598,17 +1538,16 @@ async function kapat(sinyal) {
 	clearInterval(kapiZamanlayici);
 	for (const ws of wss.clients) ws.close(1001, 'sunucu kapanıyor');
 	sunucu.close();
-	const bitir = async () => {
+	const bitir = () => {
 		try {
-			await db?.kapat();
+			db?.kapat();
 		} catch {}
 		process.exit(0);
 	};
-	if (turn) {
-		turn.once('exit', bitir);
-		turn.kill('SIGTERM');
-		setTimeout(bitir, 3000).unref();
-	} else await bitir();
+	if (!turn) return bitir();
+	turn.once('exit', bitir);
+	turn.kill('SIGTERM');
+	setTimeout(bitir, 3000).unref();
 }
 process.on('SIGTERM', () => kapat('SIGTERM'));
 process.on('SIGINT', () => kapat('SIGINT'));
@@ -1623,40 +1562,36 @@ sunucu.on('error', (e) => {
 async function main() {
 	try {
 		db = veritabani.ac(VERI_KLASORU);
-		await db.hazir;
 	} catch (e) {
 		console.error('Veritabanı açılamadı: ' + e.message);
 		process.exit(1);
 	}
 	try {
-		kanallar = await db.kanallarGetir();
+		kanallar = db.kanallarGetir();
 		if (!kanallar.length) {
-			for (const k of VARSAYILAN_KANALLAR) await db.kanalEkle(k);
-			kanallar = await db.kanallarGetir();
+			for (const k of VARSAYILAN_KANALLAR) db.kanalEkle(k);
+			kanallar = db.kanallarGetir();
 			console.log('[kanal] varsayılan kanallar oluşturuldu');
 		}
 		console.log(`[kanal] ${kanallar.length} kanal: ${kanallar.map((k) => k.id).join(', ')}`);
-		const [boyut, s] = await Promise.all([db.boyut(), db.sayilar()]);
-		console.log(`[veritabanı] ${(boyut / 1048576).toFixed(1)} MB, ${s.mesaj} mesaj, ${s.dosya} dosya kaydı`);
+		const s = db.sayilar();
+		console.log(`[veritabanı] ${(db.boyut() / 1048576).toFixed(1)} MB, ${s.mesaj} mesaj, ${s.dosya} dosya kaydı`);
 	} catch (e) {
 		console.error('Kanallar yüklenemedi: ' + e.message);
 		process.exit(1);
 	}
 	// Kişi limiti: DB'de kayıtlı değer varsa .env varsayılanını geçersiz kılar.
 	try {
-		const kayitli = await db.ayarOku('kisi_limiti');
-		const n = Number(kayitli);
+		const n = Number(db.ayarOku('kisi_limiti'));
 		if (Number.isInteger(n) && n >= MIN_KISI_LIMITI && n <= MAKS_KISI_LIMITI) maxKullanici = n;
 	} catch (e) {
 		console.error('[ayar] kişi limiti okunamadı: ' + e.message);
 	}
 	// Beyaz liste boşsa ilk (yönetici) anahtarı üret; kullanıcı dosyadan okuyup bağlantıyla girer.
 	try {
-		beyazListeSayisi = await db.kisiSayisi();
-		if (!beyazListeSayisi) {
+		if (!db.kisiSayisi()) {
 			const anahtar = ILK_ANAHTAR || crypto.randomBytes(ANAHTAR_BAYT).toString('hex');
-			await db.kisiKaydet({ ad: YONETICI_ADI, anahtar, yonetici: 1 });
-			beyazListeSayisi = 1;
+			db.kisiKaydet({ ad: YONETICI_ADI, anahtar, yonetici: 1 });
 			const dosya = path.join(VERI_KLASORU, 'ilk-anahtar.txt');
 			const adres = SITE_ADRESI.replace(/\/$/, '');
 			const metin =
@@ -1666,10 +1601,10 @@ async function main() {
 				`Giriş bağlantısı: ${adres}/#anahtar=${anahtar}\n\n` +
 				'Bağlantıyı bir kez aç: anahtar tarayıcına yazılır ve bir daha sormaz.\n' +
 				'Bu dosyayı kaydettikten sonra silebilirsin.\n';
-			await fs.promises.writeFile(dosya, metin, { mode: 0o600 });
+			fs.writeFileSync(dosya, metin, { mode: 0o600 });
 			console.log(`[beyaz liste] ilk anahtar oluşturuldu (${YONETICI_ADI}) → ${dosya}`);
 		}
-		await beyazListeTazele(false); // çevrimdışı beyaz liste adları arayüzde görünsün
+		beyazListeTazele(); // çevrimdışı beyaz liste adları arayüzde görünsün
 	} catch (e) {
 		console.error('Beyaz liste hazırlanamadı: ' + e.message);
 		process.exit(1);

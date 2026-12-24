@@ -300,6 +300,51 @@ async function turnAl(port, kullanici, sifre) {
 		assert.ok(Array.isArray(yonetici.hazir.beyazListeAdlari), 'hazir.beyazListeAdlari dizi olmalı');
 	});
 
+	await dene('giriş yapmadan: sohbet geçmişi, kanallar, beyaz liste, TURN şifresi okunamaz; içeriye de bir şey ulaşmaz', async () => {
+		const metin = 'yalnızca içeridekilere (deneme) ' + kimlik;
+		yonetici.yolla({ type: 'yazi', kanal: YAZI_KANAL, metin });
+		await yonetici.bekle((m) => m.type === 'yazi' && m.mesaj.metin === metin);
+		await new Promise((r) => setTimeout(r, 100));
+		yonetici.topla();
+		const iletiler = [
+			{ type: 'gecmis', kanal: YAZI_KANAL },
+			{ type: 'gecmis', kanal: 'olmayan-kanal' }, // kanal adları da yoklanamasın (yanıtı aynı olmalı)
+			{ type: 'yazi', kanal: YAZI_KANAL, metin: 'dışarıdan' },
+			{ type: 'yaziyor', kanal: YAZI_KANAL },
+			{ type: 'beyaz-liste' },
+			{ type: 'sunucu-bilgi' },
+			{ type: 'ice-iste' },
+			{ type: 'tani', veri: {} },
+			{ type: 'at', ad: 'taha' },
+			{ type: 'kisi-limiti', deger: 50 },
+			{ type: 'giris-karari', id: 'x', kabul: true },
+			{ type: 'kanal-ekle', tur: 'yazi', ad: 'dışarıdan' },
+			{ type: 'kanal-sil', kanal: YAZI_KANAL },
+			{ type: 'sohbet-temizle', kanal: '', gun: 0 },
+			{ type: 'dosya-paylas', kanal: YAZI_KANAL, id: 'a'.repeat(24), ad: 'a.txt', boyut: 1 },
+			{ type: 'dosya-sun', idler: [] },
+			{ type: 'dosya-sinyal', to: 'taha', veri: { tur: 'teklif' } },
+			{ type: 'ses-gir', kanal: SES_KANAL },
+			{ type: 'ses-cik' },
+			{ type: 'sessiz', sessiz: true },
+			{ type: 'yayin', yayin: { goruntu: true } },
+			{ type: 'sdp', to: 'taha', sdp: {} },
+		];
+		// Arka planda akanlar (yeniden bağlanırken 'hazir'den önce gidebilir) yanıtsız atlanır; kullanıcının
+		// isteklerine "önce giriş yap" denir.
+		const sessizce = ['yaziyor', 'ice-iste', 'tani', 'dosya-sun', 'dosya-sinyal', 'ses-cik', 'sessiz', 'yayin', 'sdp'];
+		const ws = await istemci();
+		for (const m of iletiler) ws.yolla(m);
+		ws.yolla({ type: 'ping' }); // iletiler sırayla işlenir: pong geldiyse hepsine yanıt verilmiştir
+		await ws.bekle('pong');
+		const gelen = ws.topla();
+		assert.deepEqual([...new Set(gelen.map((m) => m.kod || JSON.stringify(m)))], ['giris-gerekli']);
+		assert.equal(gelen.length, iletiler.filter((m) => !sessizce.includes(m.type)).length);
+		ws.kopar();
+		await new Promise((r) => setTimeout(r, 100));
+		assert.deepEqual(yonetici.topla(), [], 'içeridekilere hiçbir şey yayınlanmamalı');
+	});
+
 	await dene('beyaz liste: anahtarsız giriş izin ister, kabul edilince anahtar verilir', async () => {
 		const ws = await istemci();
 		await girisGonder(ws, { type: 'giris', ad: 'ayse-' + kimlik, id: 'a1' });
@@ -346,6 +391,54 @@ async function turnAl(port, kullanici, sifre) {
 		ws.close();
 		// Bekleyen istek bağlantı kapanınca düşmeli.
 		await new Promise((r) => setTimeout(r, 200));
+	});
+
+	await dene('kapı: aynı adla yeni istek gelince eskisine söylenir; adını değiştirip yeniden çalanın eski isteği düşer', async () => {
+		const ad = 'kapida-' + kimlik;
+		yonetici.topla();
+		const ilk = await kapiCal(ad, 'k1');
+		const i1 = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad === ad);
+		const sonraki = await kapiCal(ad, 'k2');
+		assert.equal(sonraki.bekleniyor.type, 'bekleniyor');
+		assert.equal((await ilk.bekle('giris-red')).kod, 'yeni-istek', 'ilk isteyen sonsuza dek beklememeli');
+		await yonetici.bekle((m) => m.type === 'istek-kapandi' && m.id === i1.id && !m.kabul);
+		ilk.close();
+		// Aynı bağlantı adını düzeltip art arda çalarsa kendi eski istekleri birikmez (IP başına 3 sınırına
+		// takılmaz) ve bağlantı kapanınca ardında istek kalmaz.
+		for (let i = 0; i < 4; i++) {
+			await girisGonder(sonraki, { type: 'giris', ad: `${ad}-${i}`, id: 'k2' });
+			const y = await sonraki.bekle((m) => m.type === 'bekleniyor' || m.type === 'giris-red');
+			assert.equal(y.type, 'bekleniyor', `${i + 1}. deneme: ${y.message || ''}`);
+		}
+		sonraki.close();
+		await new Promise((r) => setTimeout(r, 200));
+		const olaylar = yonetici.topla();
+		const acilan = olaylar.filter((m) => m.type === 'giris-istegi').map((m) => m.id);
+		const kapanan = olaylar.filter((m) => m.type === 'istek-kapandi').map((m) => m.id);
+		assert.deepEqual([...acilan].sort(), [...kapanan].sort(), 'açılan her istek kapanmalı');
+	});
+
+	await dene('ad: görünmez karakterler ve fazla boşluk atılır, emoji ortadan bölünmez, verilen adla atılabilir', async () => {
+		// "ta<sıfır genişlikli boşluk>ha": içerideki taha'nın yerine geçilemez.
+		const taklit = await kapiCal('ta\u200bha', 'g1');
+		assert.equal(taklit.bekleniyor.kod, 'ad-kullaniliyor', JSON.stringify(taklit.bekleniyor));
+		taklit.close();
+		const bos = await kapiCal('\u200b\u2060 \u3164', 'g2');
+		assert.equal(bos.bekleniyor.kod, 'ad', 'yalnızca görünmez karakterden oluşan ad boş sayılır');
+		bos.close();
+		// 32. karakter boşluğa denk gelirse sonda kalmaz (eskiden kalıyordu ve o kişi atılamıyordu).
+		const uzun = ('u' + kimlik).padEnd(31, 'z');
+		const a = await kapiCal(uzun + '  \u202e son', 'g3');
+		const ia = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad.startsWith('u' + kimlik));
+		assert.equal(ia.ad, uzun);
+		yonetici.yolla({ type: 'giris-karari', id: ia.id, kabul: true });
+		assert.equal((await a.bekle('hazir')).ad, uzun);
+		yonetici.yolla({ type: 'at', ad: uzun });
+		await a.bekle('atildi');
+		const e = await kapiCal('e'.repeat(31) + '😀', 'g4');
+		const ie = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad.startsWith('eee'));
+		assert.equal(ie.ad, 'e'.repeat(31), 'emoji yarım kalmamalı');
+		e.close();
 	});
 
 	await dene('beyaz liste: içeride kimse yokken kapı çalınamaz', async () => {
@@ -605,7 +698,19 @@ async function turnAl(port, kullanici, sifre) {
 		a.yolla({ type: 'dosya-paylas', kanal: YAZI_KANAL, id: crypto.randomBytes(12).toString('hex'), ad: 'a', boyut: 0 });
 		assert.match((await a.bekle('hata')).message, /Boş/);
 		a.yolla({ type: 'dosya-paylas', kanal: YAZI_KANAL, id, ad: 'aynı', boyut: 5 });
-		assert.match((await a.bekle('hata')).message, /paylaşılamadı/);
+		const red = await a.bekle('hata');
+		assert.match(red.message, /paylaşılamadı/);
+		assert.deepEqual([red.kod, red.id], ['dosya-red', id]);
+		// Uzun ad kısalır ama uzantısı kalır; yazı yönü karakteriyle gizlenmiş uzantı ("resimexe.png" görünen
+		// resim<ters>gnp.exe) olduğu gibi görünür.
+		const uzunId = crypto.randomBytes(12).toString('hex');
+		a.yolla({ type: 'dosya-paylas', kanal: YAZI_KANAL, id: uzunId, ad: 'ü'.repeat(200) + '.webm', boyut: 5 });
+		const uzunDosya = (await b.bekle((x) => x.type === 'yazi' && x.mesaj.dosya?.id === uzunId)).mesaj.dosya;
+		assert.equal(uzunDosya.ad, 'ü'.repeat(115) + '.webm');
+		assert.equal(uzunDosya.tur, 'video/webm');
+		const gizliId = crypto.randomBytes(12).toString('hex');
+		a.yolla({ type: 'dosya-paylas', kanal: YAZI_KANAL, id: gizliId, ad: 'resim\u202egnp.exe', boyut: 5 });
+		assert.equal((await b.bekle((x) => x.type === 'yazi' && x.mesaj.dosya?.id === gizliId)).mesaj.dosya.ad, 'resimgnp.exe');
 		// Paylaşan ayrılınca dosya artık sunulmuyor.
 		a.close();
 		await b.bekle((x) => x.type === 'dosya-durum' && !x.sunulan.includes(id));
@@ -614,9 +719,9 @@ async function turnAl(port, kullanici, sifre) {
 		const a2 = await gir('x', 'p1', a.anahtar);
 		const c = await gir('p2p-c-' + kimlik, 'p3');
 		c.yolla({ type: 'dosya-sun', idler: [id] });
-		assert.deepEqual((await c.bekle('dosya-sun')).idler, [], 'başkasının dosyası sunulamaz');
+		assert.deepEqual(await c.bekle('dosya-sun'), { type: 'dosya-sun', idler: [], red: [id] }, 'başkasının dosyası sunulamaz');
 		a2.yolla({ type: 'dosya-sun', idler: [id, 'f'.repeat(24)] });
-		assert.deepEqual((await a2.bekle('dosya-sun')).idler, [id], 'yalnızca kendi paylaştığı ve sohbette duran dosya');
+		assert.deepEqual(await a2.bekle('dosya-sun'), { type: 'dosya-sun', idler: [id], red: ['f'.repeat(24)] }, 'yalnızca kendi paylaştığı ve sohbette duran dosya');
 		await c.bekle((x) => x.type === 'dosya-durum' && x.sunulan.includes(id));
 		a2.close();
 		c.close();
@@ -899,6 +1004,40 @@ async function turnAl(port, kullanici, sifre) {
 		return ws.bekle((m) => m.type === 'kanallar' && kosul(m.kanallar));
 	};
 
+	await dene('geçmiş: tam 50 mesajda "bitti"; 51.de devamı var; sayfalar ve en eski mesaj doğru', async () => {
+		const ekle = await kanalIslem(yonetici, { type: 'kanal-ekle', tur: 'yazi', ad: 'sayfa-' + kimlik }, (ks) => ks.some((k) => k.ad === 'sayfa-' + kimlik));
+		const kanal = ekle.kanallar.find((k) => k.ad === 'sayfa-' + kimlik).id;
+		const gecmis = async (once = 0) => {
+			yonetici.yolla({ type: 'gecmis', kanal, once });
+			return yonetici.bekle((m) => m.type === 'gecmis' && m.kanal === kanal);
+		};
+		assert.deepEqual(await gecmis(), { type: 'gecmis', kanal, once: 0, mesajlar: [], bitti: true, ilk: 0 });
+		// Hız sınırı kişi başı 10 saniyede 12 mesaj: beş kişi yazar.
+		const yazanlar = [];
+		for (let i = 0; i < 5; i++) yazanlar.push(await gir(`yazan${i}-${kimlik}`, 'y' + i));
+		const yazdir = async (n) => {
+			for (let i = 0; i < n; i++) yazanlar[i % 5].yolla({ type: 'yazi', kanal, metin: 'm' + i });
+			for (let i = 0; i < n; i++) await yonetici.bekle((m) => m.type === 'yazi' && m.kanal === kanal);
+		};
+		await yazdir(50);
+		const elli = await gecmis();
+		assert.equal(elli.mesajlar.length, 50);
+		assert.equal(elli.bitti, true, 'tam 50 mesaj: daha eskisi yok');
+		assert.equal(elli.ilk, elli.mesajlar[0].id);
+		await yazdir(1);
+		const elliBir = await gecmis();
+		assert.equal(elliBir.bitti, false);
+		assert.equal(elliBir.ilk, elli.ilk);
+		const eski = await gecmis(elliBir.mesajlar[0].id);
+		assert.deepEqual([eski.once, eski.mesajlar.length, eski.bitti], [elliBir.mesajlar[0].id, 1, true]);
+		// Reddedilen mesaj, istemci yazı kutusuna geri koyabilsin diye işaretlidir.
+		for (let i = 0; i < 13; i++) yazanlar[0].yolla({ type: 'yazi', kanal, metin: 'hızlı ' + i });
+		assert.equal((await yazanlar[0].bekle('hata')).kod, 'yazi-red');
+		for (const w of yazanlar) w.close();
+		await kanalIslem(yonetici, { type: 'kanal-sil', kanal }, (ks) => !ks.some((k) => k.id === kanal));
+		yonetici.topla();
+	});
+
 	await dene('kanal: yazılı kanal eklenir, mesaj alır, silinince mesajları da gider', async () => {
 		const a = await gir('kanalci-' + kimlik, 'k1');
 		const ad = 'deneme ' + crypto.randomBytes(3).toString('hex');
@@ -1092,19 +1231,25 @@ async function turnAl(port, kullanici, sifre) {
 		await hepsiniAt();
 		const saglik = await (await fetch(ADRES + '/saglik')).json();
 		const max = Number(saglik.maxKullanici || 10);
-		const eklenen = [];
-		for (let i = 0; i < max - 1; i++) {
+		const kapida = async (i) => {
 			const ad = `dolu${i}-` + kimlik;
-			const ws = await istemci();
-			await girisGonder(ws, { type: 'giris', ad, id: 'd' + i });
-			const ilk = await ws.bekle((m) => ['bekleniyor', 'giris-red'].includes(m.type));
-			if (ilk.type !== 'bekleniyor') throw new Error('dolu döngüsü ' + i + ': ' + JSON.stringify(ilk));
-			const istek = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad === ad);
-			yonetici.yolla({ type: 'giris-karari', id: istek.id, kabul: true });
+			const ws = await kapiCal(ad, 'd' + i);
+			if (ws.bekleniyor.type !== 'bekleniyor') throw new Error('dolu döngüsü ' + i + ': ' + JSON.stringify(ws.bekleniyor));
+			ws.istek = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad === ad);
+			return ws;
+		};
+		for (let i = 0; i < max - 2; i++) {
+			const ws = await kapida(i);
+			yonetici.yolla({ type: 'giris-karari', id: ws.istek.id, kabul: true });
 			await ws.bekle('hazir');
 			ws.close();
-			eklenen.push(ad);
 		}
+		// Bir kişilik yer kaldı, kapıda iki kişi var: ikisi art arda kabul edilse de biri girer.
+		const son = [await kapida('x'), await kapida('y')];
+		for (const ws of son) yonetici.yolla({ type: 'giris-karari', id: ws.istek.id, kabul: true });
+		const sonuc = await Promise.all(son.map((ws) => ws.bekle((m) => m.type === 'hazir' || m.type === 'giris-red')));
+		assert.deepEqual(sonuc.map((m) => m.kod || m.type).sort(), ['dolu', 'hazir'], 'kişi sınırı aşılmamalı');
+		for (const ws of son) ws.close();
 		// Liste doldu: kapıyı çalan kişi içeriye bile sorulmadan reddedilir.
 		const ws = await istemci();
 		await girisGonder(ws, { type: 'giris', ad: 'fazla-' + kimlik, id: 'f1' });

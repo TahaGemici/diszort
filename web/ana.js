@@ -246,6 +246,7 @@ let iceZamani = 0;
 let mesajVerisi = []; // aktif kanalın mesajları (eskiden yeniye)
 let gecmisBitti = true;
 let gecmisIstegi = { kanal: '', zaman: 0 }; // yanıtı beklenen geçmiş isteği (aynı kanala üst üste istenmesin)
+let gidenYazilar = []; // gönderilen, sunucudan yankısı gelmeyen mesajlar: { kanal, metin, sinir, kopuk }
 const okunmamis = new Map(); // kanal id -> okunmamış mesaj sayısı
 const yaziyorlar = new Map(); // ad -> son "yazıyor" zamanı
 const istekler = new Map(); // giriş isteği id -> { ad, kart }
@@ -253,6 +254,7 @@ const istekler = new Map(); // giriş isteği id -> { ad, kart }
 // Ses
 let sesKanal = ''; // içinde olduğum sesli kanal
 let sesHedef = ''; // girmeye çalıştığım kanal ('ses-girdi' bekleniyor)
+let sesVazgecilen = ''; // yanıtı beklenirken vazgeçilen giriş: 'ses-girdi' geç gelse de girilmez
 let sesGiriliyor = false;
 let mikrofon = null; // getUserMedia akışı
 let mikIslem = null; // mikrofonun yolu: RNNoise ({ dugum, ... }) ya da, RNNoise yokken, kazanç ({ kazanc, ... })
@@ -266,6 +268,23 @@ const sesDurumlari = new Map(); // ad -> { sessiz, sagir, askida } (sunucudan)
 const konusanlar = new Set(); // şu an konuşanlar (benim kanalımda, ben dahil)
 
 // ---------------------------------------------------------------- sunucu bağlantısı
+
+// Bağlanmaya tanınan süre: soketin açılıp sunucunun ilk sözünü (hazir, bekleniyor, giris-red) söylemesi.
+// Ağ değişirken ya da giriş sayfalı Wi-Fi'da istek yanıtsız kalabilir; tarayıcı bunu dakikalar sonra
+// (Chrome ~4 dk) hata sayar, o süre boyunca "bağlanılıyor…" yazısında takılı kalınırdı.
+const BAGLANMA_SURESI = 15000;
+let baglanmaZamanlayici = null;
+function baglanmayiBekle(sok) {
+	const baslangic = Date.now();
+	clearTimeout(baglanmaZamanlayici);
+	baglanmaZamanlayici = setTimeout(() => {
+		if (ws !== sok) return;
+		// Sayfa dondurulmuştu: geç çalışan denetim karar vermez, yeniden ölçer.
+		if (Date.now() - baslangic > BAGLANMA_SURESI + 3000) return baglanmayiBekle(sok);
+		soketBirak(sok);
+		baglantiKoptu();
+	}, BAGLANMA_SURESI);
+}
 
 function soketBirak(sok) {
 	if (!sok) return;
@@ -282,6 +301,7 @@ function baglan() {
 	if (oturumVardi) baglantiRozeti('bağlanılıyor…');
 	const sok = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/rtc');
 	ws = sok;
+	baglanmayiBekle(sok);
 	// Her işleyici yalnızca kendi soketine bakar: eski bir soketin geç gelen olayı (kapanış, mesaj)
 	// geçerli bağlantıyı bozamaz.
 	sok.onopen = () => {
@@ -290,6 +310,7 @@ function baglan() {
 	};
 	sok.onmessage = (olay) => {
 		if (ws !== sok) return;
+		clearTimeout(baglanmaZamanlayici);
 		sonSunucuMesaji = Date.now();
 		let m;
 		try {
@@ -363,7 +384,7 @@ let canlilikZamanlayici = null;
 function canlilikDenetle(sureMs) {
 	if (durduruldu) return;
 	if (!ws || ws.readyState !== WebSocket.OPEN) return hemenDene();
-	if (!bagliyim || canlilikZamanlayici) return;
+	if (!(bagliyim || bekleyenIstek) || canlilikZamanlayici) return;
 	const sok = ws;
 	const baslangic = Date.now();
 	gonder({ type: 'ping' });
@@ -377,7 +398,7 @@ function canlilikDenetle(sureMs) {
 }
 // Sunucudan uzun süre bir şey gelmezse yokla.
 setInterval(() => {
-	if (bagliyim && Date.now() - sonSunucuMesaji > 25000) canlilikDenetle(10000);
+	if ((bagliyim || bekleyenIstek) && Date.now() - sonSunucuMesaji > 25000) canlilikDenetle(10000);
 }, 15000);
 // Öne alınınca, ağ gelince/değişince, dondurulmuş sayfa uyanınca: hemen yokla, sesi uyandır.
 function uyandi() {
@@ -546,7 +567,7 @@ function mesaj(m) {
 			sunulanlarGeldi(m.sunulan);
 			break;
 		case 'dosya-sun':
-			sunduklarimOnaylandi(m.idler);
+			sunduklarimOnaylandi(m);
 			break;
 		case 'dosya-sinyal':
 			dosyaSinyaliGeldi(m.from, m.veri);
@@ -563,7 +584,14 @@ function mesaj(m) {
 		case 'hata':
 			durum(m.message, true);
 			if (m.kod === 'ses-dolu' || m.kod === 'ses-kanal-yok') sesGirisiBasarisiz();
-			if ($('temizle').disabled) gonder({ type: 'sunucu-bilgi' }); // temizlik reddedildiyse düğme geri gelsin
+			if (m.kod === 'yazi-red') yaziReddedildi();
+			if (m.kod === 'dosya-red') paylasimiBirak(m.id, false);
+			if ($('temizle').disabled) {
+				// Temizlik reddedilmiş olabilir: düğme geri gelsin. Burada açılır; açılması yanıta bağlı
+				// olsaydı, o yanıt da hata olunca istek sonsuza dek yinelenirdi.
+				$('temizle').disabled = false;
+				gonder({ type: 'sunucu-bilgi' });
+			}
 			break;
 	}
 }
@@ -575,7 +603,7 @@ let girisKovasi = 1;
 // Sunucu yeni sürüme geçti (yeniden bağlanınca 'hazir.surum' değişti): eski arayüz yeni sunucuyla
 // konuşmasın diye sayfayı yenile. Sesli kanal ve yazılmakta olan mesaj yenilemeden sonra geri gelir.
 function surumYenile() {
-	oturumYaz('surum-yenile', { ses: sesKanal || '', taslak: $('metin').value || '' });
+	oturumYaz('surum-yenile', { ses: sesKanal || '', taslak: $('metin').value || '', giden: gidenYazilar });
 	durum('Sunucu güncellendi; sayfa yenileniyor…');
 	if (sesKanal) gonder({ type: 'ses-cik' });
 	durduruldu = true;
@@ -584,7 +612,11 @@ function surumYenile() {
 function surumYenilemesindenDon() {
 	const kayit = oturumAl('surum-yenile');
 	if (!kayit) return;
-	if (kayit.taslak && !$('metin').value) $('metin').value = kayit.taslak;
+	if (kayit.taslak && !$('metin').value) {
+		$('metin').value = kayit.taslak;
+		yaziKutusuBoyu();
+	}
+	if (Array.isArray(kayit.giden)) gidenYazilar = kayit.giden.map((g) => ({ ...g, kopuk: true }));
 	if (kayit.ses && kanalBilgi(kayit.ses)) setTimeout(() => sesAc(kayit.ses), 300);
 }
 
@@ -603,6 +635,7 @@ function oturumHazir(m) {
 	bagliyim = true;
 	oturumVardi = true;
 	durduruldu = false;
+	for (const g of gidenYazilar) g.kopuk = true; // önceki bağlantıda gönderildi, yankısı gelmedi
 	bekleyenIstek = false;
 	yenidenDene = 0;
 	frenDenemesi = 0;
@@ -654,6 +687,7 @@ function oturumHazir(m) {
 			gonder({ type: 'ses-gir', kanal: sesKanal, devam: true, sessiz: mikSessizMi(), sagir: ayar.sagir, yayin: yayinBilgisi() });
 		}
 	}
+	gidenleriSor();
 	sesPaneliCiz();
 	dosyaKartlariniGuncelle();
 }
@@ -1093,52 +1127,46 @@ function kanalSec(id, odakla = true) {
 const gecmisBekleniyor = () => gecmisIstegi.kanal === aktifKanal && Date.now() - gecmisIstegi.zaman < 8000;
 function gecmisYukle() {
 	if (!bagliyim || !aktifKanal || gecmisBekleniyor()) return;
-	gecmisIstegi = { kanal: aktifKanal, zaman: Date.now() };
-	gonder({ type: 'gecmis', kanal: aktifKanal, once: mesajVerisi.length ? mesajVerisi[0].id : 0 });
+	const once = mesajVerisi.length ? mesajVerisi[0].id : 0;
+	gecmisIstegi = { kanal: aktifKanal, zaman: Date.now(), once };
+	gonder({ type: 'gecmis', kanal: aktifKanal, once });
 }
 
-// Yeniden bağlanınca: kaçırılan mesajları al (kaydırma yeri korunur).
+// Yeniden bağlanınca: kaçırılan mesajları al (kaydırma yeri korunur). sinir: kopmadan önce görülen en
+// yeni mesaj; yanıt gelene kadar canlı düşenler onu değiştirmez.
 function gecmisTazele() {
 	if (!bagliyim || !aktifKanal) return;
-	gecmisIstegi = { kanal: aktifKanal, zaman: Date.now() };
+	gecmisIstegi = { kanal: aktifKanal, zaman: Date.now(), once: 0, sinir: mesajVerisi.at(-1)?.id || 0 };
 	gonder({ type: 'gecmis', kanal: aktifKanal, once: 0 });
 }
 
 function gecmisGeldi(m) {
-	if (gecmisIstegi.kanal === m.kanal) gecmisIstegi = { kanal: '', zaman: 0 };
-	if (m.kanal !== aktifKanal) return;
+	gidenleriDenetle(m);
+	// Yalnızca beklenen sayfa işlenir: kanaldan çıkıp dönünce eski isteğin geç gelen sayfası araya
+	// girseydi, onunla son sayfa arasında görünmeyen bir boşluk kalabilirdi.
+	if (m.kanal !== aktifKanal || (m.once != null && (gecmisIstegi.kanal !== m.kanal || gecmisIstegi.once !== m.once))) return;
+	const sinir = gecmisIstegi.kanal === m.kanal ? gecmisIstegi.sinir || 0 : 0;
+	gecmisIstegi = { kanal: '', zaman: 0 };
 	const gelen = m.mesajlar || [];
-	if (!mesajVerisi.length) {
-		gecmisBitti = !!m.bitti;
-		mesajVerisi = gelen;
-		mesajlariCiz(true);
-		return;
-	}
-	const bilinen = new Set(mesajVerisi.map((x) => x.id));
+	let eldeki = mesajVerisi;
+	// m.ilk: kanalda duran en eski mesaj. Ondan eskiler biz bağlı değilken silinmiş (sohbet temizlendi).
+	if (m.ilk != null) eldeki = eldeki.filter((x) => m.ilk && x.id >= m.ilk);
+	// Kopukken bir sayfadan çok mesaj gelmiş: arada görünmeyen bir boşluk kalmasın, eskiler bırakılır.
+	if (sinir && gelen.length && gelen[0].id > sinir) eldeki = eldeki.filter((x) => x.id >= gelen[0].id);
+	const bilinen = new Set(eldeki.map((x) => x.id));
 	const yeniler = gelen.filter((x) => !bilinen.has(x.id));
-	if (!yeniler.length) {
-		if (gelen.length && gelen[0].id < mesajVerisi[0].id) gecmisBitti = !!m.bitti;
-		$('daha-eski').hidden = gecmisBitti;
-		return;
-	}
-	const enYeni = mesajVerisi[mesajVerisi.length - 1].id;
-	if (yeniler.every((x) => x.id < mesajVerisi[0].id)) {
-		// "Daha eski" sayfası: başa ekle, kaydırma yerini koru.
-		gecmisBitti = !!m.bitti;
-		mesajVerisi = yeniler.concat(mesajVerisi);
-		mesajlariCiz(false);
-	} else if (gelen.length && gelen[0].id > enYeni) {
-		// Kopukken 50'den fazla mesaj gelmiş: aradaki boşluk yüzünden baştan çiz.
-		gecmisBitti = !!m.bitti;
-		mesajVerisi = gelen;
-		mesajlariCiz(true);
-	} else {
-		// Kopukken gelenler: sona ekle.
-		const yakin = dibeYapisik || dibeYakin();
-		mesajVerisi = mesajVerisi.concat(yeniler.filter((x) => x.id > enYeni)).sort((a, b) => a.id - b.id);
-		mesajlariCiz(false);
-		if (yakin) dibeKaydir();
-	}
+	// Bu sayfa eldekilerin başına kadar uzanıyorsa kanalın başına gelinip gelinmediğini o söyler.
+	const bitti = !gelen.length || !eldeki.length || gelen[0].id <= eldeki[0].id ? !!m.bitti : gecmisBitti;
+	if (mesajVerisi.length && !yeniler.length && eldeki.length === mesajVerisi.length && bitti === gecmisBitti) return;
+	const yakin = dibeYapisik || dibeYakin();
+	const eskiSayfa = !!eldeki.length && yeniler.every((x) => x.id < eldeki[0].id);
+	const yeniSayisi = sinir ? yeniler.filter((x) => x.id > sinir && x.ad !== benimAdim).length : 0;
+	gecmisBitti = bitti;
+	mesajVerisi = eldeki.concat(yeniler).sort((a, b) => a.id - b.id);
+	mesajlariCiz(!eldeki.length);
+	if (!eldeki.length || eskiSayfa) return;
+	if (yakin) dibeKaydir();
+	else if (yeniSayisi) yeniMesajVar(yeniSayisi);
 }
 
 $('daha-eski').addEventListener('click', () => {
@@ -1160,6 +1188,30 @@ function zamanYaz(z) {
 	const bugun = new Date().toDateString() === d.toDateString();
 	return bugun ? 'Bugün ' + saatYaz(z) : d.toLocaleDateString('tr-TR') + ' ' + saatYaz(z);
 }
+// Gün ayırıcı ve saatler. Sayfa günlerce açık kalabilir: gün değişince "Bugün" yazanlar tazelenir.
+function gunAyirici(z) {
+	const e = el('div', 'gun', gunEtiketi(z));
+	e.dataset.zaman = z;
+	return e;
+}
+function saatYap(z, sinif) {
+	const e = el('span', sinif, saatYaz(z));
+	e.title = zamanYaz(z);
+	e.dataset.zaman = z;
+	return e;
+}
+let cizilenGun = gunAnahtari(Date.now());
+function gunuTazele() {
+	const gun = gunAnahtari(Date.now());
+	if (gun === cizilenGun) return;
+	cizilenGun = gun;
+	for (const e of $('mesajlar').querySelectorAll('[data-zaman]')) {
+		const z = Number(e.dataset.zaman);
+		if (e.classList.contains('gun')) e.textContent = gunEtiketi(z);
+		else e.title = zamanYaz(z);
+	}
+}
+setInterval(gunuTazele, 60000);
 
 function boyutYaz(n) {
 	n = Number(n) || 0;
@@ -1178,31 +1230,67 @@ function sureYaz(sn) {
 }
 
 // Bağlantılar tıklanabilir, @adın vurgulanır. Metin hep textContent ile eklenir (HTML çalışmaz).
-const BAGLANTI_KALIBI = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]}])/giu;
-function bahsediyorMu(metin) {
-	if (!benimAdim) return false;
-	const benimKucuk = benimAdim.toLocaleLowerCase('tr');
-	return String(metin)
-		.split(/(@[\p{L}\p{N}_.-]+)/u)
-		.some((p) => p.startsWith('@') && p.slice(1).toLocaleLowerCase('tr') === benimKucuk);
+const BAGLANTI_KALIBI = /https?:\/\/[^\s<>"']+/giu;
+const ACILISI = { ')': '(', ']': '[', '}': '{' };
+// Cümlenin noktalaması bağlantıya katılmaz. Kapanan parantez, bağlantının içinde açıldıysa kalır:
+// "(bkz. https://ornek.com/a)" → …/a, "https://tr.wikipedia.org/wiki/Mersin_(il)" → olduğu gibi.
+function baglantiKirp(adres) {
+	for (;;) {
+		const son = adres.at(-1);
+		const fazla = ACILISI[son] ? adres.split(son).length > adres.split(ACILISI[son]).length : '.,;:!?'.includes(son);
+		if (!fazla) return /^https?:\/\/[^/]/i.test(adres) ? adres : '';
+		adres = adres.slice(0, -1);
+	}
 }
+// "@adım" geçen yerler: [başı, sonu]. Ad boşluk ya da nokta içerebilir; adın devamı ("@tahakan",
+// "@taha.can") ve e-posta ("a@taha.com") sayılmaz, cümle noktalaması ("@taha.", "@taha'nın") sayılır.
+function bahsetmeler(metin) {
+	const yerler = [];
+	const ad = benimAdim.toLocaleLowerCase('tr');
+	for (let i = metin.indexOf('@'); ad && i >= 0; i = metin.indexOf('@', i + 1)) {
+		const son = i + 1 + benimAdim.length;
+		if (metin.slice(i + 1, son).toLocaleLowerCase('tr') !== ad) continue;
+		if (/[\p{L}\p{N}_]$/u.test(metin.slice(Math.max(0, i - 2), i))) continue;
+		if (/^[.-]?[\p{L}\p{N}_]/u.test(metin.slice(son, son + 3))) continue;
+		yerler.push([i, son]);
+	}
+	return yerler;
+}
+// Mesajın parçaları: bağlantılar, bahsetmeler (bağlantının içindeki sayılmaz) ve arada kalan yazı.
+function metniBol(metin) {
+	const parcalar = [];
+	const ekle = (tur, yazi) => yazi && parcalar.push({ tur, yazi });
+	const duzYazi = (yazi) => {
+		let bas = 0;
+		for (const [i, son] of bahsetmeler(yazi)) {
+			ekle('yazi', yazi.slice(bas, i));
+			ekle('bahsetme', yazi.slice(i, son));
+			bas = son;
+		}
+		ekle('yazi', yazi.slice(bas));
+	};
+	let bas = 0;
+	for (const eslesme of metin.matchAll(BAGLANTI_KALIBI)) {
+		const adres = baglantiKirp(eslesme[0]);
+		if (!adres) continue;
+		duzYazi(metin.slice(bas, eslesme.index));
+		ekle('baglanti', adres);
+		bas = eslesme.index + adres.length;
+	}
+	duzYazi(metin.slice(bas));
+	return parcalar;
+}
+const bahsediyorMu = (metin) => metniBol(String(metin)).some((p) => p.tur === 'bahsetme');
 function metinCiz(hedef, metin) {
-	if (!metin) return;
-	const benimKucuk = benimAdim.toLocaleLowerCase('tr');
-	for (const parca of String(metin).split(BAGLANTI_KALIBI)) {
-		if (!parca) continue;
-		if (/^https?:\/\//i.test(parca)) {
-			const a = el('a', null, parca);
-			a.href = parca;
+	for (const p of metniBol(String(metin || ''))) {
+		if (p.tur === 'yazi') hedef.append(document.createTextNode(p.yazi));
+		else if (p.tur === 'bahsetme') hedef.append(el('span', 'bahsetme', p.yazi));
+		else {
+			const a = el('a', null, p.yazi);
+			a.href = p.yazi;
 			a.target = '_blank';
 			a.rel = 'noopener noreferrer nofollow';
 			hedef.append(a);
-			continue;
-		}
-		for (const p of parca.split(/(@[\p{L}\p{N}_.-]+)/u)) {
-			if (!p) continue;
-			if (p.startsWith('@') && p.slice(1).toLocaleLowerCase('tr') === benimKucuk) hedef.append(el('span', 'bahsetme', p));
-			else hedef.append(document.createTextNode(p));
 		}
 	}
 }
@@ -1216,19 +1304,13 @@ function mesajElemani(m, onceki) {
 	const gruplu = !!(onceki && onceki.ad === m.ad && m.zaman - onceki.zaman < 5 * 60000);
 	const d = el('div', 'mesaj' + (gruplu ? ' gruplu' : '') + (m.metin && bahsediyorMu(m.metin) ? ' bahsediliyor' : ''));
 	d.dataset.id = m.id;
-	if (gruplu) {
-		const s = el('span', 'yan-saat', saatYaz(m.zaman));
-		s.title = zamanYaz(m.zaman);
-		d.append(s);
-	} else d.append(avatarYap(m.ad));
+	d.append(gruplu ? saatYap(m.zaman, 'yan-saat') : avatarYap(m.ad));
 	const govde = el('div', 'govde');
 	if (!gruplu) {
 		const ust = el('div', 'mesaj-ust');
 		const ad = el('b', 'ad', m.ad);
 		ad.style.setProperty('--renk', renkBul(m.ad));
-		const saat = el('span', 'saat', saatYaz(m.zaman));
-		saat.title = zamanYaz(m.zaman);
-		ust.append(ad, saat);
+		ust.append(ad, saatYap(m.zaman, 'saat'));
 		govde.append(ust);
 	}
 	if (m.metin) {
@@ -1250,11 +1332,22 @@ function kanalHosgeldin() {
 	return kap;
 }
 
+// Ekranda görünen ilk mesaj ve üst kenara uzaklığı.
+const ustFarki = (e) => e.getBoundingClientRect().top - $('mesaj-alani').getBoundingClientRect().top;
+function gorunenIlkMesaj() {
+	for (const e of $('mesajlar').querySelectorAll('.mesaj')) {
+		const fark = ustFarki(e);
+		if (fark + e.offsetHeight > 0) return { id: e.dataset.id, fark };
+	}
+	return null;
+}
+
+// dibe: en alta in. Değilse okunan yer korunur: görünen ilk mesaj, üstüne eski sayfa eklense de altına
+// kaçırılanlar eklense de ekranda aynı yerde kalır.
 function mesajlariCiz(dibe) {
 	const kap = $('mesajlar');
 	const alan = $('mesaj-alani');
-	const oncekiYukseklik = alan.scrollHeight;
-	const oncekiKaydirma = alan.scrollTop;
+	const okunan = dibe ? null : gorunenIlkMesaj();
 	kap.replaceChildren();
 	$('daha-eski').hidden = gecmisBitti;
 	if (gecmisBitti) kap.append(kanalHosgeldin());
@@ -1268,14 +1361,15 @@ function mesajlariCiz(dibe) {
 		const g = gunAnahtari(m.zaman);
 		if (g !== gun) {
 			gun = g;
-			kap.append(el('div', 'gun', gunEtiketi(m.zaman)));
+			kap.append(gunAyirici(m.zaman));
 			onceki = null;
 		}
 		kap.append(mesajElemani(m, onceki));
 		onceki = m;
 	}
-	if (dibe) dibeKaydir();
-	else alan.scrollTop = oncekiKaydirma + (alan.scrollHeight - oncekiYukseklik);
+	if (dibe) return dibeKaydir();
+	const yeri = okunan && kap.querySelector(`.mesaj[data-id="${okunan.id}"]`);
+	if (yeri) alan.scrollTop += ustFarki(yeri) - okunan.fark;
 }
 
 // Dipte kalma: dipteyken (dibeYapisik) yeni mesaj, yüklenen resim ya da mesaj alanının küçülmesi
@@ -1295,6 +1389,11 @@ function dibeKaydir() {
 	$('yeni-mesaj').hidden = true;
 }
 let yeniMesajSayisi = 0;
+function yeniMesajVar(adet) {
+	yeniMesajSayisi = ($('yeni-mesaj').hidden ? 0 : yeniMesajSayisi) + adet;
+	$('yeni-mesaj').textContent = yeniMesajSayisi > 1 ? `${yeniMesajSayisi} yeni mesaj ↓` : 'Yeni mesaj ↓';
+	$('yeni-mesaj').hidden = false;
+}
 $('mesaj-alani').addEventListener(
 	'scroll',
 	() => {
@@ -1323,6 +1422,12 @@ if (typeof ResizeObserver === 'function') {
 
 function mesajGeldi(kanal, m) {
 	if (!m) return;
+	if (m.ad === benimAdim) {
+		// Sunucu gönderilenleri sırayla işler: yankısı gelenden öncekiler de sonuçlanmıştır.
+		const i = gidenYazilar.findIndex((g) => !g.kopuk && g.kanal === kanal && g.metin === m.metin);
+		gidenYazilar = gidenYazilar.filter((g, j) => g.kopuk || j > i);
+		if (m.dosya) yoldakiPaylasimlar.delete(m.dosya.id);
+	}
 	if (kanal === aktifKanal) {
 		if (mesajVerisi.some((x) => x.id === m.id)) return;
 		const yakin = dibeYapisik || dibeYakin();
@@ -1330,18 +1435,17 @@ function mesajGeldi(kanal, m) {
 		mesajVerisi.push(m);
 		$('mesajlar').querySelectorAll('.bos-kanal').forEach((x) => x.remove());
 		const ayniGun = onceki && gunAnahtari(m.zaman) === gunAnahtari(onceki.zaman);
-		if (!ayniGun) $('mesajlar').append(el('div', 'gun', gunEtiketi(m.zaman)));
+		if (!ayniGun) {
+			gunuTazele();
+			$('mesajlar').append(gunAyirici(m.zaman));
+		}
 		const e = mesajElemani(m, ayniGun ? onceki : null);
 		if (m.ad !== benimAdim) e.classList.add('yeni');
 		$('mesajlar').append(e);
 		yaziyorlar.delete(m.ad);
 		yaziyorCiz();
 		if (yakin || m.ad === benimAdim) dibeKaydir();
-		else {
-			yeniMesajSayisi = $('yeni-mesaj').hidden ? 1 : yeniMesajSayisi + 1;
-			$('yeni-mesaj').textContent = yeniMesajSayisi > 1 ? `${yeniMesajSayisi} yeni mesaj ↓` : 'Yeni mesaj ↓';
-			$('yeni-mesaj').hidden = false;
-		}
+		else yeniMesajVar(1);
 	} else if (m.ad !== benimAdim) {
 		okunmamis.set(kanal, (okunmamis.get(kanal) || 0) + 1);
 		kanalListesiCiz();
@@ -1350,10 +1454,13 @@ function mesajGeldi(kanal, m) {
 
 // --- yazma
 
-$('metin').addEventListener('input', () => {
+function yaziKutusuBoyu() {
 	const t = $('metin');
 	t.style.height = 'auto';
 	t.style.height = Math.min(t.scrollHeight, 200) + 'px';
+}
+$('metin').addEventListener('input', () => {
+	yaziKutusuBoyu();
 	yaziyorBildir();
 });
 $('metin').addEventListener('keydown', (e) => {
@@ -1377,19 +1484,60 @@ function yaziyorBildir() {
 	gonder({ type: 'yaziyor', kanal: aktifKanal });
 }
 
+const EN_UZUN_YAZI = 2000;
 let yaziZaman = 0;
 function yaziyiGonder() {
 	const t = $('metin');
-	const metin = t.value.trim();
+	// Sunucunun yaptığı sadeleştirmenin aynısı (yankısı gönderilenle eşleşsin).
+	const metin = t.value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
 	if (!metin || !aktifKanal) return;
 	if (!bagliyim) return durum('Sunucuya bağlı değilsin; mesaj gönderilemedi (yazdığın duruyor).', true);
+	// Kutunun sınırını yalnızca geri konan metin aşabilir; sunucu fazlasını keserdi.
+	if (metin.length > EN_UZUN_YAZI) return durum(`Mesaj en çok ${EN_UZUN_YAZI} karakter olabilir (${metin.length - EN_UZUN_YAZI} fazla); bölerek gönder.`, true);
 	if (Date.now() - yaziZaman < 250) return; // çift Enter
 	yaziZaman = Date.now();
 	yaziyorZaman = 0;
+	gidenYazilar.push({ kanal: aktifKanal, metin, sinir: mesajVerisi.at(-1)?.id || 0 });
 	gonder({ type: 'yazi', kanal: aktifKanal, metin });
 	t.value = '';
+	geriKonan = '';
 	t.style.height = 'auto';
 	if (!dokunmatik()) t.focus();
+}
+
+// Kaydedilmeyen mesajı yazı kutusuna geri koyar: o arada yazılanın önüne, art arda gelenler sırayla.
+let geriKonan = '';
+function yaziGeriKoy(metin) {
+	const t = $('metin');
+	const once = geriKonan && (t.value + '\n').startsWith(geriKonan) ? geriKonan : '';
+	const sonra = t.value.slice(once.length);
+	geriKonan = once + metin;
+	t.value = sonra.trim() ? geriKonan + '\n' + sonra.trimStart() : geriKonan;
+	geriKonan += '\n';
+	yaziKutusuBoyu();
+}
+
+// Sunucu gönderilen mesajı kaydetmedi (çok hızlı yazınca, kanal silinmişse): sıradaki ilk giden odur.
+function yaziReddedildi() {
+	const i = gidenYazilar.findIndex((g) => !g.kopuk);
+	if (i >= 0) yaziGeriKoy(gidenYazilar.splice(i, 1)[0].metin);
+}
+
+// Bağlantı koptuğunda yolda olan mesajlar: kanalın geçmişinde varsa ulaşmıştır, yoksa geri konur.
+function gidenleriSor() {
+	for (const kanal of new Set(gidenYazilar.filter((g) => g.kopuk).map((g) => g.kanal))) {
+		if (!kanalBilgi(kanal)) gidenleriDenetle({ kanal }); // kanal bu arada silinmiş
+		else if (kanal !== aktifKanal) gonder({ type: 'gecmis', kanal, once: 0 }); // aktif kanalınki zaten istendi
+	}
+}
+function gidenleriDenetle(m) {
+	const ulasmayan = gidenYazilar.filter(
+		(g) => g.kopuk && g.kanal === m.kanal && !(m.mesajlar || []).some((x) => x.ad === benimAdim && x.metin === g.metin && x.id > g.sinir),
+	);
+	gidenYazilar = gidenYazilar.filter((g) => !(g.kopuk && g.kanal === m.kanal));
+	if (!ulasmayan.length) return;
+	for (const g of ulasmayan) yaziGeriKoy(g.metin);
+	durum('Bağlantı kopunca gitmeyen mesaj yazı kutusuna geri kondu.', true);
 }
 
 function yaziyorGeldi(kanal, ad) {
@@ -1492,6 +1640,7 @@ const indirmeler = new Map(); // id -> gelen aktarım
 const gonderimler = new Set(); // giden aktarımlar
 const yerelUrller = new Map(); // id -> blob URL (kendi paylaştığım dosyanın önizlemesi)
 const onizlemeHatalari = new Set(); // kendiliğinden alınamayan önizlemeler (yeniden denenmez)
+const yoldakiPaylasimlar = new Map(); // id -> paylaşma iletisi (sohbete düştüğü henüz görülmedi)
 const dosyaBaglari = new Map(); // bağlantı id -> P2P dosya bağlantısı
 
 function dosyalariPaylas(liste) {
@@ -1505,8 +1654,10 @@ function dosyalariPaylas(liste) {
 			continue;
 		}
 		const id = rastgeleHex(24);
+		const ileti = { type: 'dosya-paylas', kanal: aktifKanal, id, ad: dosya.name || 'dosya', boyut: dosya.size, tur: dosya.type || '' };
 		paylasimlarim.set(id, dosya);
-		gonder({ type: 'dosya-paylas', kanal: aktifKanal, id, ad: dosya.name || 'dosya', boyut: dosya.size, tur: dosya.type || '' });
+		yoldakiPaylasimlar.set(id, ileti);
+		gonder(ileti);
 		adet++;
 	}
 	if (liste.length > 20) durum('Bir seferde en fazla 20 dosya paylaşılır.', true);
@@ -1521,14 +1672,21 @@ function sunulanlarGeldi(liste) {
 	dosyaKartlariniGuncelle();
 }
 
-// Sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder; gerisini bırak.
-function sunduklarimOnaylandi(idler) {
-	const gecerli = new Set(Array.isArray(idler) ? idler : []);
-	for (const id of [...paylasimlarim.keys()]) if (!gecerli.has(id)) paylasimiBirak(id, false);
+// Sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder; geri çevirdiklerini
+// (red) bırak. Yalnızca onları: bu yanıt yoldayken paylaşılan dosya sorulanlar arasında yoktu.
+// Bağlantı koptuğu için sunucuya hiç ulaşmamış paylaşım yeniden gönderilir.
+function sunduklarimOnaylandi(m) {
+	for (const id of Array.isArray(m.idler) ? m.idler : []) yoldakiPaylasimlar.delete(id); // sohbette (yankısı kopukken kaçmış olabilir)
+	for (const id of Array.isArray(m.red) ? m.red : []) {
+		const ileti = yoldakiPaylasimlar.get(id);
+		if (ileti && kanalBilgi(ileti.kanal)) gonder(ileti);
+		else paylasimiBirak(id, false);
+	}
 	dosyaKartlariniGuncelle();
 }
 
 function paylasimiBirak(id, bildir = true) {
+	yoldakiPaylasimlar.delete(id);
 	if (!paylasimlarim.delete(id)) return;
 	const url = yerelUrller.get(id);
 	if (url) URL.revokeObjectURL(url);
@@ -1951,7 +2109,7 @@ async function dosyaIndir(id, { onizleme = false } = {}) {
 		if (!onizleme) durum(`${bilgi.sahip} şu an bu dosyayı sunmuyor (sayfası kapalı).`, true);
 		return;
 	}
-	const akt = { yon: 'gelen', id, bilgi, ad: bilgi.ad, kisi: bilgi.sahip, boyut: bilgi.boyut, onizleme, alinan: 0, yazilan: 0, onaylanan: 0, deneme: 0, bekleme: 0, durum: 'baglaniyor', bitti: false, yazici: null, yazma: Promise.resolve(), kanal: null, bag: null };
+	const akt = { yon: 'gelen', id, bilgi, ad: bilgi.ad, kisi: bilgi.sahip, boyut: bilgi.boyut, onizleme, alinan: 0, yazilan: 0, onaylanan: 0, deneme: 0, bekleme: 0, sonKopma: 0, durum: 'baglaniyor', bitti: false, yazici: null, yazma: Promise.resolve(), kanal: null, bag: null };
 	indirmeler.set(id, akt);
 	hizBaslat(akt, 0);
 	// "Farklı kaydet" penceresi tıklamanın içinde açılmalı: önce yazıcı, sonra bağlantı.
@@ -2061,6 +2219,8 @@ function aktarimKoptu(akt, neden) {
 	if (akt.bag) akt.bag.aktarimlar.delete(akt);
 	akt.bag = null;
 	if (akt.sonGeldi) return; // son parça geldi, yazılıp kapanıyor
+	// Arada veri geldiyse art arda kopma sayılmaz: uzun bir indirme birkaç kopmada bırakılmasın.
+	if (akt.alinan > akt.sonKopma) Object.assign(akt, { sonKopma: akt.alinan, deneme: 0, bekleme: 0 });
 	if (akt.onizleme || ++akt.deneme > 6) return indirmeBitti(akt, neden);
 	akt.durum = 'bekliyor';
 	akt.sonHata = neden;
@@ -2941,6 +3101,7 @@ async function sesAc(kanal) {
 	if (!bagliyim) return durum('Sunucuya bağlanmadan sesli kanala girilmez.', true);
 	sesGiriliyor = true;
 	sesHedef = kanal;
+	sesVazgecilen = '';
 	sesBaglami(); // ses bağlamını bu tıklamayla başlat (tarayıcı otomatik oynatma kuralı)
 	if (mikBirakilsin()) {
 		// Susturulmuş giriliyor ve susturulunca mikrofon bırakılıyor: mikrofon (telefonda görüşme kipi)
@@ -2983,6 +3144,7 @@ function sesGirisiBasarisiz() {
 
 function sesKatil(m) {
 	const kanal = m.kanal;
+	if (kanal === sesVazgecilen) return; // sunucu arkasından gelen 'ses-cik' ile çıkardı
 	const devam = !!m.devam && sesKanal === kanal;
 	if (m.ice) iceAyarla(m.ice);
 	const yeniGiris = !devam && sesKanal !== kanal;
@@ -3018,7 +3180,10 @@ function sesKatil(m) {
 }
 
 function sesKapat(bildir = true) {
-	if (bildir && bagliyim && (sesKanal || sesHedef)) gonder({ type: 'ses-cik' });
+	if (bildir && bagliyim && (sesKanal || sesHedef)) {
+		gonder({ type: 'ses-cik' });
+		sesVazgecilen = sesHedef;
+	}
 	const vardi = !!sesKanal;
 	sesKanal = '';
 	sesHedef = '';
@@ -6331,8 +6496,9 @@ function sohbetTemizlendi(m) {
 	$('temizle').disabled = false;
 	const kapsam = m.kanal ? `#${kanalAdi(m.kanal)}` : 'tüm kanallar';
 	durum(`${m.ad} sohbeti temizledi (${kapsam}${m.gun ? `, ${m.gun} günden eski` : ''}): ${Number(m.silinen || 0).toLocaleString('tr-TR')} mesaj silindi.`);
-	// Etkilenen kanalların okunmamış sayıları ve açık kanalın geçmişi tazelenir.
-	for (const id of [...okunmamis.keys()]) if (!m.kanal || m.kanal === id) okunmamis.delete(id);
+	// Etkilenen kanalların okunmamış sayıları (yalnızca eskiler silindiyse okunmamışlar duruyor) ve açık
+	// kanalın geçmişi tazelenir.
+	for (const id of [...okunmamis.keys()]) if (!m.gun && (!m.kanal || m.kanal === id)) okunmamis.delete(id);
 	kanalListesiCiz();
 	if (aktifKanal && (!m.kanal || m.kanal === aktifKanal)) {
 		mesajVerisi = [];

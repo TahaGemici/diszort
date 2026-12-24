@@ -578,32 +578,13 @@ const kanallar = [
 ];
 const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3.4:3478?transport=udp'], username: 'u', credential: 'c' }] };
 
-(async () => {
-	// --- 0) anahtar kurulum bağlantısı: #anahtar=… → localStorage + otomatik giriş
-	{
-		const s = kur({ url: 'https://chat.deneme/#anahtar=abc123def456', depo: { ad: 'taha' } });
-		await bekle(50);
-		denetle('hash ile anahtar kaydedildi', s.window.localStorage.getItem('anahtar') === 'abc123def456', String(s.window.localStorage.getItem('anahtar')));
-		denetle('adres çubuğu temizlendi', !s.window.location.hash, s.window.location.hash);
-		const g = s.oc.gonderilen.find((m) => m.type === 'giris');
-		denetle('anahtarla otomatik giriş yapıldı', g && g.anahtar === 'abc123def456' && g.ad === '', JSON.stringify(g));
-		// Sunucu kapalıyken açıldı: bağlantı kopunca kendiliğinden yeniden denenmeli (eskiden takılıyordu).
-		s.oc.ws.close();
-		await bekle(1500);
-		denetle('anahtarla açılışta sunucu yoksa yeniden denenir', s.oc.wsler.length >= 2, String(s.oc.wsler.length));
-		// Giriş freni: söylenen süre kadar bekleyip yeniden dener.
-		s.oc.ws.onmessage({ data: JSON.stringify({ type: 'giris-red', message: 'Çok sık deneme; 1 saniye sonra tekrar dene.', kod: 'fren', bekle: 200 }) });
-		await bekle(80);
-		denetle('frende giriş ekranında geri sayım', /yeniden denenecek/.test(s.d.getElementById('giris-durum').textContent), s.d.getElementById('giris-durum').textContent);
-		const once = s.oc.wsler.length;
-		// Sayfa öne gelse (ya da ağ değişse) de frenin söylediği bekleme kısaltılmaz.
-		s.d.dispatchEvent(new s.window.Event('visibilitychange'));
-		await bekle(200);
-		denetle('frende öne gelmek beklemeyi kısaltmaz', s.oc.wsler.length === once, `${once} → ${s.oc.wsler.length}`);
-		await bekle(1500);
-		denetle('frenden sonra kendiliğinden yeniden denendi', s.oc.wsler.length > once, `${once} → ${s.oc.wsler.length}`);
-	}
+// Denemeler yan yana yürür (çoğu yalnızca bekler; art arda iki dakikayı geçiyordu). Her biri kendi
+// sayfasını kurar; açılışları üst üste binmesin diye aralıklı başlarlar.
+const yanYana = [];
+const yandan = (fn) => yanYana.push(bekle(yanYana.length * 400).then(fn));
 
+// Tek sayfada baştan sona: giriş, sohbet, dosya, ses, paylaşım, kopma, atılma.
+async function anaAkis() {
 	// --- 1) giriş ekranı: sadece ad
 	const s = kur();
 	const d = s.d;
@@ -1770,10 +1751,320 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 	d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 	await bekle(20);
 	denetle('Escape ayarları kapattı', d.getElementById('ayarlar').hidden === true);
+}
+
+// Girişi yapılmış yeni sayfa: { d, w, oc, gelsin, son, say, hazir(ek), kopsun(), yazilar() }
+async function girisli(secenek = {}) {
+	const s = kur({ depo: { anahtar: 'f'.repeat(128), ad: 'taha' }, ...secenek });
+	const gelsin = (m) => s.oc.ws.onmessage({ data: JSON.stringify(m) });
+	const hazir = async (ek = {}) => {
+		gelsin({ type: 'hazir', ad: 'taha', kanallar, kimler: [{ ad: 'taha' }, { ad: 'bora' }], max: 10, maxKullanici: 10, beyazListe: 2, beyazListeAdlari: ['taha', 'bora'], sunulanDosyalar: [], ice: ICE, surum: 'v1', girisAralikMs: 100, ...ek });
+		await bekle(20);
+	};
+	await bekle(40);
+	await hazir();
+	return {
+		...s,
+		w: s.window,
+		gelsin,
+		hazir,
+		son: (tur) => s.oc.gonderilen.filter((m) => m.type === tur).at(-1),
+		say: (tur) => s.oc.gonderilen.filter((m) => m.type === tur).length,
+		// Bağlantı kopar, sayfa yeniden bağlanır ('hazir' henüz gelmedi).
+		async kopsun() {
+			const once = s.oc.wsler.length;
+			s.oc.ws.close();
+			for (let i = 0; i < 60 && s.oc.wsler.length === once; i++) await bekle(50);
+			await bekle(20);
+		},
+		yazilar: () => [...s.d.querySelectorAll('#mesajlar .metin')].map((x) => x.textContent),
+		async gonder(metin) {
+			s.d.getElementById('metin').value = metin;
+			s.d.getElementById('yazma').dispatchEvent(new s.window.Event('submit', { cancelable: true, bubbles: true }));
+			await bekle(270); // çift Enter koruması
+		},
+	};
+}
+const yaziMesaji = (id, metin = 'm' + id, ek = {}) => ({ id, ad: 'bora', metin, zaman: Date.now() - 60000 + id, ...ek });
+// Sunucunun 'gecmis' yanıtı: kanalda duran mesajlardan `once`den eski son 50'si.
+function gecmisYaniti(duran, once = 0) {
+	const sayfa = duran.filter((m) => !once || m.id < once).slice(-50);
+	const ilk = duran.length ? duran[0].id : 0;
+	return { type: 'gecmis', kanal: 'genel', once, mesajlar: sayfa, bitti: !sayfa.length || sayfa[0].id <= ilk, ilk };
+}
+const aralik = (bas, son) => Array.from({ length: son - bas + 1 }, (_, i) => yaziMesaji(bas + i));
+
+// Kendi sayfasını kuranlar.
+function ayriSayfalar() {
+	// --- yeniden bağlanınca geçmiş: kopukken silinenler gider, kaçırılanların hepsi gelir, arada boşluk kalmaz
+	yandan(async () => {
+		const s = await girisli();
+		s.gelsin(gecmisYaniti(aralik(1, 3)));
+		await s.kopsun();
+		await s.hazir();
+		s.gelsin(gecmisYaniti(aralik(3, 3)));
+		denetle('kopukken silinen mesajlar yeniden bağlanınca ekrandan kalkar', s.yazilar().join() === 'm3', s.yazilar().join());
+		await s.kopsun();
+		await s.hazir();
+		s.gelsin(gecmisYaniti([]));
+		denetle('kopukken sohbetin tamamı silinmişse ekran boşalır', s.yazilar().length === 0 && /Henüz mesaj yok/.test(s.d.getElementById('mesajlar').textContent), s.yazilar().join());
+
+		s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(40) });
+		await s.kopsun();
+		await s.hazir();
+		s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(43) }); // geçmiş yanıtından önce, canlı
+		s.gelsin(gecmisYaniti(aralik(40, 43)));
+		denetle('canlı mesaj geçmişten önce gelse de aradaki mesajlar kaybolmaz', s.yazilar().join() === 'm40,m41,m42,m43', s.yazilar().join());
+
+		await s.kopsun();
+		await s.hazir();
+		s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(200) });
+		s.gelsin(gecmisYaniti(aralik(40, 200)));
+		denetle('kopukken bir sayfadan çok mesaj geldiyse eskiler bırakılır (görünmeyen boşluk kalmaz)', s.yazilar()[0] === 'm151' && s.yazilar().length === 50 && !s.d.getElementById('daha-eski').hidden, `${s.yazilar()[0]} (${s.yazilar().length})`);
+	});
+
+	// --- "daha eski": kanalda tam 50 mesaj varken de biter; kanaldan çıkıp dönünce geç gelen eski sayfa karışmaz
+	yandan(async () => {
+		const s = await girisli();
+		s.gelsin(gecmisYaniti(aralik(1, 50)));
+		denetle('tam 50 mesajlı kanalda "daha eski" görünmez', s.d.getElementById('daha-eski').hidden);
+		// Bu sırada silinmiş olabilir: boş sayfa da "bitti" demektir (eskiden istek sonsuza dek yinelenirdi).
+		s.w.eval("kanalSec('muhabbet'); kanalSec('genel')");
+		s.gelsin({ ...gecmisYaniti(aralik(1, 60)) });
+		denetle('daha eskisi varken düğme görünür', !s.d.getElementById('daha-eski').hidden && s.yazilar()[0] === 'm11');
+		s.d.getElementById('daha-eski').click();
+		denetle('daha eski sayfa istendi', s.son('gecmis').once === 11, JSON.stringify(s.son('gecmis')));
+		s.gelsin({ type: 'gecmis', kanal: 'genel', once: 11, mesajlar: [], bitti: true, ilk: 11 });
+		denetle('boş gelen eski sayfa: düğme gizlenir', s.d.getElementById('daha-eski').hidden && s.yazilar().length === 50);
+
+		const duran = aralik(1, 170);
+		s.w.eval("kanalSec('muhabbet'); kanalSec('genel')");
+		s.gelsin(gecmisYaniti(duran.slice(0, 160)));
+		s.d.getElementById('daha-eski').click(); // once: 111
+		s.w.eval("kanalSec('muhabbet'); kanalSec('genel')");
+		s.gelsin(gecmisYaniti(duran, 111));
+		s.gelsin(gecmisYaniti(duran));
+		denetle('kanaldan çıkıp dönünce eski isteğin sayfası araya girmez', s.yazilar()[0] === 'm121' && s.yazilar().length === 50, `${s.yazilar()[0]} (${s.yazilar().length})`);
+	});
+
+	// --- bahsetme ve bağlantı sınırları
+	yandan(async () => {
+		const s = await girisli();
+		const ciz = (metin, ad = 'taha') => {
+			s.w.eval(`benimAdim = ${JSON.stringify(ad)}`);
+			s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji((ciz.id = (ciz.id || 100) + 1), metin) });
+			const e = [...s.d.querySelectorAll('#mesajlar .mesaj')].at(-1);
+			return { metin: e.querySelector('.metin').textContent, isaretli: e.classList.contains('bahsediliyor'), bahsetme: [...e.querySelectorAll('.bahsetme')].map((x) => x.textContent).join(), adres: [...e.querySelectorAll('a')].map((x) => x.textContent).join() };
+		};
+		const bahseden = ['selam @taha.', '@taha-', '(@taha)', '@TAHA!', "@taha'nın", '@taha: bak', 'iki kez @taha @taha', '@taha…'];
+		denetle('@ad: cümle noktalaması ve ek bahsetmeyi bozmaz', bahseden.every((x) => ciz(x).isaretli && ciz(x).metin === x), bahseden.filter((x) => !ciz(x).isaretli).join(' | '));
+		const bahsetmeyen = ['@tahakan', '@taha.can', '@taha_2', 'a@taha.com', 'https://ornek.com/@taha', 'taha', '@tah'];
+		denetle('@ad: başka ad, e-posta ve bağlantının içi bahsetme sayılmaz', bahsetmeyen.every((x) => !ciz(x).isaretli && ciz(x).metin === x), bahsetmeyen.filter((x) => ciz(x).isaretli).join(' | '));
+		const ali = ciz('baksana @ali can, gelsene', 'Ali Can');
+		denetle('boşluklu ada bahsetme', ali.isaretli && ali.bahsetme === '@ali can', JSON.stringify(ali));
+		denetle('İ/ı içeren ada bahsetme', ciz('@İLKIN geldi', 'ilkın').bahsetme === '@İLKIN');
+		const adresler = {
+			'https://tr.wikipedia.org/wiki/Mersin_(il) güzel': 'https://tr.wikipedia.org/wiki/Mersin_(il)',
+			'(bkz. https://ornek.com/a)': 'https://ornek.com/a',
+			'https://ornek.com/a). sonra': 'https://ornek.com/a',
+			'https://ornek.com/a[1], https://b.c/?x=(1)!': 'https://ornek.com/a[1],https://b.c/?x=(1)',
+			'https://... ve http://': '',
+			"https://ornek.com'da": 'https://ornek.com',
+		};
+		const yanlis = Object.entries(adresler).filter(([x, beklenen]) => ciz(x).adres !== beklenen || ciz(x).metin !== x);
+		denetle('bağlantının sonu: kendi parantezi kalır, cümlenin noktalaması ve parantezi kalmaz', !yanlis.length, JSON.stringify(yanlis.map(([x]) => ciz(x).adres)));
+	});
+
+	// --- gönderilen mesaj kaybolmaz: sunucu kaydetmezse ya da bağlantı yankıdan önce koparsa kutuya geri gelir
+	yandan(async () => {
+		const s = await girisli();
+		const kutu = s.d.getElementById('metin');
+		s.gelsin(gecmisYaniti(aralik(1, 2)));
+		await s.gonder('birinci');
+		await s.gonder('ikinci');
+		await s.gonder('üçüncü');
+		s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(3, 'birinci', { ad: 'taha' }) });
+		kutu.value = 'bu arada yazılan';
+		for (let i = 0; i < 2; i++) s.gelsin({ type: 'hata', message: 'Çok hızlı yazıyorsun; birkaç saniye bekle.', kod: 'yazi-red' });
+		denetle('reddedilen mesajlar sırasıyla, yazılmakta olanın önüne geri konur', kutu.value === 'ikinci\nüçüncü\nbu arada yazılan', JSON.stringify(kutu.value));
+		await s.gonder('beşinci');
+		await s.gonder('altıncı');
+		for (let i = 0; i < 2; i++) s.gelsin({ type: 'hata', message: 'Çok hızlı yazıyorsun; birkaç saniye bekle.', kod: 'yazi-red' });
+		denetle('kutu boşken de sıra değişmez', kutu.value === 'beşinci\naltıncı', JSON.stringify(kutu.value));
+		kutu.value = 'x'.repeat(2005);
+		s.d.getElementById('yazma').dispatchEvent(new s.window.Event('submit', { cancelable: true, bubbles: true }));
+		denetle('sınırı aşan metin gönderilmez, kesilmez', s.son('yazi').metin === 'altıncı' && kutu.value.length === 2005 && /5 fazla/.test(s.d.getElementById('durum').textContent));
+
+		await s.gonder('ulaştı');
+		await s.gonder('ulaşmadı');
+		await s.kopsun();
+		denetle('sonucu belli olmayan mesaj hemen geri konmaz', kutu.value === '');
+		await s.hazir();
+		s.gelsin(gecmisYaniti([...aralik(1, 2), yaziMesaji(3, 'birinci', { ad: 'taha' }), yaziMesaji(4, 'ulaştı', { ad: 'taha' })]));
+		denetle('bağlantı kopunca gitmeyen mesaj geri konur, ulaşan konmaz', kutu.value === 'ulaşmadı' && /geri kondu/.test(s.d.getElementById('durum').textContent), JSON.stringify(kutu.value));
+
+		// Başka kanala geçilmişse o kanalın geçmişine bakılır; kanal silinmişse metin yine kaybolmaz.
+		await s.gonder('genele');
+		s.w.eval("kanalSec('muhabbet')");
+		await s.kopsun();
+		await s.hazir();
+		denetle('gönderilen kanalın geçmişi de istendi', s.oc.gonderilen.filter((m) => m.type === 'gecmis').slice(-2).map((m) => m.kanal).sort().join() === 'genel,muhabbet');
+		s.gelsin(gecmisYaniti(aralik(1, 2)));
+		denetle('başka kanala gidemeyen mesaj da geri konur', kutu.value === 'genele', JSON.stringify(kutu.value));
+		await s.gonder('muhabbete');
+		await s.kopsun();
+		await s.hazir({ kanallar: kanallar.filter((k) => k.id !== 'muhabbet') });
+		denetle('kanalı silinen mesaj geri konur', kutu.value === 'muhabbete', JSON.stringify(kutu.value));
+	});
+
+	// --- dosya: yanıt yoldayken paylaşılan dosya bırakılmaz; bağlantı koptuğu için gitmeyen paylaşım yeniden gider
+	yandan(async () => {
+		const s = await girisli();
+		const paylas = (ad) => {
+			s.w.eval(`dosyalariPaylas([new File(['icerik'], '${ad}')])`);
+			return s.son('dosya-paylas').id;
+		};
+		const benimki = (id, i) => s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(i, '', { ad: 'taha', dosya: { id, ad: 'a', boyut: 6, tur: 'text/plain' } }) });
+		const sunuyorum = () => s.w.eval('[...paylasimlarim.keys()].join()');
+		const a = paylas('a.txt');
+		benimki(a, 1);
+		await s.kopsun();
+		await s.hazir();
+		denetle('yeniden bağlanınca sunulan dosyalar bildirilir', s.son('dosya-sun').idler.join() === a);
+		const b = paylas('b.txt');
+		s.gelsin({ type: 'dosya-sun', idler: [a], red: [] }); // b sorulmamıştı
+		denetle('yanıt yoldayken paylaşılan dosya sunulmaya devam eder', sunuyorum() === `${a},${b}`, sunuyorum());
+		benimki(b, 2);
+		s.gelsin({ type: 'dosya-sun', idler: [b], red: [a] });
+		denetle('sunucunun geri çevirdiği (mesajı silinmiş) dosya bırakılır', sunuyorum() === b, sunuyorum());
+		const c = paylas('c.txt'); // sohbete düştüğü görülmeden bağlantı koptu
+		await s.kopsun();
+		await s.hazir();
+		const sayi = s.say('dosya-paylas');
+		s.gelsin({ type: 'dosya-sun', idler: [b], red: [c] });
+		denetle('sunucuya ulaşmamış paylaşım yeniden gönderilir', s.say('dosya-paylas') === sayi + 1 && s.son('dosya-paylas').id === c && sunuyorum() === `${b},${c}`);
+		s.gelsin({ type: 'hata', message: 'Dosya paylaşılamadı; tekrar dene.', kod: 'dosya-red', id: c });
+		denetle('reddedilen paylaşım bırakılır', sunuyorum() === b, sunuyorum());
+		// Yankısı kopuklukta kaçan paylaşım sunucuda var; sonra sohbet temizlenirse geri gelmez.
+		const e = paylas('e.txt');
+		s.gelsin({ type: 'dosya-sun', idler: [b, e], red: [] });
+		const onceki = s.say('dosya-paylas');
+		s.gelsin({ type: 'dosya-sun', idler: [b], red: [e] });
+		denetle('sohbetten silinen dosya kendiliğinden yeniden paylaşılmaz', s.say('dosya-paylas') === onceki && sunuyorum() === b, sunuyorum());
+	});
+
+	// --- uzun indirme: arada ilerledikçe kopmalar sayılmaz, hiç ilerlemeyen 6 denemede bırakılır
+	yandan(async () => {
+		const s = await girisli();
+		const [ilerleyen, durdu] = s.w.eval(`(() => {
+			const akt = { yon: 'gelen', id: 'x', bilgi: {}, ad: 'x', kisi: 'bora', boyut: 1e9, alinan: 0, yazilan: 0, deneme: 0, bekleme: 0, sonKopma: 0, bitti: false };
+			for (let i = 0; i < 20; i++) { akt.alinan += 1e6; aktarimKoptu(akt, 'koptu'); }
+			const ilerleyen = !akt.bitti;
+			for (let i = 0; i < 7; i++) aktarimKoptu(akt, 'koptu');
+			clearTimeout(akt.yenidenZaman);
+			return [ilerleyen, akt.bitti];
+		})()`);
+		denetle('ilerleyen indirme kaç kez koparsa kopsun sürer', ilerleyen);
+		denetle('ilerlemeyen indirme bırakılır', durdu);
+	});
+
+	// --- okunmamışlar: yalnızca eskiler silindiyse durur, hepsi silindiyse sıfırlanır
+	yandan(async () => {
+		const s = await girisli();
+		for (let i = 1; i <= 3; i++) s.gelsin({ type: 'yazi', kanal: 'muhabbet', mesaj: yaziMesaji(i) });
+		const rozet = () => s.w.eval("okunmamis.get('muhabbet') || 0");
+		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', gun: 30, ad: 'bora', silinen: 9 });
+		denetle('30 günden eskiler silinince okunmamışlar durur', rozet() === 3, String(rozet()));
+		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', gun: 0, ad: 'bora', silinen: 9 });
+		denetle('hepsi silinince okunmamışlar sıfırlanır', rozet() === 0, String(rozet()));
+	});
+
+	// --- kanala girerken vazgeçilir, sunucunun yanıtı sonra gelirse girilmez
+	yandan(async () => {
+		const s = await girisli();
+		s.w.eval("sesAc('sesli-sohbet')");
+		await bekle(60);
+		s.w.eval('sesKapat()');
+		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: false });
+		await bekle(40);
+		denetle('vazgeçilen kanala geç gelen yanıtla girilmez', s.say('ses-gir') === 1 && s.say('ses-cik') === 1 && s.d.getElementById('ses-karti').hidden && !s.w.eval('sesKanal'));
+		s.w.eval("sesAc('sesli-sohbet')");
+		await bekle(60);
+		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: false });
+		await bekle(40);
+		denetle('sonra yeniden girilebilir', !s.d.getElementById('ses-karti').hidden && s.w.eval('sesKanal') === 'sesli-sohbet');
+	});
+
+	// --- bağlantı kurulurken ya da kapıda beklerken karşıdan ses çıkmazsa takılı kalınmaz
+	yandan(async () => {
+		const s = await girisli();
+		await s.kopsun();
+		const once = s.oc.wsler.length;
+		denetle('yeniden bağlanıyor', /bağlanılıyor/.test(s.d.getElementById('baglanti-durumu').textContent));
+		await bekle(17000);
+		denetle('15 sn içinde yanıt gelmeyen bağlantı bırakılıp yeniden denenir', s.oc.wsler.length > once, String(s.oc.wsler.length - once));
+	});
+	yandan(async () => {
+		const s = kur();
+		s.d.getElementById('ad').value = 'deniz';
+		s.d.getElementById('giris').dispatchEvent(new s.window.Event('submit', { cancelable: true, bubbles: true }));
+		await bekle(40);
+		s.oc.ws.onmessage({ data: JSON.stringify({ type: 'bekleniyor', ad: 'deniz' }) });
+		await bekle(20);
+		s.window.eval('canlilikDenetle(200)'); // sayfa öne geldi
+		await bekle(20);
+		denetle('kapıda beklerken de bağlantı yoklanır', s.oc.gonderilen.at(-1).type === 'ping');
+		await bekle(300);
+		denetle('kapıda beklerken bağlantı ölmüşse söylenir', /Bağlantı koptu/.test(s.d.getElementById('giris-durum').textContent) && !s.d.getElementById('gir').disabled, s.d.getElementById('giris-durum').textContent);
+	});
+
+	// --- gün değişince "Bugün" yazan ayırıcı "Dün" olur (sayfa günlerce açık kalabilir)
+	yandan(async () => {
+		const s = await girisli();
+		const ogle = new Date().setHours(12, 0, 0, 0);
+		s.gelsin(gecmisYaniti([yaziMesaji(1, 'dünkü', { zaman: ogle })]));
+		s.w.eval('{ const A = Date; globalThis.Date = class extends A { constructor(...a) { a.length ? super(...a) : super(Date.now()); } static now() { return A.now() + 86400000; } }; }');
+		s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(2, 'bugünkü', { zaman: ogle + 86400000 }) });
+		const gunler = [...s.d.querySelectorAll('#mesajlar .gun')].map((x) => x.textContent).join();
+		denetle('gün değişince eski ayırıcı "Dün" olur', gunler === 'Dün,Bugün' && !/Bugün/.test(s.d.querySelector('#mesajlar .saat').title), gunler);
+	});
+
+	// --- sohbeti temizle: hata gelince düğme açılır, bilgi isteği yinelenip durmaz
+	yandan(async () => {
+		const s = await girisli();
+		s.d.getElementById('temizle').disabled = true;
+		for (let i = 0; i < 3; i++) s.gelsin({ type: 'hata', message: 'Sunucuda bir hata oldu; tekrar dene.' });
+		denetle('temizlik reddedilince düğme açılır, sunucu bilgisi bir kez istenir', !s.d.getElementById('temizle').disabled && s.say('sunucu-bilgi') === 1, String(s.say('sunucu-bilgi')));
+	});
+
+	// --- 0) anahtar kurulum bağlantısı: #anahtar=… → localStorage + otomatik giriş
+	yandan(async () => {
+		const s = kur({ url: 'https://chat.deneme/#anahtar=abc123def456', depo: { ad: 'taha' } });
+		await bekle(50);
+		denetle('hash ile anahtar kaydedildi', s.window.localStorage.getItem('anahtar') === 'abc123def456', String(s.window.localStorage.getItem('anahtar')));
+		denetle('adres çubuğu temizlendi', !s.window.location.hash, s.window.location.hash);
+		const g = s.oc.gonderilen.find((m) => m.type === 'giris');
+		denetle('anahtarla otomatik giriş yapıldı', g && g.anahtar === 'abc123def456' && g.ad === '', JSON.stringify(g));
+		// Sunucu kapalıyken açıldı: bağlantı kopunca kendiliğinden yeniden denenmeli (eskiden takılıyordu).
+		s.oc.ws.close();
+		await bekle(1500);
+		denetle('anahtarla açılışta sunucu yoksa yeniden denenir', s.oc.wsler.length >= 2, String(s.oc.wsler.length));
+		// Giriş freni: söylenen süre kadar bekleyip yeniden dener.
+		s.oc.ws.onmessage({ data: JSON.stringify({ type: 'giris-red', message: 'Çok sık deneme; 1 saniye sonra tekrar dene.', kod: 'fren', bekle: 200 }) });
+		await bekle(80);
+		denetle('frende giriş ekranında geri sayım', /yeniden denenecek/.test(s.d.getElementById('giris-durum').textContent), s.d.getElementById('giris-durum').textContent);
+		const once = s.oc.wsler.length;
+		// Sayfa öne gelse (ya da ağ değişse) de frenin söylediği bekleme kısaltılmaz.
+		s.d.dispatchEvent(new s.window.Event('visibilitychange'));
+		await bekle(200);
+		denetle('frende öne gelmek beklemeyi kısaltmaz', s.oc.wsler.length === once, `${once} → ${s.oc.wsler.length}`);
+		await bekle(1500);
+		denetle('frenden sonra kendiliğinden yeniden denendi', s.oc.wsler.length > once, `${once} → ${s.oc.wsler.length}`);
+	});
 
 	// --- 20) sesli kanaldayken sayfa arka planda tarayıcı tarafından kapatıldıysa (bellek), geri
 	// dönülünce sesli kanala kendiliğinden girilir; eski (10 dakikadan eski) not yok sayılır.
-	{
+	yandan(async () => {
 		const yeniHazir = { type: 'hazir', ad: 'taha', kanallar, kimler: [{ ad: 'taha' }], max: 10, maxKullanici: 10, beyazListe: 1, beyazListeAdlari: ['taha'], sunulanDosyalar: [], ice: ICE, surum: 'v1' };
 		const notla = (dk) => ({ 'ses-devam': JSON.stringify({ kanal: 'sesli-sohbet', zaman: Date.now() - dk * 60000 }) });
 		const t = kur({ depo: { anahtar: 'f'.repeat(128), ad: 'taha' }, oturumDepo: notla(1) });
@@ -1788,23 +2079,23 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		u.oc.ws.onmessage({ data: JSON.stringify(yeniHazir) });
 		await bekle(600);
 		denetle('10 dakikadan eski not yok sayılır', !u.oc.gonderilen.some((m) => m.type === 'ses-gir'));
-	}
+	});
 
 	// --- 21) ekran paylaşımı sunmayan tarayıcı (çoğu telefon): paylaş düğmesi yok; paylaşılanı izler
 	// ve dinler (yukarıdaki yayın kartları her cihazda aynı).
-	{
+	yandan(async () => {
 		const t = kur({ ekranYok: true });
 		await bekle(20);
 		denetle('ekran paylaşımı olmayan tarayıcıda paylaş düğmesi gizli', t.d.getElementById('yayin-ac').hidden === true);
 		const u = kur();
 		await bekle(20);
 		denetle('ekran paylaşımı olan tarayıcıda paylaş düğmesi görünür', u.d.getElementById('yayin-ac').hidden === false);
-	}
+	});
 
 	// --- 22) kayıplara karşı yedek (RED): tarayıcı RED biliyorsa iki ses kanalında (mikrofon, paylaşımın
 	// sesi) RED Opus'un önünde (teklifte de yanıtta da; görüntüye dokunulmaz). Bir eşten gelen ses
 	// RED'le çözülemiyorsa (paket geliyor, ses hep uyduruluyor) o eşte RED bırakılır ve yeniden anlaşılır.
-	{
+	yandan(async () => {
 		const t = kur({ red: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const tgel = (m) => t.oc.ws.onmessage({ data: JSON.stringify(m) });
@@ -1863,13 +2154,13 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		const boraTani = sonTani && sonTani.esler.find((e) => e.ad === 'bora');
 		denetle('tanıda RED durumu', boraTani && boraTani.red && boraTani.red.birakildi === true, JSON.stringify(boraTani && boraTani.red));
 		tw.eval('sesKapat()');
-	}
+	});
 
 	// --- 23) telefonda (dokunmatik) susturunca mikrofon tamamen bırakılır: telefon görüşme kipinden
 	// çıkar (Bluetooth kulaklık müzik profiline döner, görüşme işlemleri çalan sesi değiştirmez); açınca
 	// yeniden alınır. Susturulmuş girilen kanalda mikrofon hiç açılmaz. (Masaüstünde de böyle; yukarıda.)
 	// Sesli kanaldayken ekran kendiliğinden kapanmaz (Screen Wake Lock); kanaldan çıkınca bırakılır.
-	{
+	yandan(async () => {
 		const t = kur({ dokunmatik: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const td = t.d;
@@ -1963,13 +2254,13 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		await bekle(40);
 		denetle('masaüstünde ekran kilidi istenmez', u.oc.ekranKilitleri.length === 0 && u.window.eval('sesKanal') === 'sesli-sohbet');
 		u.window.eval('sesKapat()');
-	}
+	});
 
 	// --- 24) Android: sesli kanaldayken döngüde sessiz bir ses çalınır (tarayıcı oynatma bildirimi
 	// açar, sayfa arka planda donmaz); bildirimdeki duraklat bir şey yapmaz; başka uygulama sesi
 	// alırsa geri alınmaz; kanaldan çıkınca durur. Ses gelip çalınmıyorsa (çözülen örnek artmıyor) öğe
 	// yeniden bağlanır. Teşhis yalnızca sunucu günlüğüne gider (arka plana geçiş/dönüş, alıcı tamponu).
-	{
+	yandan(async () => {
 		const t = kur({ dokunmatik: true, android: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const td = t.d;
@@ -2061,13 +2352,13 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		tw.eval('sesKapat()');
 		await bekle(20);
 		denetle('Android: kanaldan çıkınca sessiz ses durdu, medya oturumu kapandı', !oge() && ms.playbackState === 'none' && ms.metadata === null);
-	}
+	});
 
 	// --- 25) alıcı tamponunda birikme: çıkış bir an durunca paketler tamponda birikir, tarayıcı bunu
 	// ancak sesi hızlandırarak eritir (2 sn'lik duruş ~10 sn sürer). Tampon hedefinin 350 ms üstünde iki ölçüm
 	// sürerse o eşle bağlantı baştan kurulur: teklif eden kendisi kurar, yanıtlayan ondan ister (yenile,
 	// tam). Normal tamponda bir şey yapılmaz; aynı eşle en çok 30 sn'de bir.
-	{
+	yandan(async () => {
 		const t = kur({ depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const tgel = (m) => t.oc.ws.onmessage({ data: JSON.stringify(m) });
@@ -2120,14 +2411,14 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		denetle('gelen "yenile, tam" teşhise yazıldı', t.oc.gonderilen.some((m) => m.type === 'tani' && m.veri.olay === 'yeniden-kur-istendi' && m.veri.es === 'bora'));
 		clearInterval(nabiz);
 		tw.eval('sesKapat()');
-	}
+	});
 
 	// --- 26) Firefox: paylaşılan ses aygıtı ilk açılan ses girişi olmalı (sonradan açılan aygıt ayrı bir
 	// arabellekten geçiyor: şikayette 0,8-0,9 sn yakalama gecikmesi, saniyelerce boşluk). Mikrofon
 	// açıkken aygıttan paylaşım başlatılırsa mikrofon önce bırakılır, aygıt açılır, mikrofon geri
 	// alınır. Ölçülen yakalama gecikmesi yüksekse yakalama aynı sırayla yeniden açılır (paylaşım başına
 	// en çok 2 kez, 2 dk arayla).
-	{
+	yandan(async () => {
 		const t = kur({ firefox: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const td = t.d;
@@ -2209,13 +2500,13 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		await bekle(200);
 		denetle('susturulmuşken paylaşım: beklemeden aygıt açılır, mikrofon alınmaz', t.oc.gumSirasi.length === 1 && t.oc.gumSirasi[0].tur === 'aygit' && t.oc.mikrofon === mikSayisi && tw.eval('!!yayin.ses'), JSON.stringify(t.oc.gumSirasi));
 		tw.eval('sesKapat()');
-	}
+	});
 
 	// --- 27) Telefonda (Android) kulaklıkla konuşurken çalan ses tam kalitede kalsın: Chrome yankı
 	// engellemeli mikrofon açılınca telefonu görüşme kipine alır (Bluetooth kulaklık tek kanallı görüşme
 	// profiline düşer); yankı engellemesi kapalı mikrofonda almaz. Kulaklık varsa yankı engelleme kapalı
 	// istenir; yalnızca Bluetooth kulaklık varsa mikrofon telefonun kendisinden ("Speakerphone").
-	{
+	yandan(async () => {
 		// Kullanıcı yankı engellemeyi açmış (varsayılan kapalı): kulaklık kipi onu kulaklıkta kapatır.
 		const t = kur({ dokunmatik: true, android: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha', 'ses-ayarlari': JSON.stringify({ yankiEngel: true }) } });
 		const tw = t.window;
@@ -2295,7 +2586,7 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		await bekle(60);
 		denetle('Android değilse kulaklık kipi yok', u.oc.micKisit && u.oc.micKisit.echoCancellation === true && !u.oc.micKisit.deviceId, JSON.stringify(u.oc.micKisit));
 		u.window.eval('sesKapat()');
-	}
+	});
 
 	// --- 28) paylaşım kalitesi: paylaşılan ses varsayılan 192 kbps (kayıplara karşı yedek sığar), ses
 	// ayarlarından seçilir; yanında RED kutusu (tarayıcı bilmiyorsa ya da yedek sığmıyorsa kapalı).
@@ -2304,7 +2595,7 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 	// teklif; ICE yenilenmez). Ekranın ayarı yok: çözünürlük sınırsız, kare 120'ye kadar, bit hızı
 	// tavanı pratikte sınırsız (tarayıcı ağa göre ayarlar); sunucu üzerinden (TURN) giden bağlantıda
 	// en çok 3 Mbit/s.
-	{
+	yandan(async () => {
 		const t = kur({ depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const td = t.d;
@@ -2418,9 +2709,9 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		tw.eval('ayar.yayinSes = 256');
 		denetle('256 seçiliyken kalabalıkta da 256', tw.eval('yayinSesHizi()') === 256);
 		tw.eval("for (let i = 0; i < 9; i++) esler.delete('kalabalik' + i)");
-	}
+	});
 	// Paylaşamayan tarayıcıda (çoğu telefon) paylaşım seçenekleri gizli; bozuk kayıtlı değer varsayılana döner.
-	{
+	yandan(async () => {
 		const u = kur({ ekranYok: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha', 'ses-ayarlari': JSON.stringify({ yayinSes: 999, yanki: true }) } });
 		await bekle(40);
 		u.oc.ws.onmessage({ data: JSON.stringify({ type: 'hazir', ad: 'taha', kanallar, kimler: [{ ad: 'taha' }], max: 10, maxKullanici: 10, beyazListe: 1, beyazListeAdlari: ['taha'], sunulanDosyalar: [], ice: ICE, surum: 'v1' }) });
@@ -2432,13 +2723,13 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		u.d.getElementById('ben-ayarlar').click();
 		await bekle(30);
 		denetle('paylaşamayan tarayıcıda paylaşım seçenekleri gizli', u.d.getElementById('ayar-paylasim').hidden === true);
-	}
+	});
 
 	// Kayıplara karşı yedeği (RED) bilen tarayıcı. Yedeği gönderen seçer: tarayıcı RED'i karşının
 	// açıklamasında Opus'tan önce geliyorsa kullanır; sayfa karşının açıklamasını uygularken her ses
 	// m-line'ında sırayı kendi isteğine göre dizer (mikrofon: RED kutusu; paylaşım: RED kutusu ve yedeğin
 	// sığdığı hız, en çok 192). RED'i çözemeyen eşte (redKapali) hiç.
-	{
+	yandan(async () => {
 		const u = kur({ red: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		await bekle(40);
 		const uw = u.window;
@@ -2485,14 +2776,14 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		denetle('ikisi de kapalı: iki m-line\'da Opus önde', uygula(RED_ONDE).join('|') === '111 63|111 63');
 		const v = await uw.eval('taniVeri()');
 		denetle('tanı: RED isteği', v.redAyar && v.redAyar.destek === true && v.redAyar.mik === false && v.redAyar.yayin === false, JSON.stringify(v.redAyar));
-	}
+	});
 
 
 	// --- 29) mikrofonun yolu: RNNoise (gürültü bastırma, hep açık) → seviye → konuşma eşiği (kapı).
 	// Tarayıcının gürültü bastırması ve otomatik kazancı kapalı istenir; eşik %10 (= -55 dBFS) ve canlı
 	// değişir; RNNoise'un sonucu ayarlarda yazar. Kurulamazsa tarayıcının gürültü bastırmasına dönülür.
 	// Bilgisayar sesi (paylaşım) bu yoldan geçmez.
-	{
+	yandan(async () => {
 		const t = kur({ rnnoise: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		const tw = t.window;
 		const td = t.d;
@@ -2570,9 +2861,9 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 			JSON.stringify(t.oc.micKisit),
 		);
 		tw.eval('sesKapat()');
-	}
+	});
 	// rnnoise.wasm gelmezse: tarayıcının gürültü bastırması, tanıya yazılır.
-	{
+	yandan(async () => {
 		const u = kur({ rnnoise: true, depo: { anahtar: 'f'.repeat(128), ad: 'taha' } });
 		u.window.rnnoiseGelmez = true;
 		await bekle(40);
@@ -2582,8 +2873,13 @@ const ICE = { iceServers: [{ urls: ['stun:1.2.3.4:3478'] }, { urls: ['turn:1.2.3
 		await bekle(80);
 		denetle('rnnoise.wasm gelmedi: tarayıcının gürültü bastırması açık istendi, tanıya yazıldı', u.oc.micKisit && u.oc.micKisit.noiseSuppression === true && u.oc.gonderilen.some((m) => m.type === 'tani' && m.veri.olay === 'rnnoise-yok' && m.veri.neden === 'dosya'), JSON.stringify(u.oc.micKisit));
 		u.window.eval('sesKapat()');
-	}
+	});
+}
 
+(async () => {
+	yandan(anaAkis);
+	ayriSayfalar();
+	await Promise.all(yanYana);
 	console.log(process.exitCode ? 'BAŞARISIZ' : `Arayüz denemeleri geçti (${gecen}).`);
 	process.exit(process.exitCode || 0);
 })();
