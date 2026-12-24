@@ -1,17 +1,17 @@
-# Diszort: main'e her push'ta Docker imajı ve terminal istemcisi (CLI, Go) derlenir, uçtan uca denenir
-# (sunucu denemeleri + jsdom arayüz denemesi + gerçek Chromium'la WebRTC/ses denemesi + CLI'ın
-# Chromium'la aynı kanalda denemesi: ses, RED, yankı engelleme, ses ve ekran paylaşımı, dosya), imaj
-# ghcr.io'ya yüklenir, kur.sh ve CLI GitHub sürümü olarak yayınlanır.
+# Diszort: main'e her push'ta sunucu paketi ve terminal istemcisi (CLI, Go) derlenir, uçtan uca denenir
+# (kurulum denemeleri: Docker'lı eski kurulumdan geçiş, güncelleme, geri dönüş; kurulan sunucuya karşı
+# sunucu denemeleri, gerçek Chromium'la WebRTC/ses, CLI'ın Chromium'la aynı kanalda denemesi: ses, RED,
+# yankı engelleme, ses ve ekran paylaşımı, dosya; jsdom'la arayüz) ve GitHub sürümü olarak yayınlanır.
 #
-# Sürüm adı tarihtir (Türkiye saatiyle): vYY.AA.GG, ör. v26.11.15. Aynı gün birden çok koşu olursa o
-# günün önceki sürümü silinir, yenisi aynı adla çıkar. İmajın kendi sürümü buna commit'i ekler
-# (v26.11.15-abc1234): aynı gün iki güncelleme olsa da açık sayfalar sunucunun değiştiğini anlar.
+# Sürüm adı tarihtir (Türkiye saatiyle): vYY.AA.GG, ör. v26.12.25. Aynı gün birden çok koşu olursa o
+# günün önceki sürümü silinir, yenisi aynı adla çıkar. Sunucunun kendi sürümü buna commit'i ekler
+# (v26.12.25-abc1234): aynı gün iki güncelleme olsa da açık sayfalar sunucunun değiştiğini anlar.
 #
 # Sunucuda kurmak, başlatmak ve güncellemek (tek komut, son sürümü çeker):
 #   curl -fsSL https://github.com/TahaGemici/diszort/releases/latest/download/kur.sh | sudo sh
 # Terminal istemcisi (Linux x64; kurulum yok, ayarlar programın yanında):
 #   curl -fsSLo diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64 && chmod +x diszort && ./diszort
-name: docker
+name: yayinla
 
 on:
   push:
@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: docker # sürümler sırayla çıksın
+  group: yayinla # sürümler sırayla çıksın
   cancel-in-progress: false
 
 env:
@@ -33,6 +33,7 @@ env:
   MAX_KULLANICI: '15'
   # Kopan kişinin sesli kanal yerinin askıda kalma süresi: kısa ki dene.js süre dolumunu da denesin.
   SES_ASKI_MS: '3000'
+  PAKET: cikti/diszort-sunucu-linux-x64.tar.gz # kurulum/paketle.sh hazırlar
   # Gerçek tarayıcı denemesi (test/tarayici.js) için.
   PLAYWRIGHT_SURUM: '1.63.0'
   JSDOM_SURUM: '30.1.3'
@@ -47,7 +48,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write # GitHub sürümü
-      packages: write # ghcr.io
     steps:
       - uses: actions/checkout@v4
 
@@ -62,7 +62,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: .node-version # pakettekiyle aynı
 
       # Terminal istemcisi (Go; sürümü cli/go.mod'dan).
       - uses: actions/setup-go@v5
@@ -72,26 +72,10 @@ jobs:
 
       - name: Sözdizimi
         run: |
-          node --check sunucu/sunucu.js
-          node --check sunucu/veritabani.js
-          node --check web/ana.js
-          node --check web/yanki.js
-          node --check test/dene.js
-          node --check test/yanki.js
-          node --check test/kayip.js
-          node --check test/arayuz.js
-          node --check test/tarayici.js
-          node --check test/cli.js
-          sh -n kurulum/kur.sh
-          sh -n test/guncelleyici.sh
-          sh -n cli/derle.sh
-          sh -n cli/gurultu/uret.sh
+          for f in sunucu/*.js web/*.js test/*.js; do node --check "$f"; done
+          for f in kurulum/*.sh test/*.sh cli/derle.sh cli/gurultu/uret.sh; do sh -n "$f"; done
           BICIMSIZ=$(gofmt -l cli)
           if [ -n "$BICIMSIZ" ]; then echo "gofmt gerekli: $BICIMSIZ"; exit 1; fi
-          docker compose -f docker-compose.yml config --quiet
-
-      - name: Sunucunun otomatik güncelleyicisi (betik, systemd birimleri, hangi durumda günceller)
-        run: sh test/guncelleyici.sh
 
       - name: Deneme bağımlılıkları (ws, jsdom, Playwright + Chromium, PulseAudio, Xvfb; CLI'ın C kitaplıkları)
         run: |
@@ -108,7 +92,7 @@ jobs:
       - name: CLI'ı derle (tek dosya, Linux x64) ve birim denemeleri
         run: |
           SURUM="$SURUM" COMMIT="$KISA" DEPO="$GITHUB_REPOSITORY" sh cli/derle.sh
-          (cd cli && go vet ./... && go test ./...)
+          (cd cli && go vet ./... && CLI_ZORUNLU=1 go test ./...)
           ./cikti/diszort-linux-x64 --surum
           # Sistemden yalnızca libc istemeli (gerisi gömülü).
           ldd cikti/diszort-linux-x64
@@ -125,35 +109,36 @@ jobs:
           TARAYICI_ZORUNLU: '1'
         run: node test/kayip.js
 
-      - name: İmajı derle
-        # source etiketi: ghcr.io paketi bu depoya bağlansın (depo sayfasında görünsün).
-        run: docker build --build-arg SURUM="$YAPI" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "diszort:$SURUM" .
+      - name: Sunucu paketi (Node içinde)
+        run: SURUM="$SURUM" COMMIT="$KISA" sh kurulum/paketle.sh
 
-      - name: kur.sh ile kur (yerel imaj)
+      - name: Kurulum (Docker'dan geçiş, güncelleme, açılmayan sürümden geri dönüş, kaldırma)
+        run: sudo sh test/kurulum.sh "$PAKET"
+
+      - name: kur.sh ile kur
         run: |
           # Chromium mikrofon izni varken 127.0.0.1'deki STUN/TURN'ü kullanmıyor: makinenin IP'si verilir.
           # Bu IP 10.x olduğu için coturn'ün iç ağ yasağından yalnızca o muaf tutulur (relay denemesi).
           IP=$(hostname -I | awk '{print $1}')
           echo "TURN adresi: $IP"
-          sudo sh -c "IMAJ=diszort:$SURUM ILK_ANAHTAR=$ILK_ANAHTAR MAX_KULLANICI=$MAX_KULLANICI GIRIS_ARALIK_MS=$GIRIS_ARALIK_MS SES_ASKI_MS=$SES_ASKI_MS TURN_ADRESI=$IP TURN_IZINLI_IP=$IP sh kurulum/kur.sh" | tee kur.log
+          sudo env PAKET="$PAKET" ILK_ANAHTAR="$ILK_ANAHTAR" MAX_KULLANICI="$MAX_KULLANICI" GIRIS_ARALIK_MS="$GIRIS_ARALIK_MS" \
+            SES_ASKI_MS="$SES_ASKI_MS" DIS_IP="$IP" TURN_IZINLI_IP="$IP" sh kurulum/kur.sh | tee kur.log
           grep -q 'Ayar dosyası oluşturuldu' kur.log
-          grep -q 'Docker konteynerinde çalışıyor' kur.log
+          grep -q "Diszort $YAPI çalışıyor" kur.log
+
+      - name: Sunucu (kendi sunucularını açan denemeler)
+        run: node test/sunucu.js
 
       - name: Web, signaling, STUN ve TURN
-        run: |
-          node test/dene.js http://127.0.0.1:8080
-          sudo docker top diszort -o pid,uid,comm | tee ps.log
-          # Kök olmayan kullanıcı (imaj: uid 1000) ile çalışmalı
-          grep -Eq '^ *[0-9]+ +1000 +node$' ps.log
-          grep -Eq '^ *[0-9]+ +1000 +turnserver$' ps.log
+        run: node test/dene.js http://127.0.0.1:8080
 
       - name: Gerçek tarayıcı (Chromium) ile sesli kanal
         env:
           # Sunucu yeniden başlarken herkesin kendiliğinden geri dönmesi de denenir.
-          YENIDEN_BASLAT: sudo docker restart diszort
-          # Yanıt vermeyen sunucu (telefonun uyanınca bulduğu ölü bağlantı): konteyner dondurulur.
-          DONDUR: sudo docker pause diszort
-          COZ: sudo docker unpause diszort
+          YENIDEN_BASLAT: sudo systemctl restart diszort
+          # Yanıt vermeyen sunucu (telefonun uyanınca bulduğu ölü bağlantı): hizmetin süreçleri dondurulur.
+          DONDUR: sudo systemctl kill -s STOP diszort
+          COZ: sudo systemctl kill -s CONT diszort
           TARAYICI_ZORUNLU: '1'
         run: node test/tarayici.js http://127.0.0.1:8080
 
@@ -163,43 +148,16 @@ jobs:
           CLI_IKILI: cikti/diszort-linux-x64
         run: node test/cli.js http://127.0.0.1:8080
 
-      - name: Yazılı kanallar ve dosyalar yeniden başlatmada kalıyor
-        run: |
-          set -e
-          ONCE=$(curl -fsS http://127.0.0.1:8080/saglik | sed -n 's/.*"mesaj":\([0-9]*\).*/\1/p')
-          echo "yeniden başlatmadan önce mesaj: ${ONCE:-yok}"
-          test "${ONCE:-0}" -gt 0
-          sudo docker restart diszort
-          YENI=
-          for i in $(seq 30); do
-            sleep 1
-            YENI=$(curl -fsS http://127.0.0.1:8080/saglik | sed -n 's/.*"mesaj":\([0-9]*\).*/\1/p') || true
-            [ -n "$YENI" ] && break
-          done
-          echo "yeniden başlatmadan sonra mesaj: ${YENI:-yok}"
-          test "${YENI:-0}" -ge "$ONCE"
-          # /var/lib/chat 0700 + sahibi 1000 (kur.sh); runner kullanıcısı içine bakamaz → sudo şart.
-          sudo test -f /var/lib/chat/sohbet.db
-          # Dikkat: `docker logs | grep -q` pipefail altında 141 (SIGPIPE) verir — grep erken çıkınca
-          # docker logs boruyu kırık bulur. Önce dosyaya yaz, sonra grep'le.
-          sudo docker logs diszort > diszort.log 2>&1
-          grep -q '\[veritabanı\]' diszort.log
-
-      - name: Durdurunca düzgün kapanıyor mu
-        run: |
-          sudo docker stop diszort
-          sudo docker logs diszort | tee gunluk.log
-          grep -q 'Kapanıyor (SIGTERM)' gunluk.log
-          KOD=$(sudo docker inspect -f '{{.State.ExitCode}}' diszort)
-          if [ "$KOD" != 0 ]; then echo "düzgün kapanmadı (çıkış kodu $KOD)"; exit 1; fi
-
-      - name: Yeniden kurulumda .env kalır
+      - name: Yeniden kurulumda .env kalır (MAX_KISI=7)
         run: |
           echo 'MAX_KISI=7' | sudo tee -a /var/lib/chat/.env
-          sudo sh -c "IMAJ=diszort:$SURUM ILK_ANAHTAR=$ILK_ANAHTAR MAX_KULLANICI=$MAX_KULLANICI GIRIS_ARALIK_MS=$GIRIS_ARALIK_MS SES_ASKI_MS=$SES_ASKI_MS sh kurulum/kur.sh" | tee kur2.log
-          if grep -q 'Ayar dosyası oluşturuldu' kur2.log; then echo ".env yeniden oluşturuldu"; exit 1; fi
-          sudo grep -q '^MAX_KISI=7' /var/lib/chat/.env
+          sudo env PAKET="$PAKET" sh kurulum/kur.sh | tee kur.log
+          grep -q 'Ayarlar korunuyor' kur.log
           MAX_KISI=7 node test/dene.js http://127.0.0.1:8080
+
+      - name: Sunucunun günlüğü
+        if: failure()
+        run: sudo journalctl -u diszort -n 300 --no-pager -o short-precise
 
       - name: Bu commit hâlâ main'in ucu mu
         id: uc
@@ -217,18 +175,7 @@ jobs:
             echo "::notice::main ilerledi (${UC:0:7}); yayınlamayı o commit'in koşusu yapacak."
           fi
 
-      - name: ghcr.io'ya yükle
-        if: steps.uc.outputs.yayinla == '1'
-        run: |
-          # İmaj adı depo adından bağımsız: ghcr.io/<sahip>/diszort (kur.sh de aynı adı kullanır).
-          IMAJ=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')/diszort
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag "diszort:$SURUM" "$IMAJ:$SURUM"
-          docker tag "diszort:$SURUM" "$IMAJ:latest"
-          docker push "$IMAJ:$SURUM"
-          docker push "$IMAJ:latest"
-
-      - name: GitHub sürümü (kur.sh ve CLI)
+      - name: GitHub sürümü (kur.sh, sunucu paketi ve CLI)
         if: steps.uc.outputs.yayinla == '1'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -236,13 +183,12 @@ jobs:
         run: |
           sed "s|^DEPO=.*|DEPO=$GITHUB_REPOSITORY|" kurulum/kur.sh > kur.sh
           sh -n kur.sh
-          IMAJ=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')/diszort
           INDIR="https://github.com/$GITHUB_REPOSITORY/releases/latest/download"
           NOTLAR=$(printf '%s\n' \
             "**Sunucu.** Kurmak ya da güncellemek için sunucuda:" "" \
             "    curl -fsSL $INDIR/kur.sh | sudo sh" "" \
             "Kurulduktan sonra kendini günceller: açılışta ve saatte bir yeni sürüme bakar, sesli kanalda kimse yokken günceller (kapatmak: /var/lib/chat/.env içinde OTOMATIK_GUNCELLEME=0)." "" \
-            "Bu sürüme dönmek için sonuna \`-s $SURUM\` ekle (o zaman otomatik güncelleme kapanır). İmaj: $IMAJ:$SURUM (yapı $YAPI)." "" \
+            "Bu sürüme dönmek için sonuna \`-s $SURUM\` ekle (o zaman otomatik güncelleme kapanır). Docker gerekmez; Docker'lı eski kurulum aynı komutla (ya da kendi otomatik güncellemesiyle) taşınır. Yapı: $YAPI." "" \
             "**Terminal istemcisi (CLI, Linux x64, ~15 MB).** Kurulum yok: indir, çalıştır. Ayarlar programın yanındaki diszort.json'da." "" \
             "    curl -fsSLo diszort $INDIR/diszort-linux-x64 && chmod +x diszort && ./diszort" "" \
             "tmux'ta açılır (tmux gerekir: sudo apt install tmux): solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`). Bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
@@ -261,4 +207,4 @@ jobs:
               sleep 1
             done
           fi
-          gh release create "$SURUM" kur.sh cikti/diszort-linux-x64 cikti/surum.json --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest
+          gh release create "$SURUM" kur.sh "$PAKET" cikti/diszort-linux-x64 cikti/surum.json --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest

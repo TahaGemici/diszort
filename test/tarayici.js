@@ -142,7 +142,7 @@ const yenidenBaslatilabilir = () => !DIS_ADRES || !!process.env.YENIDEN_BASLAT;
 
 // Sunucuyu dondur / çöz: süreç durur ama bağlantılar açık kalır (yanıt vermeyen sunucu). Telefonun
 // uykudan uyanınca bulduğu "açık görünen ama ölü" bağlantının benzeri. Dış sunucuda DONDUR/COZ
-// komutları (ör. sudo docker pause diszort / sudo docker unpause diszort) gerekir.
+// komutları (ör. sudo systemctl kill -s STOP diszort / … -s CONT diszort) gerekir.
 const dondurulabilir = () => !DIS_ADRES || (!!process.env.DONDUR && !!process.env.COZ);
 function sunucuyuDondur() {
 	if (DIS_ADRES) execSync(process.env.DONDUR, { stdio: 'inherit' });

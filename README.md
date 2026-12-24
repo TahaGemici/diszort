@@ -144,23 +144,31 @@ da sunucuya yüklenmez, paylaşandan doğrudan alınır. İçeri yalnızca içer
 
 ## Kurulum
 
-Gerekenler: Docker (compose eklentisiyle) ve HTTPS için bir alan adı.
+Gerekenler: x64 bir Debian ya da Ubuntu sunucu ve HTTPS için bir alan adı. Docker gerekmez; sunucu
+boştayken ~80 MB bellek kullanır (Node ve coturn birlikte).
 
 ```sh
 curl -fsSL https://github.com/TahaGemici/diszort/releases/latest/download/kur.sh | sudo sh
 ```
 
-Betik imajı `ghcr.io/tahagemici/diszort`'tan çeker, ayarları ve veritabanını `/var/lib/chat` altında
-oluşturur ve `diszort` konteynerini başlatır. Sürümlerin adı çıktıkları gündür (Türkiye saatiyle
-`vYY.AA.GG`); aynı gün yeni bir sürüm çıkarsa o günün öncekinin yerini alır.
+Betik son sürümün paketini (Node içinde) `/opt/diszort`'a açar, coturn'ü apt'ten kurar, ayarları ve
+veritabanını `/var/lib/chat` altında oluşturur ve `diszort` systemd hizmetini başlatır. Hizmet ayrı,
+ayrıcalıksız bir kullanıcıyla çalışır ve yalnızca `/var/lib/chat`'e yazabilir. Sürümlerin adı çıktıkları
+gündür (Türkiye saatiyle `vYY.AA.GG`); aynı gün yeni bir sürüm çıkarsa o günün öncekinin yerini alır.
 
 **Güncelleme kendiliğinden:** kur.sh bir systemd zamanlayıcısı kurar; sunucu açılışta ve saatte bir
 yeni sürüme bakar. Yayınlanmışsa ve sesli kanalda kimse yoksa son kur.sh'yi indirip çalıştırır
 (ayarlar ve veritabanı korunur; açık sayfalar yeni sürümle kendiliğinden yenilenir, görüşme P2P
-sürdüğü için ses kesilmez). Elle durdurulmuş konteynere dokunmaz. Kapatmak: `/var/lib/chat/.env`
-içinde `OTOMATIK_GUNCELLEME=0`; ne yaptığı: `journalctl -u diszort-guncelle`. Elle güncellemek için
-yukarıdaki komut yeniden çalıştırılır; belirli bir sürüme dönmek için sonuna `-s v26.11.15` gibi bir
-sürüm eklenir (o zaman otomatik güncelleme kapanır, `-s`'siz çalıştırınca yeniden açılır).
+sürdüğü için ses kesilmez). Yeni sürüm açılmazsa öncekine döner ve o sürümü bir daha denemez. Elle
+durdurulmuş hizmete dokunmaz. Kapatmak: `/var/lib/chat/.env` içinde `OTOMATIK_GUNCELLEME=0`; ne
+yaptığı: `journalctl -u diszort-guncelle`. Elle güncellemek için yukarıdaki komut yeniden çalıştırılır;
+belirli bir sürüme dönmek için sonuna `-s v26.12.25` gibi bir sürüm eklenir (o zaman otomatik güncelleme
+kapanır, `-s`'siz çalıştırınca yeniden açılır).
+
+**Docker'lı eski kurulumdan geçiş** aynı komutla, otomatik güncelleme açıksa kendiliğinden olur: mesajlar,
+beyaz liste ve ayarlar kalır; `diszort` konteyneri ve imajları silinir, başka konteyner yoksa Docker da
+kapatılır (açmak: `sudo systemctl enable --now docker`; bir daha gerekmeyecekse paketi kaldırılabilir).
+Yeni sürüm açılmazsa eski konteynere dönülür.
 
 **Açık olması gereken portlar:** TCP 80 ve 443 (HTTPS), UDP ve TCP 3478 (STUN/TURN), UDP 49152–61000
 (TURN aktarımı).
@@ -169,8 +177,8 @@ sürüm eklenir (o zaman otomatik güncelleme kapanır, `-s`'siz çalıştırın
 (`/etc/caddy/Caddyfile`, alan adı → `127.0.0.1:8080`). TURN Caddy'den geçmez.
 
 **İlk giriş:** Beyaz liste boşken sunucu ilk anahtarı üretir ve giriş bağlantısıyla birlikte
-`/var/lib/chat/ilk-anahtar.txt` dosyasına yazar. Bağlantı bir kez açılınca anahtar tarayıcıya kaydedilir;
-dosya sonra silinebilir.
+`/var/lib/chat/ilk-anahtar.txt` dosyasına yazar (bağlantının adresi `SITE_ADRESI` ayarından gelir; boşsa
+kendi alan adını yaz). Bağlantı bir kez açılınca anahtar tarayıcıya kaydedilir; dosya sonra silinebilir.
 
 ## Terminal istemcisi (CLI)
 
@@ -258,17 +266,17 @@ ve ekran paylaşımı, iki yönde dosya); bozulan bir şey sürüm çıkmadan k�
 
 ## Ayarlar
 
-`/var/lib/chat/.env` dosyasında; değişiklikten sonra `sudo docker restart diszort`. Hepsi isteğe bağlıdır.
+`/var/lib/chat/.env` dosyasında; değişiklikten sonra `sudo systemctl restart diszort`. Hepsi isteğe bağlıdır.
 
 | Ayar | Varsayılan | Anlamı |
 |---|---|---|
 | `MAX_KULLANICI` | 10 | beyaz listedeki en fazla kişi (arayüzden de değiştirilebilir) |
 | `MAX_KISI` | 10 | sesli kanal başına en fazla kişi |
 | `YONETICI_ADI` | taha | ilk anahtarın sahibi |
-| `SITE_ADRESI` | | ilk anahtar bağlantısındaki site adresi |
+| `SITE_ADRESI` | | ilk giriş bağlantısındaki site adresi (ör. `https://chat.ornek.com`) |
 | `GIRIS_ARALIK_MS`, `GIRIS_KOVA` | 10000, 1 | giriş freni: sunucu genelinde 10 saniyede 1 deneme |
 | `SES_ASKI_MS` | 60000 | bağlantısı kopanın sesli kanaldaki yeri bu kadar korunur |
-| `DIS_IP`, `TURN_ADRESI` | kendiliğinden | TURN'ün duyurduğu adres |
+| `DIS_IP`, `TURN_ADRESI` | kendiliğinden | TURN'ün duyurduğu adres (GCP dışındaki NAT'lı sunucularda `DIS_IP`'yi kur.sh yazar) |
 | `TANI` | 1 | ses teşhis satırlarını günlüğe yaz (0: kapalı); bkz. Yönetim |
 | `OTOMATIK_GUNCELLEME` | 1 | açılışta ve saatte bir yeni sürüme bak, sesli kanal boşken güncelle (0: kapalı) |
 
@@ -278,11 +286,12 @@ Tam liste ve açıklamalar: [`.env.example`](.env.example).
 
 | İş | Komut |
 |---|---|
-| Günlük | `sudo docker logs -f diszort` |
-| Ses teşhisi | `sudo docker logs diszort 2>&1 \| grep -a '\[tanı\]' \| tail -20` |
-| Yeniden başlatma | `sudo docker restart diszort` |
+| Günlük | `sudo journalctl -u diszort -f` |
+| Ses teşhisi | `sudo journalctl -u diszort \| grep -a '\[tanı\]' \| tail -20` |
+| Yeniden başlatma, durdurma | `sudo systemctl restart diszort`, `sudo systemctl stop diszort` |
+| Durum, bellek | `systemctl status diszort` |
 | Sağlık | `curl http://127.0.0.1:8080/saglik` (veritabanı boyutu dahil) |
-| Yedek | `/var/lib/chat` (ayarlar, `sohbet.db*`) |
+| Yedek | hizmeti durdurup `/var/lib/chat`'i kopyala (ayarlar, `sohbet.db*`); geri yüklemek de aynı |
 | Sohbeti temizle | arayüzde sol üstteki veritabanı simgesi → *Sohbeti temizle* |
 
 Ses teşhisi: sesli kanaldaki her tarayıcı 10 saniyede bir (ve önemli olaylarda) kendi gördüğünü
@@ -307,34 +316,52 @@ yakalama yeniden açıldı), `yayin-aygit` (`mikOnceBirakildi`: aygıt açılır
 bırakıldı) ve `yakalama-kopuklugu` (yakalanan sesteki tam sessizlikler, ms; `*` 200 ms'den uzun;
 müzikteki gerçek sessizlikleri de sayar). Sorun sürerken iki cihazın satırlarına birlikte bakılır.
 
+Kaldırma (son satır ayarları, mesajları ve beyaz listeyi de siler):
+
+```sh
+sudo systemctl disable --now diszort
+sudo systemctl disable --now diszort-guncelle.timer
+sudo rm -rf /opt/diszort /etc/systemd/system/diszort.service /etc/systemd/system/diszort-guncelle.*
+sudo systemctl daemon-reload
+sudo userdel diszort
+sudo apt-get purge -y coturn
+sudo systemctl unmask coturn
+sudo rm -rf /var/lib/chat
+```
+
 ## Geliştirme
 
 ```sh
-make            # node ile çalıştır (node, npm ve coturn gerekir) → http://127.0.0.1:8080
-make docker     # ya da Docker ile
+make            # çalıştır (Node 22.13+, npm ve coturn gerekir) → http://127.0.0.1:8080
 make test       # sunucu denemeleri (çalışan sunucuya karşı, ILK_ANAHTAR ile)
+make sunucu     # sunucu denemeleri (kendi sunucularını açar)
 make arayuz     # arayüz denemeleri (jsdom)
 make yanki      # paylaşılan sesten kanaldakilerin sesini çıkarma (benzetim)
 make tarayici   # gerçek Chromium'la sesli kanal denemeleri (Playwright)
 make kayip      # paket kaybında RED'in etkisi (gerçek Chromium, araya paket düşüren UDP aracısı)
 make cli        # terminal istemcisini (Go) derle → cikti/diszort-linux-x64 (bkz. cli/derle.sh)
 make cli-dene   # terminal istemcisini gerçek Chromium'la dene (PulseAudio, Playwright; ekran için Xvfb)
+make paket      # sunucu paketini hazırla (Node içinde) → cikti/diszort-sunucu-linux-x64.tar.gz
 ```
 
-`main`'e her gönderimde GitHub Actions arayüz, ses çıkarma ve paket kaybı denemelerini çalıştırır,
-imajı ve CLI'ı derler, sunucu, tarayıcı ve CLI denemelerini imaja karşı çalıştırır, `ghcr.io`'ya
-yükler ve sürüm çıkarır (`kur.sh`, `diszort-linux-x64`, `surum.json`).
+Paketi bir makineye kurmak: `sudo PAKET=cikti/diszort-sunucu-linux-x64.tar.gz sh kurulum/kur.sh`.
+
+`main`'e her gönderimde GitHub Actions arayüz, ses çıkarma ve paket kaybı denemelerini çalıştırır, sunucu
+paketini ve CLI'ı derler, paketi kur.sh ile kurar, sunucu, tarayıcı ve CLI denemelerini ona karşı, kurulum
+denemelerini (Docker'dan geçiş, güncelleme, geri dönüş, kaldırma) boş makinede çalıştırır ve sürüm çıkarır
+(`kur.sh`, `diszort-sunucu-linux-x64.tar.gz`, `diszort-linux-x64`, `surum.json`).
 
 Yapı: `sunucu/` (Node: web, sohbet, signaling, coturn yönetimi, SQLite), `web/` (düz HTML/CSS/JS),
 `cli/` (terminal istemcisi, Go: kök klasörde uygulama — sunucu bağlantısı, sohbet, eşler, dosya,
 komutlar, terminal —, `ses/` ses motoru, `pulse/` PulseAudio/PipeWire istemcisi, `gurultu/` RNNoise,
-`ekran/` ekran yakalama ve VP8; `derle.sh` tek dosya), `kurulum/` (kurulum betiği, Caddy örneği),
-`test/`. WebSocket protokolü `sunucu/sunucu.js` içinde açıklanmıştır.
+`ekran/` ekran yakalama ve VP8; `derle.sh` tek dosya), `kurulum/` (`kur.sh` kurulum ve güncelleme,
+`paketle.sh` sunucu paketi, Caddy örneği), `test/`. Paketteki Node'un sürümü `.node-version`'dadır.
+WebSocket protokolü `sunucu/sunucu.js` içinde açıklanmıştır.
 
 ## Güvenlik
 
 - Depoda gizli bilgi yoktur. Beyaz liste anahtarları yalnızca sunucudaki veritabanında ve kişinin
-  tarayıcısında durur. TURN sırrı her açılışta yeniden üretilir ve konteynerin dışına yazılmaz.
+  tarayıcısında durur. TURN sırrı her açılışta yeniden üretilir; yalnızca hizmetin kendi geçici klasöründe durur.
 - `ILK_ANAHTAR` yalnızca testler içindir, üretimde boş kalmalıdır. CI'daki anahtar herkesin bildiği bir
   test değeridir.
 - Ses, görüntü ve dosyaların içeriği sunucuya gelmez ve hiçbir yere kaydedilmez; yalnızca yazılı mesajlar

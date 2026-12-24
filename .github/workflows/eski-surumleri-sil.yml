@@ -1,6 +1,6 @@
 # Eski GitHub sürümlerini (release) ve etiketlerini siler; en yeni N sürüm kalır.
 # Elle çalıştırılır: Actions → eski-surumleri-sil → Run workflow (birak: kaç sürüm kalsın).
-# ghcr.io'daki Docker imajlarına dokunmaz (eski sürüme dönüş "-s vN" imaj etiketini kullanır).
+# Silinen sürüme "kur.sh -s vYY.AA.GG" ile dönülemez: sunucu paketi sürümle birlikte silinir.
 name: eski-surumleri-sil
 
 on:
@@ -26,7 +26,8 @@ jobs:
           BIRAK: ${{ inputs.birak }}
         run: |
           case "$BIRAK" in '' | *[!0-9]*) echo "birak bir sayı olmalı: $BIRAK"; exit 1 ;; esac
-          gh release list --limit 1000 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[].tagName' > surumler.txt
+          # publishedAt: createdAt sürümün değil commit'in tarihidir; aynı commit'ten iki sürümün sırası karışırdı.
+          gh release list --limit 1000 --json tagName,publishedAt --jq 'sort_by(.publishedAt) | reverse | .[].tagName' > surumler.txt
           echo "Sürümler (en yeniden): $(tr '\n' ' ' < surumler.txt)"
           tail -n +"$((BIRAK + 1))" surumler.txt | while read -r etiket; do
             echo "siliniyor: $etiket"

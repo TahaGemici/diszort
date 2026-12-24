@@ -142,7 +142,7 @@ let girisDolumZamani = gecenMs();
 // siteyi arka planda bir süre uyutması).
 const SES_ASKI_MS = sayiAyar('SES_ASKI_MS', 60000, 0, 300000);
 const ILK_ANAHTAR = ayar('ILK_ANAHTAR'); // test/kurulum için sabit ilk anahtar (üretimde boş bırak)
-const SITE_ADRESI = ayar('SITE_ADRESI', 'https://chat.tahagemici.com'); // ilk anahtar bağlantısında kullanılır
+const SITE_ADRESI = ayar('SITE_ADRESI', 'https://<sitenin adresi>'); // ilk giriş bağlantısında kullanılır
 // Ses teşhisi: istemciler 10 saniyede bir kendi ses durumlarını gönderir, sunucu YALNIZCA günlüğe
 // yazar (kimseye dağıtılmaz, veritabanına yazılmaz). Sorun bildirildiğinde cihazın ne gördüğünü
 // okumak için. Kapatmak: .env'de TANI=0

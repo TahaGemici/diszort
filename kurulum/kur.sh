@@ -1,121 +1,217 @@
 #!/bin/sh
-# Diszort'u Docker konteyneri olarak kurar, başlatır ve günceller. Hepsi aynı komut:
+# Diszort sunucusunu kurar, başlatır ve günceller (systemd hizmeti). Hepsi aynı komut:
 #
 #   curl -fsSL https://github.com/TahaGemici/diszort/releases/latest/download/kur.sh | sudo sh
 #
-# İmajı ghcr.io'dan çeker (GitHub Actions her push'ta yayınlar), ayarları korur ve konteyneri açar.
-#   ... | sudo sh -s v26.11.15             belirli bir sürüme dön (imaj etiketi: sürümün tarihi)
-#   sudo IMAJ=<imaj>:<etiket> sh kur.sh     yerel imajla dene (geliştirme)
+# Son sürümün paketini indirip doğrular, ayarları koruyarak hizmeti başlatır; yeni sürüm açılmazsa
+# öncekine döner. Eski Docker kurulumu varsa verisini devralır, sonra konteyneri kaldırır.
+#   ... | sudo sh -s v26.12.25           belirli bir sürüme dön
+#   sudo PAKET=<paket>.tar.gz sh kur.sh  yerel paketi kur (geliştirme; bkz. kurulum/paketle.sh)
 #
 # Sunucuya yazdıkları:
-#   /var/lib/chat/.env                 ayarlar (konteynerde /veri/.env). Güncellemede dokunulmaz.
-#   /var/lib/chat/docker-compose.yml   konteyner tanımı (her çalıştırmada yeniden yazılır)
-#   /usr/local/sbin/diszort-guncelle   otomatik güncelleme; systemd zamanlayıcısı açılışta ve saatte
-#   /etc/systemd/system/diszort-guncelle.{service,timer}   bir çalıştırır (sürüm sabitlenince kapanır)
+#   /var/lib/chat             ayarlar (.env) ve veritabanı. Güncellemede dokunulmaz.
+#   /opt/diszort/<sürüm>      program (Node dahil); /opt/diszort/simdi çalışan sürümü gösterir
+#   /opt/diszort/guncelle     otomatik güncelleme: açılışta ve saatte bir çalışır
+#   /etc/systemd/system/diszort.service, diszort-guncelle.{service,timer}
+# "diszort" adlı bir sistem kullanıcısı açar; coturn'ü (STUN/TURN) apt'ten kurar.
 set -eu
 
 # GitHub deposu (kullanici/depo). GitHub sürümü oluşturulurken workflow buraya gerçek adı yazar.
 DEPO=
 
-KONTEYNER=diszort
+AD=diszort
 VERI=/var/lib/chat
-ETIKET=latest
+PROGRAM=/opt/diszort
+BIRIM=/etc/systemd/system
+PAKET_ADI=diszort-sunucu-linux-x64.tar.gz
+YAYIN=${DISZORT_YAYIN:-${DEPO:+https://github.com/$DEPO/releases}} # DISZORT_YAYIN: başka indirme adresi (denemeler)
 
 hata() {
 	echo "kur.sh: $*" >&2
 	exit 1
 }
 
-ipv4mu() {
-	echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+# alan: JSON metninden ($1) bir alanın ($2) değeri.
+alan() {
+	printf '%s\n' "$1" | sed -n "s|.*\"$2\": *\"\{0,1\}\([^\",}]*\).*|\1|p" | head -n 1
 }
 
-# Sunucunun dış IPv4 adresi: önce bulut meta verisi (GCP), sonra dışarıdan sor.
-dis_ip_bul() {
+# ayar: .env'deki değer. Sunucu gibi okur: son satır geçerli; tırnak ve satır sonundaki yorum atılır.
+ayar() {
+	sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*\$/\1/p" "$VERI/.env" 2>/dev/null | tail -n 1 |
+		sed -e 's/^"\(.*\)"$/\1/' -e t -e "s/^'\(.*\)'\$/\1/" -e t -e 's/[[:space:]][[:space:]]*#.*$//'
+}
+
+# ayar_yaz: .env'de bir ayarı değiştirir, yoksa ekler.
+ayar_yaz() {
+	if grep -q "^$1=" "$VERI/.env"; then
+		sed -i "s|^$1=.*|$1=$2|" "$VERI/.env"
+	else
+		printf '%s=%s\n' "$1" "$2" >>"$VERI/.env"
+	fi
+}
+
+saglik() {
+	ADRES=$(ayar HOST)
+	case "$ADRES" in '' | 0.0.0.0 | ::) ADRES=127.0.0.1 ;; *:*) ADRES="[$ADRES]" ;; esac
+	PORT=$(ayar PORT)
+	curl -fsS --max-time 5 "http://$ADRES:${PORT:-8080}/saglik" 2>/dev/null
+}
+
+# ---------------------------------------------------------------- hazırlık: coturn, ayarlar
+
+# coturn_kur: Diszort coturn'ü kendisi başlatır. Debian/Ubuntu paketi kendi hizmetini de hemen açar ve
+# 3478'i kapar: kurulmadan önce maskelenir.
+coturn_kur() {
+	if command -v turnserver >/dev/null 2>&1; then
+		PORT=$(ayar TURN_PORT)
+		if [ "${PORT:-3478}" = 3478 ] && { systemctl is-active --quiet coturn.service || systemctl is-enabled --quiet coturn.service 2>/dev/null; }; then
+			hata "coturn'ün kendi hizmeti açık ve 3478 portunu tutuyor; Diszort coturn'ü kendisi başlatır.
+Başka bir iş için kullanmıyorsan kapat, sonra yeniden dene:  sudo systemctl disable --now coturn"
+		fi
+		return 0
+	fi
+	echo "coturn (STUN/TURN) kuruluyor"
+	systemctl mask coturn.service >/dev/null 2>&1 || true
+	export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+	apt-get -q -o DPkg::Lock::Timeout=300 update </dev/null >"$GECICI/apt" 2>&1 || true
+	apt-get -q -y -o DPkg::Lock::Timeout=300 install --no-install-recommends coturn </dev/null >>"$GECICI/apt" 2>&1 || {
+		tail -n 20 "$GECICI/apt" >&2
+		hata "coturn kurulamadı (nedeni yukarıda)."
+	}
+}
+
+ipv4mu() {
+	printf '%s\n' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+}
+
+# dis_ip_ayarla: TURN'ün duyuracağı dış IPv4. GCP'de sunucu kendisi bulur; IP ağ kartındaysa zaten bilir.
+# Başka bir NAT'ın arkasındaysa (AWS, Oracle, ev modemi) öğrenemez: .env'e yazılır.
+dis_ip_ayarla() {
 	IP=$(curl -fsS --max-time 2 -H 'Metadata-Flavor: Google' \
 		http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip 2>/dev/null) || IP=
-	ipv4mu "$IP" || IP=$(curl -fsS -4 --max-time 5 https://api.ipify.org 2>/dev/null) || IP=
-	ipv4mu "$IP" || IP=$(curl -fsS -4 --max-time 5 https://ifconfig.me 2>/dev/null) || IP=
-	ipv4mu "$IP" && echo "$IP"
+	if ipv4mu "$IP"; then
+		echo "  dış IP: $IP (kendiliğinden izlenir)"
+		return 0
+	fi
+	for SITE in https://api.ipify.org https://ifconfig.me; do
+		IP=$(curl -fsS -4 --max-time 5 "$SITE" 2>/dev/null) || IP=
+		! ipv4mu "$IP" || break
+	done
+	if ! ipv4mu "$IP"; then
+		echo "  dış IP bulunamadı: sunucu NAT arkasındaysa DIS_IP'yi elle yaz"
+	elif ip -4 -o addr show 2>/dev/null | grep -q " $IP/"; then
+		echo "  dış IP: $IP"
+	else
+		ayar_yaz DIS_IP "$IP"
+		echo "  dış IP: $IP (DIS_IP'ye yazıldı; değişirse orada da değiştir)"
+	fi
 }
 
-# guncelleyici_yaz: otomatik güncelleme betiği ($1). root çalıştırır; bu yüzden konteynerin
-# yazabildiği $VERI'de değil, kökün klasöründe durur; kilidi de /run'da.
+ayarlari_hazirla() {
+	mkdir -p "$VERI"
+	chmod 0700 "$VERI"
+	if [ -f "$VERI/.env" ]; then
+		echo "Ayarlar korunuyor: $VERI/.env"
+	else
+		cp "$GECICI/diszort/.env.example" "$VERI/.env"
+		chmod 0600 "$VERI/.env"
+		echo "Ayar dosyası oluşturuldu: $VERI/.env"
+		[ -n "${DIS_IP:-}" ] || dis_ip_ayarla
+	fi
+	# Kurarken ortamda verilen ayarlar .env'e yazılır (uçtan uca denemeler kullanır).
+	for CIFT in "ILK_ANAHTAR=${ILK_ANAHTAR:-}" "MAX_KULLANICI=${MAX_KULLANICI:-}" "GIRIS_ARALIK_MS=${GIRIS_ARALIK_MS:-}" \
+		"SES_ASKI_MS=${SES_ASKI_MS:-}" "DIS_IP=${DIS_IP:-}" "TURN_IZINLI_IP=${TURN_IZINLI_IP:-}"; do
+		[ -z "${CIFT#*=}" ] || ayar_yaz "${CIFT%%=*}" "${CIFT#*=}"
+	done
+}
+
+# ---------------------------------------------------------------- systemd
+
+# hizmet_yaz: sunucunun hizmeti. Ayrıcalıksız kullanıcı; yalnızca veri klasörüne yazabilir.
+hizmet_yaz() {
+	cat >"$BIRIM/$AD.service" <<HIZMET
+[Unit]
+Description=Diszort sohbet sunucusu
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=$AD
+Group=$AD
+UMask=0077
+Environment=AYAR_DOSYASI=$VERI/.env VERI_KLASORU=$VERI
+# Yedekten root olarak geri konan dosyalar da okunabilsin.
+ExecStartPre=+/bin/chown -R $AD:$AD $VERI/
+ExecStart=$PROGRAM/simdi/node $PROGRAM/simdi/sunucu/sunucu.js
+SyslogIdentifier=$AD
+Restart=always
+RestartSec=2
+# Durdururken önce yalnızca sunucuya haber verilir; coturn'ü o kapatır.
+KillMode=mixed
+TimeoutStopSec=10
+
+ProtectSystem=strict
+ReadWritePaths=$VERI
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+[Install]
+WantedBy=multi-user.target
+HIZMET
+}
+
+# guncelleyici_yaz: otomatik güncelleme betiği ve birimleri. Betik o an çalışıyor olabilir (bu kurulumu o
+# başlattıysa): üstüne yazılmaz, yenisi yerine konur.
 guncelleyici_yaz() {
 	{
-		echo '#!/bin/sh'
-		printf "DEPO='%s'\nKONTEYNER='%s'\nVARSAYILAN_VERI='%s'\n" "$DEPO" "$KONTEYNER" "$VERI"
+		printf "#!/bin/sh\nVERI='%s'\nYAYIN='%s'\n" "$VERI" "$YAYIN"
 		cat <<'GUNCELLEYICI'
-# Diszort'un otomatik güncellemesi (kur.sh yazar). systemd zamanlayıcısı diszort-guncelle.timer
-# açılışta ve saatte bir çalıştırır. Yeni sürüm yayınlanmışsa, konteyner çalışıyorsa ve sesli kanalda
-# kimse yoksa son kur.sh'yi indirip çalıştırır (ayarlar korunur).
+# Diszort'un otomatik güncellemesi (kur.sh yazar); diszort-guncelle.timer açılışta ve saatte bir çalıştırır.
+# Son kur.sh'yi indirir; yeni sürüm var mı, şimdi kurulabilir mi (sesli kanal boş mu) ona o bakar.
 # Kapatmak: /var/lib/chat/.env içinde OTOMATIK_GUNCELLEME=0. Günlük: journalctl -u diszort-guncelle
 set -eu
-VERI=${DISZORT_VERI:-$VARSAYILAN_VERI}
-INDIR=${DISZORT_INDIRME:-https://github.com/$DEPO/releases/latest/download}
-exec 9>"${DISZORT_KILIT:-/run/diszort-guncelle.kilit}"
-flock -n 9 || exit 0
-ayar() {
-	sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p" "$VERI/.env" 2>/dev/null | tail -n 1
-}
-if [ "$(ayar OTOMATIK_GUNCELLEME)" = 0 ]; then
+if grep -Eq "^[[:space:]]*OTOMATIK_GUNCELLEME[[:space:]]*=[[:space:]]*[\"']?0" "$VERI/.env" 2>/dev/null; then
 	echo "otomatik güncelleme kapalı ($VERI/.env)"
 	exit 0
 fi
-# Elle durdurulmuş konteynere dokunulmaz.
-if [ "$(docker inspect -f '{{.State.Running}}' "$KONTEYNER" 2>/dev/null)" != true ]; then
-	echo "konteyner çalışmıyor; dokunulmadı"
+KUR=$(mktemp)
+trap 'rm -f "$KUR"' EXIT
+if ! curl -fsSL --retry 3 --max-time 120 -o "$KUR" "$YAYIN/latest/download/kur.sh"; then
+	echo "son sürüme bakılamadı; sonra denenecek"
 	exit 0
 fi
-PORT=$(ayar PORT)
-if ! SAGLIK=$(curl -fsS --max-time 5 "http://127.0.0.1:${PORT:-8080}/saglik" 2>/dev/null); then
-	echo "sunucu yanıt vermiyor; dokunulmadı"
-	exit 0
-fi
-CALISAN=$(printf '%s' "$SAGLIK" | sed -n 's/.*"surum":"\([^"]*\)".*/\1/p')
-if ! SON=$(curl -fsSL --max-time 30 "$INDIR/surum.json" 2>/dev/null); then
-	echo "son sürüm bilgisi alınamadı"
-	exit 0
-fi
-SURUM=$(printf '%s' "$SON" | sed -n 's/.*"surum": *"\([^"]*\)".*/\1/p' | head -n 1)
-COMMIT=$(printf '%s' "$SON" | sed -n 's/.*"commit": *"\([^"]*\)".*/\1/p' | head -n 1)
-if [ -z "$SURUM" ] || [ -z "$COMMIT" ]; then
-	echo "son sürüm bilgisi anlaşılamadı"
-	exit 0
-fi
-if [ "$CALISAN" = "$SURUM-$COMMIT" ]; then
-	exit 0
-fi
-KISI=$(printf '%s' "$SAGLIK" | sed -n 's/.*"kisi":\([0-9]*\).*/\1/p')
-if [ "${KISI:-0}" -gt 0 ]; then
-	echo "yeni sürüm $SURUM var; sesli kanalda $KISI kişi var, sonra denenecek"
-	exit 0
-fi
-echo "güncelleniyor: ${CALISAN:-?} -> $SURUM-$COMMIT"
-YENI=$(mktemp)
-trap 'rm -f "$YENI"' EXIT
-curl -fsSL --max-time 120 "$INDIR/kur.sh" -o "$YENI"
-sh -n "$YENI"
-sh "$YENI"
+DISZORT_YAYIN=$YAYIN sh "$KUR" --otomatik
 GUNCELLEYICI
-	} >"$1"
-	chmod 0755 "$1"
-}
-
-# birimleri_yaz: systemd hizmeti ve zamanlayıcısı ($1 klasörüne; $2: güncelleyicinin yolu).
-birimleri_yaz() {
-	cat >"$1/diszort-guncelle.service" <<HIZMET
+	} >"$PROGRAM/guncelle.yeni"
+	chmod 0755 "$PROGRAM/guncelle.yeni"
+	mv "$PROGRAM/guncelle.yeni" "$PROGRAM/guncelle"
+	cat >"$BIRIM/diszort-guncelle.service" <<HIZMET
 [Unit]
 Description=Diszort otomatik güncelleme (yeni sürüm varsa ve sesli kanal boşsa)
-After=network-online.target docker.service
 Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=$2
+ExecStart=$PROGRAM/guncelle
 TimeoutStartSec=20min
 HIZMET
-	cat >"$1/diszort-guncelle.timer" <<'ZAMANLAYICI'
+	cat >"$BIRIM/diszort-guncelle.timer" <<'ZAMANLAYICI'
 [Unit]
 Description=Diszort otomatik güncelleme: açılışta ve saatte bir
 
@@ -129,42 +225,113 @@ WantedBy=timers.target
 ZAMANLAYICI
 }
 
-# otomatik_guncelleme: zamanlayıcıyı kur ve aç (acik) ya da kapat (sabit: sürüm sabitlendi).
-# Sonucu OTOMATIK_BILGI'ye yazar (kur.sh'nin son bilgisinde görünür).
-otomatik_guncelleme() {
-	if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
-		OTOMATIK_BILGI="kurulmadı (systemd yok; güncellemek için kur.sh'yi yeniden çalıştır)"
-		return 0
+# otomatik_olur_mu: otomatik güncelleyici çalıştırdı: gerek var mı, şimdi olur mu (olmazsa nedenini yazar).
+otomatik_olur_mu() {
+	SIMDIKI=$(cat "$PROGRAM/simdi/SURUM" 2>/dev/null) || SIMDIKI=
+	if [ "$SIMDIKI" = "$YAPI" ]; then
+		return 1
+	elif [ "$(systemctl is-active "$AD.service" 2>/dev/null)" = inactive ]; then
+		echo "hizmet elle durdurulmuş; dokunulmadı"
+		return 1
 	fi
-	if [ "$1" = sabit ]; then
-		systemctl disable --now diszort-guncelle.timer >/dev/null 2>&1 || true
-		OTOMATIK_BILGI="kapalı (sürüm $ETIKET'e sabitlendi; açmak için kur.sh'yi -s olmadan çalıştır)"
-		return 0
+	KISI=$(alan "$(saglik)" kisi)
+	if [ "${KISI:-0}" -gt 0 ]; then
+		echo "yeni sürüm $YAPI var; sesli kanalda $KISI kişi var, sonra denenecek"
+		return 1
 	fi
-	guncelleyici_yaz /usr/local/sbin/diszort-guncelle
-	birimleri_yaz /etc/systemd/system /usr/local/sbin/diszort-guncelle
-	systemctl daemon-reload
-	if ! systemctl enable --now diszort-guncelle.timer >/dev/null 2>&1; then
-		OTOMATIK_BILGI="kurulamadı (systemctl enable diszort-guncelle.timer başarısız)"
-		return 0
-	fi
-	if grep -Eq '^[[:space:]]*OTOMATIK_GUNCELLEME[[:space:]]*=[[:space:]]*0' "$VERI/.env" 2>/dev/null; then
-		OTOMATIK_BILGI="kapalı ($VERI/.env: OTOMATIK_GUNCELLEME=0)"
-	else
-		OTOMATIK_BILGI="açık (açılışta ve saatte bir bakar; sesli kanalda kimse yokken günceller)"
-	fi
+	echo "güncelleniyor: ${SIMDIKI:-?} -> $YAPI"
 }
 
+# baslat: $1 sürümünü çalıştırır, sağlıklı yanıt verene kadar bekler (en çok 30 sn).
+baslat() {
+	ln -sfn "$1" "$PROGRAM/simdi"
+	systemctl daemon-reload
+	systemctl enable "$AD.service" >/dev/null 2>&1 || true
+	systemctl restart "$AD.service" || true
+	i=0
+	while [ "$i" -lt 30 ]; do
+		i=$((i + 1))
+		sleep 1
+		[ "$(alan "$(saglik)" surum)" != "$1" ] || return 0
+	done
+	return 1
+}
+
+# geri_al: yeni sürüm açılmadı: önceki sürüme ya da eski konteynere dönülür. Açılmayan sürüm yazılır ki
+# kendiliğinden bir daha denenmesin.
+geri_al() {
+	journalctl -u "$AD.service" --since "@$BASLANGIC" -n 30 --no-pager -o cat >&2 || true
+	echo "" >&2
+	if [ -n "$KONTEYNER" ]; then
+		systemctl disable --now "$AD.service" >/dev/null 2>&1 || true
+		rm -f "$PROGRAM/simdi"
+		chown -R 1000:1000 "$VERI/"
+		docker start "$AD" >/dev/null || true
+		ONCEKI="eski Docker konteynerine"
+	elif [ -n "$ESKI" ] && [ "$ESKI" != "$YAPI" ] && cp "$GECICI/eski.service" "$BIRIM/$AD.service" && baslat "$ESKI"; then
+		ONCEKI="$ESKI sürümüne"
+	else
+		hata "hizmet açılmadı; nedeni yukarıda (çoğunlukla $VERI/.env). Düzeltince:  sudo systemctl restart $AD"
+	fi
+	echo "$YAPI" >"$PROGRAM/acilmayan"
+	rm -rf "${PROGRAM:?}/$YAPI"
+	hata "$YAPI açılmadı (nedeni yukarıda); $ONCEKI dönüldü."
+}
+
+# ---------------------------------------------------------------- eski Docker kurulumundan geçiş
+
+# konteyner_var: 2026 Aralık'a kadarki kur.sh'nin açtığı "diszort" konteyneri duruyor mu. Docker elle
+# kapatılmışsa açılır: yoksa Docker yeniden açılınca eski konteyner de kalkar, portları kapardı.
+konteyner_var() {
+	command -v docker >/dev/null 2>&1 || return 1
+	if [ -f "$VERI/docker-compose.yml" ] && ! docker info >/dev/null 2>&1; then
+		systemctl start docker.service >/dev/null 2>&1 || true
+	fi
+	docker container inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$AD" 2>/dev/null | grep -qF "$VERI "
+}
+
+# dockeri_birak: eski konteyneri ve imajlarını siler. Başka konteyner yoksa Docker'ı da kapatır: belleği
+# asıl tutan konteyner değil, Docker'ın kendisidir (boşta ~190 MB).
+dockeri_birak() {
+	docker rm -f "$AD" >/dev/null 2>&1 || true
+	docker images --format '{{.Repository}} {{.ID}}' | sed -n "s|^ghcr\.io/[^/ ]*/$AD ||p" | sort -u |
+		xargs -r docker rmi -f >/dev/null 2>&1 || true
+	rm -f "$VERI/docker-compose.yml" /usr/local/sbin/diszort-guncelle
+	# Eski kur.sh'nin .env'e yazdığı açıklamalar.
+	sed -i -e 's/^\(#.*sudo \)docker restart diszort/\1systemctl restart diszort/' \
+		-e 's/^\(#.*sudo \)docker logs diszort 2>&1/\1journalctl -u diszort/' \
+		-e 's/^# Yalnızca konteyner başlarken/# Yalnızca sunucu başlarken/' \
+		-e 's/^\(# Web sayfası.*adres\)\. Konteyner sunucunun ağını paylaşır$/\1./' \
+		-e 's/^# (network_mode: host); Caddy/# Caddy/' "$VERI/.env"
+	DOCKER_BILGI="eski konteyner silindi; Docker açık kaldı (başka işler için kullanılıyor)"
+	[ -z "$(docker ps -aq)" ] && [ "$(docker info -f '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = inactive ] || return 0
+	DURACAK="docker.socket docker.service"
+	[ -n "$(ctr namespaces list -q 2>/dev/null | grep -vx moby)" ] || DURACAK="$DURACAK containerd.service"
+	for HIZMETI in $DURACAK; do
+		systemctl disable --now "$HIZMETI" >/dev/null 2>&1 || true # tek tek: biri yoksa öbürleri atlanmasın
+	done
+	docker info >/dev/null 2>&1 ||
+		DOCKER_BILGI="eski konteyner silindi, Docker kapatıldı (başka konteyner yoktu; açmak: sudo systemctl enable --now docker)"
+}
+
+# ---------------------------------------------------------------- kurulum
+
 main() {
+	ETIKET=latest
+	OTOMATIK=
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			-s)
-				[ -n "${2:-}" ] || hata "-s bir sürüm etiketi ister: sudo sh -s v26.11.15"
+				[ -n "${2:-}" ] || hata "-s bir sürüm ister: sudo sh -s v26.12.25"
 				ETIKET=$2
 				shift 2
 				;;
 			v*)
 				ETIKET=$1
+				shift
+				;;
+			--otomatik)
+				OTOMATIK=1
 				shift
 				;;
 			*)
@@ -174,180 +341,101 @@ main() {
 	done
 
 	[ "$(id -u)" = 0 ] || hata "root olarak çalıştır (sudo)."
-	command -v docker >/dev/null 2>&1 ||
-		hata "Docker yok. Kur:  sudo apt install docker.io docker-compose-v2   ya da  curl -fsSL https://get.docker.com | sudo sh"
-	docker info >/dev/null 2>&1 || hata "Docker çalışmıyor: sudo systemctl start docker"
-	docker compose version >/dev/null 2>&1 ||
-		hata "docker compose eklentisi yok. Kur: sudo apt install docker-compose-v2"
-	command -v curl >/dev/null 2>&1 || hata "curl yok. Kur: sudo apt install curl"
-
-	IMAJ=${IMAJ:-}
-	if [ -n "$IMAJ" ]; then
-		IMAJ_VERILDI=1
-	else
-		IMAJ_VERILDI=
-		[ -n "$DEPO" ] || hata "hangi imajı çekeceğimi bilmiyorum; geliştirme için: sudo IMAJ=<imaj>:<etiket> sh $0"
-		# İmaj adı depo adından bağımsız: ghcr.io/<sahip>/diszort
-		IMAJ=ghcr.io/$(printf '%s' "${DEPO%%/*}" | tr 'A-Z' 'a-z')/$KONTEYNER:$ETIKET
-	fi
-	# Güncelleme ipucu: sürüm dosyası (kur.sh) anonim indirilebiliyorsa curl satırı yazılır.
-	# Depo özel ise o dosya 404 verir; o zaman SSH ile taze klon + aynı imajı çeken satır yazılır.
-	if [ -n "$IMAJ_VERILDI" ]; then
-		GUNCELLE="sudo IMAJ=$IMAJ sh $0"
-	elif curl -fsS -o /dev/null --max-time 5 "https://github.com/$DEPO/releases/latest/download/kur.sh" 2>/dev/null; then
-		GUNCELLE="curl -fsSL https://github.com/$DEPO/releases/latest/download/kur.sh | sudo sh"
-	else
-		GUNCELLE="rm -rf /tmp/$KONTEYNER && git clone --depth 1 git@github.com:$DEPO.git /tmp/$KONTEYNER && sed 's|^DEPO=.*|DEPO=$DEPO|' /tmp/$KONTEYNER/kurulum/kur.sh | sudo sh"
-	fi
-
-	# 1) Ayarlar: varsa dokunma; yoksa oluştur ve dış IP'yi bul
-	mkdir -p "$VERI"
-	if [ ! -f "$VERI/.env" ]; then
-		cat >"$VERI/.env" <<'AYARLAR'
-# Diszort ayarları. kur.sh ilk kurulumda oluşturur; sonra istediğin gibi düzenle.
-# Yalnızca konteyner başlarken okunur; değiştirince:  sudo docker restart diszort
-# Hepsi isteğe bağlı; boş bırakılan varsayılanı kullanır.
-
-# Sunucunun dış (public) IPv4 adresi. BOŞ BIRAK: bulut meta verisinden (GCP/AWS) kendiliğinden
-# okunur ve 5 dakikada bir kontrol edilir. Elle yazarsan o değer sabitlenir (IP değişirse TURN ölür).
-DIS_IP=
-
-# Sunucunun ağ kartındaki IPv4 adresi (GCP'de 10.x.x.x). Boşsa kendiliğinden bulunur.
-IC_IP=
-
-# Tarayıcıların STUN/TURN için bağlanacağı adres. Boşsa DIS_IP, o da boşsa sayfanın adresi.
-# Alan adı Cloudflare gibi bir vekilin arkasındaysa burası IP olmalı (vekil UDP taşımaz).
-TURN_ADRESI=
-
-# Bir sesli kanalda en fazla kaç kişi olur. Herkes herkese bağlandığı için (mesh) 10'dan fazlası zorlar.
-MAX_KISI=10
-
-# Otomatik güncelleme: sunucu açılışta ve saatte bir yeni sürüme bakar; yayınlanmışsa ve sesli
-# kanalda kimse yoksa kendini günceller (bu ayarlar korunur). Kapatmak için 0.
-OTOMATIK_GUNCELLEME=1
-
-# Beyaz liste: en fazla kaç kişi (ad) olabilir. Her kişinin kendi anahtarı vardır; yeni kişi
-# içeridekilerin onayıyla eklenir. İçeridekiler arayüzden (− / +) çalışırken değiştirebilir.
-MAX_KULLANICI=10
-
-# Giriş freni: TÜM giriş denemeleri sunucu genelinde tek bir jeton kovasından düşer; kova her
-# GIRIS_ARALIK_MS'de bir dolar, en fazla GIRIS_KOVA birikir (10000 + 1 = 10 saniyede 1 deneme,
-# üretimde böyle kalmalı). Testler için arttırılabilir (GIRIS_KOVA=N: N deneme birikir).
-# GIRIS_ARALIK_MS=10000
-# GIRIS_KOVA=1
-
-# Sesli kanaldayken bağlantısı kopanın yeri bu kadar ms askıda kalır (geri gelirse ses kesilmez).
-# SES_ASKI_MS=60000
-
-# Beyaz liste boşken ilk anahtarı alacak kişinin adı (anahtar: /var/lib/chat/ilk-anahtar.txt).
-YONETICI_ADI=taha
-
-# STUN/TURN portu (UDP + TCP yedeği) ve TURN aktarım portları (UDP). Güvenlik duvarında açık olmalı:
-# UDP 3478, TCP 3478 ve UDP 49152-61000.
-TURN_PORT=3478
-RELAY_MIN_PORT=49152
-RELAY_MAX_PORT=61000
-
-# Web sayfası ve signaling'in dinlediği adres. Konteyner sunucunun ağını paylaşır
-# (network_mode: host); Caddy buraya yönlendirir.
-# 127.0.0.1 kalsın ki sayfaya dışarıdan yalnızca HTTPS üzerinden ulaşılsın.
-HOST=127.0.0.1
-PORT=8080
-AYARLAR
-		if IP=$(dis_ip_bul); then
-			echo "Ayar dosyası oluşturuldu: $VERI/.env (dış IP: $IP — kendiliğinden bulundu)"
-		else
-			echo "Ayar dosyası oluşturuldu: $VERI/.env (dış IP bulunamadı; TURN için DIS_IP'yi elle yaz)"
-		fi
-	else
-		echo "Ayarlar korunuyor: $VERI/.env"
-	fi
-	# Test/kurulum kolaylığı: bu değişkenler verilmişse .env'e yaz (CI uçtan uca denemede kullanır).
-	for cift in "ILK_ANAHTAR=${ILK_ANAHTAR:-}" "MAX_KULLANICI=${MAX_KULLANICI:-}" "GIRIS_ARALIK_MS=${GIRIS_ARALIK_MS:-}" \
-		"GIRIS_KOVA=${GIRIS_KOVA:-}" "SES_ASKI_MS=${SES_ASKI_MS:-}" "TURN_ADRESI=${TURN_ADRESI:-}" "TURN_IZINLI_IP=${TURN_IZINLI_IP:-}"; do
-		ad=${cift%%=*}
-		deger=${cift#*=}
-		[ -n "$deger" ] || continue
-		if grep -q "^$ad=" "$VERI/.env"; then
-			sed -i "s|^$ad=.*|$ad=$deger|" "$VERI/.env"
-		else
-			printf '%s=%s\n' "$ad" "$deger" >>"$VERI/.env"
-		fi
+	[ -d /run/systemd/system ] || hata "systemd gerekiyor; bu makinede yok."
+	[ "$(uname -m)" = x86_64 ] || hata "yalnızca x86_64 işlemci destekleniyor (bu makine: $(uname -m))."
+	for ARAC in curl tar gzip sha256sum flock useradd; do
+		command -v "$ARAC" >/dev/null 2>&1 || hata "$ARAC yok; paket yöneticinle kur."
 	done
-	chmod 0700 "$VERI"
-	chmod 0600 "$VERI/.env"
-	# Konteynerdeki ayrıcalıksız kullanıcı (imaj: uid 1000) okuyabilsin
-	chown -R 1000:1000 "$VERI" 2>/dev/null || true
+	command -v turnserver >/dev/null 2>&1 || command -v apt-get >/dev/null 2>&1 ||
+		hata "coturn (STUN/TURN) yok; paket yöneticinle kur (ör. sudo dnf install coturn), sonra yeniden dene."
+	umask 022
+	exec 9>/run/diszort-kur.kilit
+	if ! flock -n 9; then
+		[ -z "$OTOMATIK" ] || exit 0
+		hata "başka bir kurulum ya da güncelleme sürüyor."
+	fi
+	mkdir -p "$PROGRAM"
+	GECICI=$(mktemp -d "$PROGRAM/.gecici.XXXXXX")
+	trap 'rm -rf "$GECICI"' EXIT
+	trap 'exit 1' HUP INT TERM
+	KONTEYNER=
+	! konteyner_var || KONTEYNER=1
 
-	# 2) Konteyner tanımı: her çalıştırmada seçilen imaj etiketiyle yeniden yazılır (geri dönüş = etiket)
-	cat >"$VERI/docker-compose.yml" <<COMPOSE
-services:
-  $KONTEYNER:
-    image: $IMAJ
-    container_name: $KONTEYNER
-    # TURN çok sayıda UDP portu kullanır ve gerçek IP'yi duyurması gerekir; köprü ağı olmaz.
-    network_mode: host
-    restart: unless-stopped
-    volumes:
-      - $VERI:/veri
-COMPOSE
+	# 1) Paket: indir, doğrula, aç
+	PAKET=${PAKET:-}
+	YEREL=$PAKET
+	if [ -z "$YEREL" ]; then
+		[ -n "$YAYIN" ] || hata "hangi paketi kuracağımı bilmiyorum; geliştirme için: sudo PAKET=cikti/$PAKET_ADI sh $0"
+		INDIR=$YAYIN/latest/download
+		[ "$ETIKET" = latest ] || INDIR=$YAYIN/download/$ETIKET
+		BILGI=$(curl -fsSL --retry 3 --max-time 60 "$INDIR/surum.json") || hata "sürüm bilgisi alınamadı: $INDIR/surum.json"
+		YAPI=$(alan "$BILGI" surum)-$(alan "$BILGI" commit)
+		OZET=$(alan "$BILGI" "$PAKET_ADI")
+		[ "$YAPI" != - ] || hata "sürüm bilgisi anlaşılamadı: $INDIR/surum.json"
+		[ -n "$OZET" ] || hata "$YAPI Docker'lı eski bir sürüm; bu betikle kurulamaz."
+		# Kendiliğinden çalışırken (systemd: INVOCATION_ID; Docker'lı eski güncelleyici de böyle çalıştırır)
+		# açılmadığı bilinen sürüm için hizmet saatte bir yeniden durdurulmasın.
+		if [ -n "${INVOCATION_ID:-}" ] && [ "$(cat "$PROGRAM/acilmayan" 2>/dev/null)" = "$YAPI" ]; then
+			echo "$YAPI bu sunucuda açılmamıştı; bir sonraki sürüm bekleniyor"
+			exit 0
+		fi
+		[ -z "$OTOMATIK" ] || otomatik_olur_mu || exit 0
+		echo "İndiriliyor: Diszort $YAPI"
+		PAKET=$GECICI/$PAKET_ADI
+		curl -fsSL --retry 3 --max-time 900 -o "$PAKET" "$INDIR/$PAKET_ADI" || hata "paket indirilemedi: $INDIR/$PAKET_ADI"
+		echo "$OZET  $PAKET" | sha256sum -c --status || hata "inen paketin özeti tutmuyor (yarım inmiş ya da sürüm o sırada yenilenmiş olabilir); yeniden dene."
+	fi
+	tar -xzf "$PAKET" -C "$GECICI" || hata "paket açılamadı: $PAKET"
+	YAPI=$(cat "$GECICI/diszort/SURUM")
+	if ! (cd "$GECICI/diszort" && ./node -e "require('ws'); require('node:sqlite')"); then
+		echo "$YAPI" >"$PROGRAM/acilmayan"
+		hata "paketteki Node bu sistemde çalışmıyor (glibc 2.28 ya da yenisi gerekir)."
+	fi
 
-	# 3) İmajı çek (yerel imaj verilmişse onu kullan)
-	if [ -n "$IMAJ_VERILDI" ]; then
-		docker image inspect "$IMAJ" >/dev/null 2>&1 || hata "yerel imaj yok: $IMAJ"
-		echo "İmaj yerelde var: $IMAJ"
+	# 2) Hazırlık (çalışan sunucuya henüz dokunulmaz)
+	coturn_kur
+	getent group "$AD" >/dev/null || groupadd --system "$AD"
+	id -u "$AD" >/dev/null 2>&1 || useradd --system --gid "$AD" --home-dir "$VERI" --no-create-home --shell /usr/sbin/nologin "$AD"
+	ayarlari_hazirla
+
+	# 3) Geçiş: birkaç saniyelik kesinti (sesli görüşmeler P2P olduğu için sürer)
+	ESKI=$(readlink "$PROGRAM/simdi" 2>/dev/null) || ESKI=
+	cp "$BIRIM/$AD.service" "$GECICI/eski.service" 2>/dev/null || true
+	hizmet_yaz
+	rm -rf "${PROGRAM:?}/$YAPI"
+	mv "$GECICI/diszort" "$PROGRAM/$YAPI"
+	BASLANGIC=$(date +%s)
+	[ -z "$KONTEYNER" ] || docker stop -t 15 "$AD" >/dev/null
+	baslat "$YAPI" || geri_al
+
+	# 4) Çalışıyor: otomatik güncellemeyi ayarla, eskileri kaldır
+	if [ -n "$YEREL" ] || [ "$ETIKET" != latest ]; then
+		systemctl disable --now diszort-guncelle.timer >/dev/null 2>&1 || true
+		OTOMATIK_BILGI="kapalı (sürüm elle seçildi; açmak için kur.sh'yi argümansız çalıştır)"
 	else
-		echo "İmaj çekiliyor: $IMAJ"
-		( cd "$VERI" && docker compose pull ) || hata "imaj çekilemedi ($IMAJ).
-Paket özelse ya public yap: GitHub -> profilin -> Packages -> $KONTEYNER -> Package settings -> Change visibility
-ya da sunucuda bir kez giriş yap (token: GitHub -> Settings -> Developer settings ->
-Personal access tokens -> yalnızca read:packages):
-    echo <token> | sudo docker login ghcr.io -u ${DEPO%%/*} --password-stdin"
-	fi
-
-	# 4) Konteyneri aç
-	( cd "$VERI" && docker compose up -d --force-recreate --remove-orphans ) || hata "konteyner açılamadı."
-
-	# 5) Sağlık: sunucu ve coturn ayağa kalkana kadar bekle
-	PORT=$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$VERI/.env" | tail -n 1)
-	PORT=${PORT:-8080}
-	CALISTI=
-	i=0
-	while [ "$i" -lt 30 ]; do
-		i=$((i + 1))
-		sleep 1
-		if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/saglik" >/dev/null 2>&1; then
-			CALISTI=1
-			break
-		fi
-	done
-	if [ -z "$CALISTI" ]; then
-		echo "" >&2
-		docker logs --tail 30 "$KONTEYNER" >&2 2>&1 || true
-		hata "konteyner sağlıklı yanıt vermiyor. Yukarıdaki hatayı düzelt (çoğunlukla $VERI/.env), sonra:
-    sudo docker restart $KONTEYNER"
-	fi
-	SURUM=$(curl -fsS "http://127.0.0.1:$PORT/saglik" | sed -n 's/.*"surum":"\([^"]*\)".*/\1/p')
-
-	# 6) Otomatik güncelleme (geliştirme imajında kurulmaz; sürüm sabitlenince kapanır)
-	OTOMATIK_BILGI="kurulmadı (geliştirme imajı)"
-	if [ -z "$IMAJ_VERILDI" ]; then
-		if [ "$ETIKET" = latest ]; then
-			otomatik_guncelleme acik
+		guncelleyici_yaz
+		systemctl daemon-reload
+		if ! systemctl enable --now diszort-guncelle.timer >/dev/null 2>&1; then
+			OTOMATIK_BILGI="kurulamadı (systemctl enable --now diszort-guncelle.timer hata verdi)"
+		elif [ "$(ayar OTOMATIK_GUNCELLEME)" = 0 ]; then
+			OTOMATIK_BILGI="kapalı ($VERI/.env: OTOMATIK_GUNCELLEME=0)"
 		else
-			otomatik_guncelleme sabit
+			OTOMATIK_BILGI="açık (açılışta ve saatte bir bakar; sesli kanalda kimse yokken günceller)"
 		fi
 	fi
+	rm -f "$PROGRAM/acilmayan"
+	find "$PROGRAM" -mindepth 1 -maxdepth 1 -type d ! -name "$YAPI" -exec rm -rf {} +
+	DOCKER_BILGI=
+	[ -z "$KONTEYNER" ] || dockeri_birak
 
 	echo ""
-	echo "Diszort ${SURUM:-$ETIKET} Docker konteynerinde çalışıyor; sunucu açılınca kendiliğinden başlar."
-	cat <<EOF
-  Günlük      sudo docker logs -f $KONTEYNER
-  Ayarlar     sudo nano $VERI/.env   sonra   sudo docker restart $KONTEYNER
-  Güncelle    $GUNCELLE
-  Otomatik    güncelleme $OTOMATIK_BILGI
-EOF
+	echo "Diszort $YAPI çalışıyor; makine açılınca kendiliğinden başlar."
+	echo "  Günlük      sudo journalctl -u $AD -f"
+	echo "  Ayarlar     sudo nano $VERI/.env   sonra   sudo systemctl restart $AD"
+	[ ! -f "$VERI/ilk-anahtar.txt" ] || echo "  İlk giriş   sudo cat $VERI/ilk-anahtar.txt"
+	[ -z "$YAYIN" ] || echo "  Güncelle    curl -fsSL $YAYIN/latest/download/kur.sh | sudo sh"
+	echo "  Otomatik    güncelleme $OTOMATIK_BILGI"
+	[ -z "$DOCKER_BILGI" ] || echo "  Docker      $DOCKER_BILGI"
 }
 
-# Denemeler işlevleri yükleyebilsin diye: KUR_KUTUPHANE=1 iken yalnızca tanımlanır, çalıştırılmaz.
-[ "${KUR_KUTUPHANE:-}" = 1 ] || main "$@"
+main "$@"

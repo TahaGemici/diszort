@@ -13,6 +13,5 @@ sh "$KOK/cli/gurultu/uret.sh"
 mkdir -p "$CIKTI"
 cd "$KOK/cli"
 CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.surum=$SURUM -X main.commit=$COMMIT -X main.depo=$DEPO" -o "$CIKTI/diszort-linux-x64" .
-OZET=$(sha256sum "$CIKTI/diszort-linux-x64" | cut -d' ' -f1)
-printf '{\n\t"surum": "%s",\n\t"commit": "%s",\n\t"sha256": {\n\t\t"diszort-linux-x64": "%s"\n\t}\n}\n' "$SURUM" "$COMMIT" "$OZET" > "$CIKTI/surum.json"
+SURUM=$SURUM COMMIT=$COMMIT sh "$KOK/kurulum/surum.sh" "$CIKTI"
 echo "$CIKTI/diszort-linux-x64: $(du -h "$CIKTI/diszort-linux-x64" | cut -f1) ($SURUM, $COMMIT)"
