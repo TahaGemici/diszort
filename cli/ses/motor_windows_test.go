@@ -139,7 +139,7 @@ func TestWindowsPaylasim(t *testing.T) {
 	kendi := pay.olc()
 
 	// Diszort'un başlattığı süreçler de onun sayılır: çalan program bu denemeninkinden başlatılmış görünsün.
-	ust, err := windows.OpenProcess(windows.PROCESS_CREATE_PROCESS, false, uint32(os.Getppid()))
+	ust, err := windows.OpenProcess(windows.PROCESS_CREATE_PROCESS|windows.PROCESS_DUP_HANDLE, false, uint32(os.Getppid()))
 	if err != nil {
 		t.Fatal(err)
 	}
