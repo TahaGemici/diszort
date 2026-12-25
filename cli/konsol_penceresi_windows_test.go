@@ -181,7 +181,8 @@ func (e *sanalEkran) metin() string {
 type denemeKonsolu struct {
 	t      *testing.T
 	pc     windows.Handle
-	surec  windows.Handle
+	surec  int
+	bitti  chan struct{} // süreç bitti
 	klavye *os.File
 	kapa   sync.Once
 
@@ -201,7 +202,7 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 	var girOku, girYaz, cikOku, cikYaz windows.Handle
 	olur("boru", windows.CreatePipe(&girOku, &girYaz, nil, 0))
 	olur("boru", windows.CreatePipe(&cikOku, &cikYaz, nil, 0))
-	k := &denemeKonsolu{t: t, klavye: os.NewFile(uintptr(girYaz), "klavye")}
+	k := &denemeKonsolu{t: t, klavye: os.NewFile(uintptr(girYaz), "klavye"), bitti: make(chan struct{})}
 	k.ekran.boyut(g, y)
 	olur("CreatePseudoConsole", windows.CreatePseudoConsole(windows.Coord{X: int16(g), Y: int16(y)}, girOku, cikYaz, 0, &k.pc))
 	windows.CloseHandle(girOku)
@@ -229,8 +230,12 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 	olur(komut, windows.CreateProcess(nil, satir, nil, nil, false, windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT,
 		&blok[0], yer, &si.StartupInfo, &pi))
 	windows.CloseHandle(pi.Thread)
-	k.surec = pi.Process
-
+	k.surec = int(pi.ProcessId)
+	go func() {
+		windows.WaitForSingleObject(pi.Process, windows.INFINITE)
+		windows.CloseHandle(pi.Process) // açık kalırsa biten programın dosyası silinemez
+		close(k.bitti)
+	}()
 	go func() {
 		cikti := os.NewFile(uintptr(cikOku), "ekran")
 		defer cikti.Close()
@@ -253,7 +258,9 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 	t.Cleanup(func() {
 		k.kapat()
 		if !k.bitsin(10 * time.Second) {
-			windows.TerminateProcess(k.surec, 1)
+			if p, err := os.FindProcess(k.surec); err == nil {
+				p.Kill()
+			}
 		}
 	})
 	return k
@@ -263,8 +270,12 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 func (k *denemeKonsolu) kapat() { k.kapa.Do(func() { windows.ClosePseudoConsole(k.pc) }) }
 
 func (k *denemeKonsolu) bitsin(sure time.Duration) bool {
-	s, _ := windows.WaitForSingleObject(k.surec, uint32(sure/time.Millisecond))
-	return s == windows.WAIT_OBJECT_0
+	select {
+	case <-k.bitti:
+		return true
+	case <-time.After(sure):
+		return false
+	}
 }
 
 func (k *denemeKonsolu) boyut(g, y int) {
@@ -526,7 +537,7 @@ func TestWindowsKonsolu(t *testing.T) {
 	girsin()
 	k.gorunsun("#genel", "Komutlar")
 	if l, _ := filepath.Glob(filepath.Join(klasor, eskiKalibi)); len(l) != 0 {
-		t.Errorf("eski sürüm silinmedi: %v", l)
+		t.Errorf("eski sürüm silinmedi: %v (%v)", l, os.Remove(l[0]))
 	}
 	k.bas(altSag)
 	k.tusla("ses Sesli")

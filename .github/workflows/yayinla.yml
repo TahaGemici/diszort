@@ -265,6 +265,7 @@ jobs:
           exit $HATA
 
       - name: Deneme bağımlılıkları (ws, Playwright + Chromium)
+        if: ${{ !cancelled() }}
         run: |
           npm install --no-audit --no-fund
           npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_SURUM"
@@ -272,6 +273,7 @@ jobs:
 
       # Makinede ses aygıtı yok: çalınan ve kaydedilen ses Linux'ta denenir.
       - name: CLI, gerçek Chromium'la aynı kanalda (yazı, komut konsolu, gelen ses, ekran, dosya)
+        if: ${{ !cancelled() }}
         env:
           CLI_ZORUNLU: '1'
           CLI_IKILI: cikti/diszort-windows-x64.exe
