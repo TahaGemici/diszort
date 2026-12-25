@@ -185,7 +185,9 @@ kendi alan adını yaz). Bağlantı bir kez açılınca anahtar tarayıcıya kay
 Tarayıcı açmadan, terminalden: aynı sunucuya bağlanır, web'deki işlevlerin hepsi var (yazılı ve sesli
 kanallar, RNNoise ve konuşma eşiği, kayıplara karşı yedek (RED, Firefox'ta olmayan), yankı engelleme,
 ekran ve bilgisayarın sesini paylaşma, sınırsız P2P dosya, giriş istekleri, beyaz liste, kanal ve sunucu
-yönetimi). Başkalarının ekranını göstermez (sesleri gelir). Kurulum yok, tek dosya (~15 MB):
+yönetimi). Başkalarının ekranını göstermez (sesleri gelir). Kurulum yok, tek dosya (~15 MB).
+
+**Linux** (x64; tmux gerekir: `sudo apt install tmux`):
 
 ```sh
 curl -fsSLo diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64
@@ -193,17 +195,23 @@ chmod +x diszort
 ./diszort
 ```
 
+**Windows 10 ve 11** (x64):
+[diszort-windows-x64.exe](https://github.com/TahaGemici/diszort/releases/latest/download/diszort-windows-x64.exe)
+dosyasını indir, kendi klasörüne koy, çift tıkla (ya da terminalde çalıştır). Dosya imzasız olduğu için
+Windows ilk açılışta "kişisel bilgisayarınızı korudu" diyebilir: **Ek bilgi → Yine de çalıştır**. Başka bir
+şey gerekmez.
+
 İlk açılışta sunucunun adresi (ya da sana verilen giriş bağlantısı, `…/#anahtar=…`) sorulur. Ayarlar
-programın yanındaki `diszort.json`'da durur (giriş anahtarın da: yalnızca sana açık, 0600); başka bir
-yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
+programın yanındaki `diszort.json`'da durur (giriş anahtarın da: dosyayı yalnızca sen okuyabilirsin);
+başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
 
 **Güncelleme kendiliğinden:** her açılışta yeni sürüm yayınlanmış mı diye bakar; varsa indirir,
 özetini (sha256) denetler, kendini değiştirip yeni sürümle açılır (ağ yoksa beklemeden eski sürümle
 açılır). Kapatmak: komut bölmesinde `ayar güncelleme kapalı`. Çalışırken yeni sürüm çıkarsa durum
 çubuğunda yazar; elle: `güncelle` (ya da `./diszort --guncelle`).
 
-**tmux'ta iki bölme, fare yok.** `./diszort` tmux'ta açılır (tmux gerekir: `sudo apt install tmux`;
-yoksa söyler): solda sohbet, sağda komutlar.
+**İki bölme, fare yok:** solda sohbet, sağda komutlar. Linux'ta bölmeler tmux'undur (yoksa söyler),
+Windows'ta aynı pencerede programın kendisi çizer.
 
 - **Sohbet (sol):** üstte durum çubuğu (bağlantı, sesli kanal, paylaşım, aktarımlar), solda kanallar,
   sesli kanaldakiler (konuşan yeşil yanar; sessiz, sağır, ekran/ses paylaşıyor) ve çevrimiçi kişiler,
@@ -212,16 +220,18 @@ yoksa söyler): solda sohbet, sağda komutlar.
   komutları, kanal, kişi ve dosya adlarını tamamlar; dosya sürüklersen açık kanalda paylaşılsın mı diye
   sorar).
 - **Bölmeler arası `Alt+←` / `Alt+→`.** `Ctrl+C` (hangi bölmede olursa) hepsini kapatır; terminal
-  penceresini kapatmak da Diszort'u kapatır (arkada açık kalmaz). Diszort açıkken yeniden `./diszort`
-  yazılırsa ikincisi açılmaz, açık olana bağlanır.
-- Kendi tmux'unun içindeysen o pencere yan yana bölünür (bölmeler arası `Ctrl+B` ve ok); Diszort'un
-  kendi tmux'u ise ayrı çalışır, senin tmux ayarlarına dokunmaz.
+  penceresini kapatmak da Diszort'u kapatır (arkada açık kalmaz). Diszort açıkken yeniden başlatılırsa
+  ikincisi açılmaz (Linux'ta açık olana bağlanır, Windows'ta açık olduğunu söyler).
+- **Linux:** kendi tmux'unun içindeysen o pencere yan yana bölünür (bölmeler arası `Ctrl+B` ve ok);
+  Diszort'un kendi tmux'u ise ayrı çalışır, senin tmux ayarlarına dokunmaz.
+- **Windows:** bölmeler arası `F6` da olur; pencere 90 sütundan darsa yalnızca seçili bölme görünür.
+  Komutlar ayrı bir pencerede de verilebilir: Diszort açıkken terminalde `.\diszort-windows-x64.exe komut`.
 
 | Sohbette | Tuş |
 |---|---|
 | Kanallar arasında | `Alt+↑` / `Alt+↓` · `Alt+1`…`Alt+9` (soldaki sırayla) |
 | Kaydır | `↑` / `↓` (fare tekerleği de), `PgUp` / `PgDn`, `Esc` en alta; yukarıda eski mesajlar kendiliğinden gelir |
-| Yazarken | `Alt+Enter` yeni satır · `Tab` @ad tamamlar · dosya sürükle: paylaşılsın mı diye sorar |
+| Yazarken | `Alt+Enter` yeni satır (Windows'ta `Shift+Enter`) · `Tab` @ad tamamlar · dosya sürükle: paylaşılsın mı diye sorar |
 | Ses | `Alt+M` mikrofon · `Alt+D` sağırlaştır |
 | Komut bölmesine geç / kapat | `Alt+→` · `Ctrl+C` |
 
@@ -237,16 +247,16 @@ yoksa söyler): solda sohbet, sağda komutlar.
 | Ayarlar | `ayar` · `ayar mik 2` · `ayar eşik 15` · `ayar yankı açık` · `ayar güncelleme kapalı` · `aygıtlar` · `dene` |
 | Durum, güncelleme | `durum` (eşler: P2P/TURN, gecikme, kayıp; paylaşım; aktarımlar) · `güncelle` |
 
-İki bölme Linux'un yerel soketiyle konuşur (soyut ad alanında: dosya oluşmaz); yalnızca aynı
-kullanıcının süreçleri bağlanabilir.
+Tmux'un iki bölmesi Linux'un yerel soketiyle konuşur (soyut ad alanında: dosya oluşmaz), Windows'taki
+ayrı komut penceresi bir adlı boruyla; yalnızca aynı kullanıcının süreçleri bağlanabilir.
 
-- **Gerekenler:** Linux x64 (glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 ve sonrası), PulseAudio ya
+- **Linux'ta gerekenler:** x64 (glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 ve sonrası), PulseAudio ya
   da PipeWire (masaüstü dağıtımlarında hazır). Ekran paylaşımı X11'de doğrudan; Wayland'de masaüstünün
   ekran paylaşım penceresi bir kez sorar (seçim hatırlanır; xdg-desktop-portal ve PipeWire, GNOME, KDE
   ve wlroots masaüstlerinde hazır).
-- **Bilgisayarın sesini paylaşmak** uygulama uygulama olur: ses sunucusundaki her çalma akışı (oyun,
-  müzik, tarayıcı) ayrı yakalanır, Diszort'un kendi çaldıkları (kanaldakilerin sesi) hiç karışmaz;
-  kimse kendi sesini geri duymaz. Belli bir aygıtı paylaşmak için: `paylaş ses <aygıt>`.
+- **Bilgisayarın sesini paylaşmak:** oyun, müzik, tarayıcı… hepsi gider, Diszort'un kendi çaldıkları
+  (kanaldakilerin sesi) hiç karışmaz; kimse kendi sesini geri duymaz (Windows'ta 10'un 2004 sürümü ve
+  sonrası). Belli bir aygıtı paylaşmak için: `paylaş ses <aygıt>`.
 - **Ekran:** 1920×1080'e kadar (büyüğü küçültülür), 30 kare/sn (`ayar kare 60`), VP8; bit hızı her
   izleyenin bağlantısına göre ayarlanır, izleyen yokken görüntü kodlanmaz (işlemcinin asıl yükü; X11'de
   ekran yakalanmaz da).
@@ -257,12 +267,13 @@ kullanıcının süreçleri bağlanabilir.
   (`web/rnnoise.wasm` derlemede C'ye çevrilir).
 
 **Web ile nasıl uyumlu kalıyor:** CLI, Go ile yazılmış ayrı bir istemcidir (WebRTC: Pion; ses:
-PulseAudio/PipeWire'ın protokolü, Opus, RNNoise, SpeexDSP; ekran: libvpx, libyuv; hepsi programa
-gömülü) ve web'le aynı protokolü konuşur. Web'in arayüzündeki değişiklikler (düzen, düğmeler,
-görünüm) CLI'ı etkilemez. Protokol ya da ses davranışı değişirse (yeni bir ileti, SDP ayarı) aynı
-değişiklik `cli/`'a da yapılır. Unutulursa CI yakalar: her gönderimde CLI gerçek Chromium'la aynı
-kanalda denenir (giriş, kapıyı çalma, yazı, komut konsolu, iki yönde ses ve RED, yankı engelleme, ses
-ve ekran paylaşımı, iki yönde dosya); bozulan bir şey sürüm çıkmadan kırmızı yanar.
+PulseAudio/PipeWire'ın protokolü ya da Windows'ta WASAPI, Opus, RNNoise, SpeexDSP; ekran: X11, PipeWire ya
+da Windows'ta DXGI, libvpx, libyuv; kitaplıklar programa gömülü) ve web'le aynı protokolü konuşur. Web'in
+arayüzündeki değişiklikler (düzen, düğmeler, görünüm) CLI'ı etkilemez. Protokol ya da ses davranışı
+değişirse (yeni bir ileti, SDP ayarı) aynı değişiklik `cli/`'a da yapılır. Unutulursa CI yakalar: her
+gönderimde CLI gerçek Chromium'la aynı kanalda denenir (giriş, kapıyı çalma, yazı, komut konsolu, iki
+yönde ses ve RED, yankı engelleme, ses ve ekran paylaşımı, iki yönde dosya); bozulan bir şey sürüm
+çıkmadan kırmızı yanar.
 
 ## Ayarlar
 
@@ -340,6 +351,7 @@ make yanki      # paylaşılan sesten kanaldakilerin sesini çıkarma (benzetim)
 make tarayici   # gerçek Chromium'la sesli kanal denemeleri (Playwright)
 make kayip      # paket kaybında RED'in etkisi (gerçek Chromium, araya paket düşüren UDP aracısı)
 make cli        # terminal istemcisini (Go) derle → cikti/diszort-linux-x64 (bkz. cli/derle.sh)
+make cli-windows # terminal istemcisinin Windows sürümünü (Linux'ta, mingw-w64 ile) derle → cikti/diszort-windows-x64.exe
 make cli-dene   # terminal istemcisini gerçek Chromium'la dene (PulseAudio, Playwright; ekran için Xvfb)
 make paket      # sunucu paketini hazırla (Node içinde) → cikti/diszort-sunucu-linux-x64.tar.gz
 ```
@@ -348,13 +360,15 @@ Paketi bir makineye kurmak: `sudo PAKET=cikti/diszort-sunucu-linux-x64.tar.gz sh
 
 `main`'e her gönderimde GitHub Actions arayüz, ses çıkarma ve paket kaybı denemelerini çalıştırır, sunucu
 paketini ve CLI'ı derler, paketi kur.sh ile kurar, sunucu, tarayıcı ve CLI denemelerini ona karşı, kurulum
-denemelerini (Docker'dan geçiş, güncelleme, geri dönüş, kaldırma) boş makinede çalıştırır ve sürüm çıkarır
-(`kur.sh`, `diszort-sunucu-linux-x64.tar.gz`, `diszort-linux-x64`, `surum.json`).
+denemelerini (Docker'dan geçiş, güncelleme, geri dönüş, kaldırma) boş makinede, CLI'ın Windows sürümünü bir
+Windows makinesinde çalıştırır ve sürüm çıkarır (`kur.sh`, `diszort-sunucu-linux-x64.tar.gz`,
+`diszort-linux-x64`, `diszort-windows-x64.exe`, `surum.json`).
 
 Yapı: `sunucu/` (Node: web, sohbet, signaling, coturn yönetimi, SQLite), `web/` (düz HTML/CSS/JS),
 `cli/` (terminal istemcisi, Go: kök klasörde uygulama — sunucu bağlantısı, sohbet, eşler, dosya,
-komutlar, terminal —, `ses/` ses motoru, `pulse/` PulseAudio/PipeWire istemcisi, `gurultu/` RNNoise,
-`ekran/` ekran yakalama ve VP8; `derle.sh` tek dosya), `kurulum/` (`kur.sh` kurulum ve güncelleme,
+komutlar, terminal —, `ses/` ses motoru, `pulse/` PulseAudio/PipeWire istemcisi, `wasapi/` Windows'un
+sesi, `gurultu/` RNNoise, `ekran/` ekran yakalama ve VP8; `derle.sh` tek dosya, `windows/` Windows
+sürümünün derlemesi), `kurulum/` (`kur.sh` kurulum ve güncelleme,
 `paketle.sh` sunucu paketi, Caddy örneği), `test/`. Paketteki Node'un sürümü `.node-version`'dadır.
 WebSocket protokolü `sunucu/sunucu.js` içinde açıklanmıştır.
 

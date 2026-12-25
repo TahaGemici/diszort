@@ -8,6 +8,8 @@
 #   make kayip     paket kaybında RED'in (yedekli ses) etkisini gerçek Chromium'la ölçer (sunucusuz)
 #   make cli       terminal istemcisini (Go) tek dosya olarak derler -> cikti/diszort-linux-x64
 #                  (Go, gcc, libopus-dev, libvpx-dev, libyuv-dev, libspeexdsp-dev, libpipewire-0.3-dev, wabt)
+#   make cli-windows  terminal istemcisinin Windows sürümünü Linux'ta derler -> cikti/diszort-windows-x64.exe
+#                  (Go, gcc-mingw-w64-x86-64, g++-mingw-w64-x86-64, dpkg-dev, nasm, wabt)
 #   make cli-dene  terminal istemcisini gerçek Chromium'la dener (PulseAudio, Playwright; ekran için Xvfb)
 #   make paket     sunucu paketini hazırlar (Node içinde) -> cikti/diszort-sunucu-linux-x64.tar.gz
 #   make kurulum-dene  kurulumu, güncellemeyi, Docker'dan geçişi gerçek systemd'de dener (yalnızca boş bir
@@ -52,6 +54,9 @@ cli:
 	sh cli/derle.sh
 	cd cli && go vet ./... && go test ./...
 
+cli-windows:
+	sh cli/windows/derle.sh
+
 cli-dene: node_modules cli
 	npm install --no-save --no-audit --no-fund playwright
 	npx playwright install chromium
@@ -66,4 +71,4 @@ kurulum-dene: paket
 temizle:
 	rm -rf node_modules veri cikti
 
-.PHONY: calistir test sunucu arayuz yanki tarayici kayip cli cli-dene paket kurulum-dene temizle
+.PHONY: calistir test sunucu arayuz yanki tarayici kayip cli cli-windows cli-dene paket kurulum-dene temizle
