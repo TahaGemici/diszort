@@ -1686,9 +1686,6 @@ function sunulanlarGeldi(liste) {
 	dosyaKartlariniGuncelle();
 }
 
-// Sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder; geri çevirdiklerini
-// (red) bırak. Yalnızca onları: bu yanıt yoldayken paylaşılan dosya sorulanlar arasında yoktu.
-// Bağlantı koptuğu için sunucuya hiç ulaşmamış paylaşım yeniden gönderilir.
 // Bu sekmenin sunduğu dosyaları bildirir: en yeniler (sunucu en çok 500'ünü kabul eder). Hepsi
 // yollansaydı binlerce dosyada ileti 64 KB'ı aşar, sunucu bağlantıyı kapatır, sayfa durmadan yeniden
 // bağlanırdı.
@@ -1696,6 +1693,9 @@ const EN_FAZLA_SUNULAN = 500;
 function sunduklarimiBildir() {
 	gonder({ type: 'dosya-sun', idler: [...paylasimlarim.keys()].slice(-EN_FAZLA_SUNULAN) });
 }
+// Sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder; geri çevirdiklerini
+// (red) bırak. Yalnızca onları: bu yanıt yoldayken paylaşılan dosya sorulanlar arasında yoktu.
+// Bağlantı koptuğu için sunucuya hiç ulaşmamış paylaşım yeniden gönderilir.
 function sunduklarimOnaylandi(m) {
 	for (const id of Array.isArray(m.idler) ? m.idler : []) yoldakiPaylasimlar.delete(id); // sohbette (yankısı kopukken kaçmış olabilir)
 	for (const id of Array.isArray(m.red) ? m.red : []) {
@@ -4851,8 +4851,8 @@ async function ekranEkle() {
 	durum('Ekranın da paylaşılıyor.');
 }
 
-// Paylaşımı bitir. bildir=false: sesli kanaldan çıkılırken (eşler zaten kapandı).
 let yayinSirasi = 0; // her durdurmada artar: o sırada açılmakta olan ses aygıtı paylaşımı geri getirmesin
+// Paylaşımı bitir. bildir=false: sesli kanaldan çıkılırken (eşler zaten kapandı).
 function yayinDurdur(bildir = true) {
 	yayinSirasi++;
 	const goruntu = yayin.goruntu;
