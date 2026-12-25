@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"github.com/TahaGemici/diszort/cli/ekran"
+	"github.com/TahaGemici/diszort/cli/ses"
 	"github.com/pion/webrtc/v4"
 )
 
-// Paylaşım (web'deki "yayın"): ekran (X11 ya da Wayland) ve/veya bilgisayarın sesi. Duyurulan durum:
+// Paylaşım (web'deki "yayın"): ekran ve/veya bilgisayarın sesi. Duyurulan durum:
 // null ya da {goruntu, ses} (goruntu:false = ekransız). Ses herkese gider; görüntü yalnızca izleyene.
 // Başkalarının paylaşımını CLI izlemez: onlara "izlemiyorum" denir (görüntü gönderilmez), sesi gelir.
 
@@ -76,7 +77,7 @@ func (u *Uygulama) paylasSes(aygit string) {
 	if aygit == "" {
 		u.durum("Bilgisayarının sesi paylaşılıyor (Diszort'un çaldıkları hariç: kanaldakiler kendi sesini duymaz).", false)
 		u.sonra(1500*time.Millisecond, func() {
-			if !u.yayin.ses || u.yayin.sesAygit != "" {
+			if !u.yayin.ses || u.yayin.sesAygit != "" || u.motor.PaylasimSorunu() != "" {
 				return
 			}
 			if k := u.motor.PaylasimKaynaklari(); len(k) > 0 {
@@ -86,11 +87,11 @@ func (u *Uygulama) paylasSes(aygit string) {
 			}
 		})
 	} else {
-		u.durum("Ses aygıtı paylaşılıyor: "+aygit+" (hoparlörünün monitörüyse kanaldakiler kendi sesini duyabilir).", false)
+		u.durum("Ses aygıtı paylaşılıyor: "+ses.AygitAdi(aygit)+" (hoparlöründe çalanlarsa kanaldakiler kendi sesini duyabilir).", false)
 	}
 }
 
-// paylasEkran: ekranı paylaş (monitor: X11'de monitör numarası, 0 = birincil).
+// paylasEkran: ekranı paylaş (monitor: Wayland dışında monitör numarası, 0 = birincil).
 func (u *Uygulama) paylasEkran(monitor int) {
 	if u.sesKanal == "" {
 		u.durum("Önce bir sesli kanala gir: /ses <kanal>", true)

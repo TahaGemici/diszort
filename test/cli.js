@@ -7,6 +7,7 @@
 //   - yazı: iki yönde
 //   - ses: CLI ↔ Chromium iki yönde (CLI hoparlöre gerçekten çalıyor), kayıplara karşı yedek (RED) iki yönde
 //   - ses paylaşımı: CLI bilgisayardaki uygulamaların sesini paylaşır (kendi çaldığı hariç), Chromium alır
+//   - yankı engelleme: hoparlörden mikrofona dönen ses kanala geri gitmez
 //   - ekran paylaşımı (Xvfb varsa): CLI ekranını paylaşır, Chromium görüntüyü çözer
 //   - dosya: Chromium → CLI (indirilenin özeti aynı), CLI → Chromium (resim önizlemesi)
 //   - program: --surum, ayar dosyasıyla adres vermeden açılış
@@ -14,9 +15,11 @@
 //   node test/cli.js                       kendi sunucusunu açar (node sunucu/sunucu.js, geçici veri)
 //   node test/cli.js http://adres:port     çalışan sunucuya bağlanır (ILK_ANAHTAR gerekir)
 //   CLI_IKILI=cikti/diszort-linux-x64 node test/cli.js   derlenmiş programla (yoksa cli/'den derlenir)
+//   CLI_IKILI=cikti/diszort-windows-x64.exe node test/cli.js   Windows programı (Linux'ta Wine ile)
 //
 // Gerekenler: playwright + Chromium, PulseAudio (deneme kendi PulseAudio'sunu sanal aygıtlarla
 // başlatır; yoksa atlanır, CLI_ZORUNLU=1 ise hata), ekran için Xvfb (yoksa o deneme atlanır).
+// Windows'ta PulseAudio olmaz: çalınan ve kaydedilen ses denenmez, ötekiler o masaüstünde denenir.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -29,6 +32,8 @@ const readline = require('node:readline');
 const { spawn, spawnSync } = require('node:child_process');
 
 const KOK = path.resolve(__dirname, '..');
+const WINDOWS = process.platform === 'win32' || /\.exe$/i.test(process.env.CLI_IKILI || '');
+const WINE = WINDOWS && process.platform !== 'win32';
 const zorunlu = process.env.CLI_ZORUNLU === '1';
 const atla = (neden) => {
 	console.log(`CLI denemesi atlandı: ${neden}`);
@@ -40,7 +45,8 @@ try {
 } catch {
 	atla('playwright kurulu değil (npm install --no-save playwright && npx playwright install chromium)');
 }
-if (spawnSync('pulseaudio', ['--version']).status !== 0) atla('PulseAudio yok (sudo apt install pulseaudio pulseaudio-utils)');
+const sesVar = spawnSync('pulseaudio', ['--version']).status === 0;
+if (!sesVar && process.platform !== 'win32') atla('PulseAudio yok (sudo apt install pulseaudio pulseaudio-utils)');
 
 const ANAHTAR = process.env.ILK_ANAHTAR || 'a1b2c3d4'.repeat(16);
 const DIS_ADRES = process.argv[2] || process.env.ADRES || '';
@@ -130,7 +136,7 @@ function pulseBaslat() {
 	spawnSync('pactl', ['set-default-source', 'diszort_mik'], { env: pulseOrtami });
 }
 function pulseDurdur() {
-	spawnSync('pulseaudio', ['--kill'], { env: pulseOrtami });
+	if (sesVar) spawnSync('pulseaudio', ['--kill'], { env: pulseOrtami });
 }
 // Bir aygıta wav'ı döngüde çal (ayrı bir uygulama gibi); dönüş: durdur().
 function cal(aygit, dosya, ad = 'deneme') {
@@ -258,6 +264,7 @@ const ozet = (dosya) => crypto.createHash('sha256').update(fs.readFileSync(dosya
 let xvfb = null;
 let EKRAN = '';
 async function xvfbBaslat() {
+	if (process.platform === 'win32') return true; // masaüstünün kendisi
 	if (spawnSync('which', ['Xvfb']).status !== 0) return false;
 	const no = 90 + Math.floor(Math.random() * 9);
 	xvfb = spawn('Xvfb', [':' + no, '-screen', '0', '1280x720x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
@@ -276,11 +283,23 @@ let cikti = [];
 let PROGRAM = '';
 let klasor = '';
 const ev = path.join(gecici, 'ev');
+const AD = WINDOWS ? 'diszort.exe' : 'diszort';
+
+// Wine: denemeye özel bir Windows klasörü (C: → wine/drive_c, Z: → /). Debian'ın Wine'ı TMPDIR varken
+// açılmaz.
+const programOrtami = { ...pulseOrtami, HOME: ev, USERPROFILE: ev, DISZORT_BETIK: '1' };
+if (WINE) {
+	Object.assign(programOrtami, { WINEPREFIX: path.join(gecici, 'wine'), WINEARCH: 'win64', WINEDEBUG: '-all', WINEDLLOVERRIDES: 'mscoree,mshtml=', LC_ALL: 'C.UTF-8' });
+	delete programOrtami.TMPDIR;
+}
+// Programın gördüğü yol ↔ bu sistemdeki yol.
+const programYolu = (y) => (WINE ? 'Z:' + y.replaceAll('/', '\\') : y);
+const buYol = (y) => (WINE ? y.replaceAll('\\', '/').replace(/^Z:/i, '').replace(/^C:/i, path.join(programOrtami.WINEPREFIX, 'drive_c')) : y);
 
 function programHazirla() {
 	klasor = path.join(gecici, 'program');
 	fs.mkdirSync(klasor, { recursive: true });
-	PROGRAM = path.join(klasor, 'diszort');
+	PROGRAM = path.join(klasor, AD);
 	if (process.env.CLI_IKILI) {
 		fs.copyFileSync(path.resolve(process.env.CLI_IKILI), PROGRAM);
 	} else {
@@ -289,16 +308,22 @@ function programHazirla() {
 		if (r.status !== 0) atla('CLI derlenemedi (go, libopus-dev, libvpx-dev, libyuv-dev, wabt gerekir) ya da CLI_IKILI verilmedi');
 	}
 	fs.chmodSync(PROGRAM, 0o755);
+	if (WINE && spawnSync('wineboot', ['-i'], { env: { ...programOrtami, DISPLAY: EKRAN }, stdio: 'ignore' }).status !== 0) atla('Wine çalışmadı (sudo apt install wine)');
 }
 
-function cliBaslat(argv = [], ek = {}) {
-	cikti = [];
-	const ortam = { ...pulseOrtami, HOME: ev, DISZORT_BETIK: '1', ...(process.env.DISZORT_PROFIL ? { DISZORT_PROFIL: process.env.DISZORT_PROFIL } : {}), ...ek };
+// programi: programı bu argümanlarla çalıştır (calistir: spawn ya da spawnSync).
+function programi(calistir, argv, secenek = {}) {
+	const ortam = { ...programOrtami };
 	delete ortam.XDG_CONFIG_HOME;
 	if (EKRAN) ortam.DISPLAY = EKRAN;
 	else delete ortam.DISPLAY;
 	delete ortam.WAYLAND_DISPLAY;
-	cli = spawn('./diszort', argv, { cwd: klasor, env: ortam, stdio: ['pipe', 'pipe', 'pipe'] });
+	secenek = { cwd: klasor, env: ortam, ...secenek };
+	return WINE ? calistir('wine', [AD, ...argv], secenek) : calistir(PROGRAM, argv, secenek);
+}
+function cliBaslat(argv = []) {
+	cikti = [];
+	cli = programi(spawn, argv, { stdio: ['pipe', 'pipe', 'pipe'] });
 	readline.createInterface({ input: cli.stdout }).on('line', (s) => cikti.push(s));
 	readline.createInterface({ input: cli.stderr }).on('line', (s) => cikti.push('[stderr] ' + s));
 	return cli;
@@ -375,17 +400,17 @@ const tarayiciHatalari = [];
 // ---------------------------------------------------------------- denemeler
 
 (async () => {
-	pulseBaslat();
+	if (sesVar) pulseBaslat();
 	await sunucuBaslat();
-	programHazirla();
 	const ekranVar = await xvfbBaslat();
+	fs.mkdirSync(path.join(ev, 'Downloads'), { recursive: true });
+	programHazirla();
 	const konusma = path.join(gecici, 'konusma.wav');
 	const konusma2 = path.join(gecici, 'konusma2.wav');
 	const muzik = path.join(gecici, 'muzik.wav');
 	konusmaWav(konusma);
 	konusmaWav(konusma2, 12, { perde: 205, hece: 4.3, tohum: 99 });
 	muzikWav(muzik);
-	fs.mkdirSync(path.join(ev, 'Downloads'), { recursive: true });
 
 	tarayici = await chromium.launch({
 		args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + konusma2, '--autoplay-policy=no-user-gesture-required'],
@@ -398,16 +423,26 @@ const tarayiciHatalari = [];
 	console.log(`CLI denemesi: ${ADRES} (Chromium ${tarayici.version()}, kişi ${ADI}; program ${(fs.statSync(PROGRAM).size / 1e6).toFixed(1)} MB${ekranVar ? '' : '; Xvfb yok: ekran denenmez'})`);
 
 	await dene('giriş: anahtar bağlantısıyla; ayar dosyası programın yanında, anahtar içinde', async () => {
-		// Ses aygıtları ayar dosyasından (kullanıcı /ayar mik ile seçer).
-		fs.writeFileSync(path.join(klasor, 'diszort.json'), JSON.stringify({ sunucu: ADRES, ses: { mik: 'diszort_mik', hoparlor: 'diszort_hoparlor', mikSeviye: 100, esik: 10, kalite: 96, yayinSes: 192, mikRed: true, yayinRed: true, sesler: true, kare: 15 } }));
+		fs.writeFileSync(path.join(klasor, 'diszort.json'), JSON.stringify({ sunucu: ADRES, ses: { mikSeviye: 100, esik: 10, kalite: 96, yayinSes: 192, mikRed: true, yayinRed: true, sesler: true, kare: 15 } }));
 		cliBaslat([ADRES + '/#anahtar=' + ANAHTAR]);
 		await cliBekle(/^Girdin: taha/);
 		await cliBekle(/── #genel ──/);
 		const ayar = JSON.parse(fs.readFileSync(path.join(klasor, 'diszort.json'), 'utf8'));
 		assert.equal(ayar.anahtar, ANAHTAR, 'anahtar ayar dosyasına yazılmalı');
 		assert.equal(ayar.ad, 'taha');
-		assert.equal(fs.statSync(path.join(klasor, 'diszort.json')).mode & 0o777, 0o600, 'ayar dosyası yalnızca kullanıcıya açık olmalı');
-		assert.deepEqual(fs.readdirSync(klasor).sort(), ['diszort', 'diszort.json'], 'programın yanında yalnızca ayar dosyası olmalı');
+		if (!WINDOWS) assert.equal(fs.statSync(path.join(klasor, 'diszort.json')).mode & 0o777, 0o600, 'ayar dosyası yalnızca kullanıcıya açık olmalı');
+		assert.deepEqual(fs.readdirSync(klasor).sort(), [AD, 'diszort.json'], 'programın yanında yalnızca ayar dosyası olmalı');
+		if (sesVar) {
+			for (const [ayarAdi, aygit] of [['mik', 'Deneme-Mikrofon'], ['hoparlör', 'Deneme-Hoparlor']]) {
+				const bas = cikti.length;
+				cliYaz(`/ayar ${ayarAdi} ${aygit}`);
+				await cliBekle(/Kaydedildi/, 5000, bas);
+			}
+			const bas = cikti.length;
+			cliYaz('/ayar');
+			await cliBekle(/mik: .*(Deneme-Mikrofon|diszort_mik)/, 5000, bas);
+			await cliBekle(/hoparlör: .*(Deneme-Hoparlor|diszort_hoparlor)/, 5000, bas);
+		}
 	});
 
 	await dene('kapıyı çalma: Chromium\'daki kişinin isteği CLI\'da; /kabul ile içeri alınır', async () => {
@@ -431,8 +466,11 @@ const tarayiciHatalari = [];
 	});
 
 	await dene('komut konsolu: ./diszort komut açık programa bağlanır; yazılan komut olarak çalışır, mesaj olarak gitmez; ikinci kopya açılmaz', async () => {
-		const ortam = { ...process.env, HOME: ev, DISZORT_BETIK: '1' };
-		const konsol = spawn('./diszort', ['komut'], { cwd: klasor, env: ortam, stdio: ['pipe', 'pipe', 'pipe'] });
+		// Önce ikinci kopya: Wine ilk bağlantıyı adlı borunun kimsenin dinlemediği ucuna verir (Windows vermez).
+		const ikinci = programi(spawnSync, [], { input: '', encoding: 'utf8', timeout: 10000 });
+		assert.notEqual(ikinci.status, 0, 'aynı klasörde ikinci kopya açıldı');
+		assert.match(ikinci.stderr, /zaten açık/);
+		const konsol = programi(spawn, ['komut'], { stdio: ['pipe', 'pipe', 'pipe'] });
 		const kc = [];
 		readline.createInterface({ input: konsol.stdout }).on('line', (s) => kc.push(s));
 		try {
@@ -446,15 +484,12 @@ const tarayiciHatalari = [];
 			await kosul('düz yazı konsolda komut sayılır', () => kc.slice(bas).some((x) => /Bilinmeyen komut/.test(x)));
 			await bekle(500);
 			assert.ok(!(await sayfa.evaluate((m) => [...document.querySelectorAll('#mesajlar .metin')].some((e) => e.textContent.includes(m)), gitmemeli)), 'konsola yazılan mesaj olarak gitti');
-			const ikinci = spawnSync('./diszort', [], { cwd: klasor, env: ortam, input: '', encoding: 'utf8', timeout: 10000 });
-			assert.notEqual(ikinci.status, 0, 'aynı klasörde ikinci kopya açıldı');
-			assert.match(ikinci.stderr, /zaten açık/);
 		} finally {
 			konsol.kill();
 		}
 	});
 
-	let durCal = cal('diszort_mikkaynak', konusma);
+	let durCal = sesVar ? cal('diszort_mikkaynak', konusma) : () => {};
 	await dene('ses: CLI ↔ Chromium iki yönde; CLI hoparlöre çalıyor; kayıplara karşı yedek (RED) iki yönde', async () => {
 		cliYaz('/ses Sesli Sohbet');
 		await cliBekle(/Sesli Sohbet kanalına girdin/);
@@ -465,6 +500,14 @@ const tarayiciHatalari = [];
 			return c && c.durum === 'connected' && t && t.durum === 'connected';
 		}, 30000);
 		await bekle(1500);
+		if (!sesVar) {
+			const once = (await cliDurum()).esler[ADI].mik || {};
+			await bekle(3000);
+			const { mik, tip, rttMs } = (await cliDurum()).esler[ADI];
+			console.log(`     CLI ← Chromium ${mik.alinan - (once.alinan || 0)} paket (RED'li ${mik.red}); bağlantı ${tip} ${rttMs} ms`);
+			assert.ok(mik.alinan - (once.alinan || 0) > 100, 'CLI Chromium\'dan ses almıyor');
+			return;
+		}
 		const tarayiciDuyuyor = await farki(olcTarayici, 'taha', 'enerji');
 		const once = (await cliDurum()).esler[ADI].mik || {};
 		const hoparlor = await kaydet('diszort_hoparlor.monitor', 3000);
@@ -496,7 +539,7 @@ const tarayiciHatalari = [];
 		assert.match(sonra.tip, /P2P|TURN/);
 	});
 
-	await dene('yankı engelleme: hoparlörden mikrofona dönen ses (oda) /ayar yankı açıkken Chromium\'a geri gitmez', async () => {
+	if (sesVar) await dene('yankı engelleme: hoparlörden mikrofona dönen ses (oda) /ayar yankı açıkken Chromium\'a geri gitmez', async () => {
 		durCal(); // CLI'nın kendi konuşması dursun: mikrofona yalnızca hoparlörün yankısı gelsin
 		// adjust_time=0: odanın gecikmesi sabittir; modül kendi gecikmesini hız değiştirerek ayarlamasın.
 		const modul = spawnSync('pactl', ['load-module', 'module-loopback', 'source=diszort_hoparlor.monitor', 'sink=diszort_mikkaynak', 'latency_msec=30', 'adjust_time=0'], { env: pulseOrtami, encoding: 'utf8' }).stdout.trim();
@@ -530,13 +573,15 @@ const tarayiciHatalari = [];
 		}
 	});
 
-	await dene('ses paylaşımı: CLI uygulamaların sesini paylaşır (kendi çaldığı hariç), Chromium alır', async () => {
+	if (sesVar) await dene('ses paylaşımı: CLI uygulamaların sesini paylaşır (kendi çaldığı hariç), Chromium alır', async () => {
 		const durMuzik = cal('diszort_hoparlor', muzik, 'muzikcalar');
+		// Wine uygulamaların sesini vermez: orada hoparlörde çalanlar bir ses aygıtı olarak paylaşılır.
+		const kaynak = WINE ? 'Monitor of Deneme-Hoparlor' : 'muzikcalar';
 		try {
-			cliYaz('/paylaş ses');
+			cliYaz(WINE ? '/paylaş ses ' + kaynak : '/paylaş ses');
 			await kosul('CLI paylaşıyor ve uygulamayı yakaladı', async () => {
 				const d = await cliDurum();
-				return d.yayin.ses && (d.yayin.uygulamalar || []).includes('muzikcalar');
+				return d.yayin.ses && (d.yayin.uygulamalar || []).includes(kaynak);
 			}, 15000);
 			const d = await cliDurum();
 			assert.ok(!(d.yayin.uygulamalar || []).some((a) => /diszort/i.test(a)), 'Diszort kendi çaldığını paylaşmamalı: ' + d.yayin.uygulamalar);
@@ -553,7 +598,7 @@ const tarayiciHatalari = [];
 	});
 
 	if (ekranVar) {
-		await dene('ekran paylaşımı: CLI ekranını (X11) paylaşır, Chromium görüntüyü çözer', async () => {
+		await dene('ekran paylaşımı: CLI ekranını paylaşır, Chromium görüntüyü çözer', async () => {
 			cliYaz('/paylaş ekran');
 			await cliBekle(/Ekranın paylaşılıyor/, 15000);
 			await kosul('Chromium kareleri çözüyor', async () => {
@@ -566,7 +611,8 @@ const tarayiciHatalari = [];
 			const k2 = (await olcTarayici()).taha.kare;
 			const d = await cliDurum();
 			console.log(`     ${d.yayin.bilgi}; Chromium ${t.genislik}×${t.yukseklik} ${t.goruntuKodek}, ${((k2 - k1) / 2).toFixed(1)} kare/sn`);
-			assert.equal(t.genislik, 1280);
+			assert.equal(`${t.genislik}×${t.yukseklik}`, d.yayin.bilgi.match(/→ (\d+×\d+)/)[1]);
+			if (process.platform !== 'win32') assert.equal(t.genislik, 1280);
 			assert.ok(k2 - k1 >= 10, 'kareler akmıyor');
 			cliYaz('/paylaş dur');
 			await kosul('paylaşım bitti', async () => !(await cliDurum()).yayin.ekran);
@@ -586,11 +632,13 @@ const tarayiciHatalari = [];
 		cliYaz('/indir chromiumdan.bin');
 		const satir = await cliBekle(/İndirildi: /, 30000);
 		const inen = satir.replace(/^.*İndirildi: /, '').replace(/ · .*$/, '');
-		assert.equal(inen, path.join(ev, 'Downloads', 'chromiumdan.bin'));
-		assert.equal(ozet(inen), beklenen, 'indirilen dosyanın içeriği farklı');
+		if (WINDOWS) assert.match(inen, /^[A-Z]:\\.*\\Downloads\\chromiumdan( \(\d+\))?\.bin$/);
+		else assert.equal(inen, path.join(ev, 'Downloads', 'chromiumdan.bin'));
+		assert.equal(ozet(buYol(inen)), beklenen, 'indirilen dosyanın içeriği farklı');
+		fs.rmSync(buYol(inen));
 		const resim = path.join(gecici, 'cliden.png');
 		png(resim);
-		cliYaz('/dosya ' + resim);
+		cliYaz('/dosya ' + programYolu(resim));
 		await kosul('Chromium önizlemeyi (CLI\'dan doğrudan) aldı', () => sayfa.evaluate(() => {
 			const r = [...document.querySelectorAll('#mesajlar .p2p-dosya img.onizleme')].pop();
 			return !!r && r.complete && r.naturalWidth === 24;
@@ -599,7 +647,7 @@ const tarayiciHatalari = [];
 
 	await dene('program: --surum; adres vermeden ayar dosyasındaki sunucuya bağlanır', async () => {
 		await cliKapat();
-		const surum = spawnSync('./diszort', ['--surum'], { cwd: klasor, encoding: 'utf8' }).stdout.trim();
+		const surum = programi(spawnSync, ['--surum'], { encoding: 'utf8' }).stdout.trim();
 		assert.match(surum, /^Diszort /);
 		const mesaj = 'yeniden açılan programdan ' + crypto.randomBytes(3).toString('hex');
 		cliBaslat([]);
@@ -631,6 +679,7 @@ async function bitir() {
 		await bekle(300);
 	}
 	if (xvfb) xvfb.kill();
+	if (WINE) spawnSync('wineserver', ['-k'], { env: programOrtami });
 	pulseDurdur();
-	fs.rmSync(gecici, { recursive: true, force: true });
+	fs.rmSync(gecici, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); // Windows'ta kapanan süreç dosyasını biraz daha tutar
 }

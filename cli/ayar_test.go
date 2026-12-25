@@ -40,7 +40,7 @@ func TestEskiAyarGecisi(t *testing.T) {
 	if err != nil || b.Anahtar != "abc" || b.Ses.MikSeviye != 120 || b.Kisiler["zeynep"].Seviye != 40 {
 		t.Fatalf("yeniden okunamadı: %v %+v", err, b)
 	}
-	if bilgi, _ := os.Stat(yol); bilgi.Mode().Perm() != 0o600 {
+	if bilgi, _ := os.Stat(yol); !windowsMu && bilgi.Mode().Perm() != 0o600 {
 		t.Fatalf("izin %v", bilgi.Mode().Perm())
 	}
 }

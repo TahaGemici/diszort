@@ -222,12 +222,12 @@ type Uygulama struct {
 	// tam ekran sohbet (tamekran.go) ve komut konsolu (konsol.go)
 	ekran     *TamEkran
 	konsol    *konsolSunucu
-	dinleyici *net.UnixListener
+	dinleyici net.Listener
 }
 
 // yeniUygulama: tamEkran: sohbet terminali kaplar, komutlar komut konsolundan (yoksa satır arayüzü).
 // dinleyici: komut konsolunun soketi (nil: konsol yok).
-func yeniUygulama(ayar *Ayar, betik, tamEkran bool, dinleyici *net.UnixListener) *Uygulama {
+func yeniUygulama(ayar *Ayar, betik, tamEkran bool, dinleyici net.Listener) *Uygulama {
 	u := &Uygulama{
 		is:           make(chan func(), 1024),
 		ayar:         ayar,
@@ -291,12 +291,20 @@ func (u *Uygulama) Calis() error {
 	u.ui.Degisti = func(s string) { u.calistir(func() { u.girdiDegisti(s) }) }
 	u.ui.Tus = func(t string) { u.calistir(func() { u.tusGeldi(t) }) }
 	u.ui.Tamamla = u.tamamla
+	var konsollar cokluKonsol
 	if u.dinleyici != nil {
 		u.konsol = yeniKonsolSunucu(u.dinleyici, u.ui)
-		u.konsol.tamamla = konsolTamamlayicisi(u)
+		u.konsol.tamamla = konsolTamamlayicisi(u.tamamla)
 		u.konsol.tus = func(t string) { u.calistir(func() { u.tusGeldi(t) }) }
 		u.konsol.cik = func() { u.calistir(func() { u.bitir(nil) }) }
-		u.ui.konsol = u.konsol
+		konsollar = append(konsollar, u.konsol)
+	}
+	if u.ekran != nil && tekPencere() {
+		u.ekran.bolme = yeniKomutBolmesi(u)
+		konsollar = append(konsollar, u.ekran.bolme)
+	}
+	if len(konsollar) > 0 {
+		u.ui.konsol = konsollar
 	}
 	if err := u.ui.Baslat(); err != nil {
 		return err

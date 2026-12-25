@@ -1,4 +1,4 @@
-// Package deneme: Go denemeleri için geçici bir X sunucusu (yalnızca _test.go dosyaları kullanır).
+// Package deneme: Go denemelerinin yakalayacağı ekran (yalnızca _test.go dosyaları kullanır).
 package deneme
 
 import (
@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// Xvfb: denemeye özel, 1280×720'lik görünmez bir ekran (DISPLAY ayarlanır); deneme bitince kapanır.
-// Xvfb kurulu değilse deneme atlanır (CLI_ZORUNLU=1: patlar).
-func Xvfb(t *testing.T) {
+// Ekran: denemeye özel, 1280×720'lik görünmez bir ekran (Xvfb; DISPLAY ayarlanır); deneme bitince
+// kapanır. Xvfb kurulu değilse deneme atlanır (CLI_ZORUNLU=1: patlar).
+func Ekran(t *testing.T) {
 	t.Helper()
 	atla := t.Skipf
 	if os.Getenv("CLI_ZORUNLU") == "1" {

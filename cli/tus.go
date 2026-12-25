@@ -10,12 +10,13 @@ import (
 )
 
 // Tuş okuma: ham kipteki terminalden gelen baytları tuş adlarına, harflere ve yapıştırılan metne
-// çevirir. Satır arayüzü, tam ekran sohbet ve komut konsolu bunu ortak kullanır.
+// çevirir (Windows'ta terminal bayt değil tuş olayı verir: wintus.go). Satır arayüzü, tam ekran
+// sohbet ve komut konsolu bunu ortak kullanır.
 //
 // Tuş adları: enter, tab, shift+tab, esc, geri, sil, sol, sag, yukari, asagi, bas, son,
-// sayfa-yukari, sayfa-asagi, sozcuk-sol, sozcuk-sag; değiştiricili olanlar alt+, ctrl+, shift+
-// önekiyle (ör. alt+yukari, ctrl+son); Alt ile harf: alt+m, alt+1; denetim harfleri: ctrl+c,
-// ctrl+d, ctrl+k, ctrl+l, ctrl+u, ctrl+w (Ctrl+A/E/B/F/P/N: bas/son/sol/sag/yukari/asagi).
+// sayfa-yukari, sayfa-asagi, sozcuk-sol, sozcuk-sag (Ctrl+←/→), f6; değiştiricili olanlar alt+,
+// ctrl+, shift+ önekiyle (ör. alt+yukari, ctrl+son); Alt ile harf: alt+m, alt+1; denetim harfleri:
+// ctrl+c, ctrl+d, ctrl+k, ctrl+l, ctrl+u, ctrl+w (Ctrl+A/E/B/F/P/N: bas/son/sol/sag/yukari/asagi).
 
 type tusAlici struct {
 	Tus      func(ad string)
@@ -218,12 +219,12 @@ func kacisCoz(b []byte) (int, string) {
 		case 'B':
 			return n, on + "asagi"
 		case 'C':
-			if on == "alt+" || on == "ctrl+" {
+			if on == "ctrl+" {
 				return n, "sozcuk-sag"
 			}
 			return n, on + "sag"
 		case 'D':
-			if on == "alt+" || on == "ctrl+" {
+			if on == "ctrl+" {
 				return n, "sozcuk-sol"
 			}
 			return n, on + "sol"
@@ -246,6 +247,8 @@ func kacisCoz(b []byte) (int, string) {
 				return n, on + "sayfa-yukari"
 			case "6":
 				return n, on + "sayfa-asagi"
+			case "17":
+				return n, on + "f6"
 			case "200":
 				return n, "yapistir"
 			}
@@ -308,14 +311,14 @@ func duzenle(g []rune, i int, ad string) ([]rune, int, bool) {
 		i = 0
 	case "son":
 		i = len(g)
-	case "sozcuk-sol", "alt+b":
+	case "sozcuk-sol", "alt+sol", "alt+b":
 		for i > 0 && !sozcukMu(g[i-1]) {
 			i--
 		}
 		for i > 0 && sozcukMu(g[i-1]) {
 			i--
 		}
-	case "sozcuk-sag", "alt+f":
+	case "sozcuk-sag", "alt+sag", "alt+f":
 		for i < len(g) && !sozcukMu(g[i]) {
 			i++
 		}

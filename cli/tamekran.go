@@ -3,12 +3,10 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/signal"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -16,10 +14,11 @@ import (
 
 // Tam ekran sohbet: terminali kaplar: üstte durum çubuğu, solda kanallar ve kişiler, ortada açık
 // kanalın mesajları, altta bildirim ve yazma satırı. Yazılan her şey açık kanala mesaj olarak gider;
-// komutlar tmux'un sağ bölmesindeki komut konsolundan verilir (tmux.go, konsol.go). Fare yok.
+// komutlar sağ bölmedeki komut konsolundan verilir: tmux'un bölmesi (tmux.go, konsol.go) ya da tmux
+// yoksa (Windows) aynı pencerede bu programın çizdiği bölme (bolme.go). Fare yok.
 //
-// Bütün durum olay döngüsünde değişir; çizim de orada yapılır: en çok ~30 kare/sn ve yalnızca
-// değişen satırlar yazılır (görüşmede konuşanları göstermek için saniyede 5 kez bakılır).
+// Bütün durum olay döngüsünde değişir; kare de orada kurulur: en çok ~30 kare/sn (görüşmede
+// konuşanları göstermek için saniyede 5 kez bakılır). Terminale cizim.go yazar.
 
 type ekranSorusu struct {
 	metin     string
@@ -29,11 +28,16 @@ type ekranSorusu struct {
 
 type TamEkran struct {
 	u        *Uygulama
-	gen, yuk int
-	onceki   []string
+	gen, yuk int // sohbetin genişliği (bölme yoksa bütün pencere) ve pencerenin yüksekliği
 	imlecS   int
-	oncekiI  int
 	tamCiz   bool
+	zilCal   bool
+	yazici   *ekranYazici
+
+	// Tek pencerede komut bölmesi (nil: tmux'ta ayrı).
+	bolme     *komutBolmesi
+	bolmeOdak bool // tuşlar komut bölmesine gidiyor
+	tamGen    int  // pencerenin genişliği
 
 	girdi  []rune
 	imlec  int
@@ -55,20 +59,24 @@ type TamEkran struct {
 	canli atomic.Bool // sesli kanalda: konuşanlar için sık çiz
 
 	mu            sync.Mutex
-	eskiDurum     *term.State
+	geriAl        func() // terminali eski haline getirir
 	bitti         atomic.Bool
 	sonCizim      time.Time
 	cizimBekliyor bool
 	ust           string // durum çubuğunun rengi
+	ustOdak       string // tek pencerede seçili bölmeninki
 }
 
+// ikiBolmeG: pencere bundan darsa sohbet ve komutlar yan yana sığmaz: yalnızca seçili olan görünür.
+const ikiBolmeG = 90
+
 func yeniTamEkran(u *Uygulama) *TamEkran {
-	e := &TamEkran{u: u, gen: 80, yuk: 24}
+	e := &TamEkran{u: u, gen: 80, yuk: 24, tamGen: 80}
 	switch {
 	case !u.ui.renk:
-		e.ust = "\x1b[7m"
+		e.ust, e.ustOdak = "\x1b[7m", "\x1b[1;7m"
 	default:
-		e.ust = "\x1b[48;5;236m\x1b[38;5;252m"
+		e.ust, e.ustOdak = "\x1b[48;5;236m\x1b[38;5;252m", "\x1b[48;5;24m\x1b[38;5;255m"
 	}
 	return e
 }
@@ -76,31 +84,24 @@ func yeniTamEkran(u *Uygulama) *TamEkran {
 // ---------------------------------------------------------------- terminal
 
 func (e *TamEkran) Baslat() error {
-	durum, err := term.MakeRaw(int(os.Stdin.Fd()))
+	geriAl, err := hamKip(true)
 	if err != nil {
 		return err
 	}
-	e.eskiDurum = durum
+	e.geriAl = geriAl
 	e.boyutAl()
-	// Ayrı ekran (çıkınca terminal eski haline döner), satır taşması kapalı (düzen bozulmasın),
-	// yapıştırılan metin tek parça.
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[H\x1b[2J")
+	// Ayrı ekran (çıkınca terminal eski haline döner), satır taşması kapalı (düzen bozulmasın).
+	os.Stdout.WriteString("\x1b[?1049h\x1b[?7l" + yapistirmaAc + "\x1b[H\x1b[2J")
+	e.yazici = yeniEkranYazici(os.Stdout)
 	u := e.u
-	isaret := make(chan os.Signal, 4)
-	signal.Notify(isaret, syscall.SIGWINCH, syscall.SIGTERM, syscall.SIGHUP)
-	go func() {
-		for s := range isaret {
-			if s == syscall.SIGWINCH {
-				u.calistir(func() {
-					e.boyutAl()
-					e.tamCiz = true
-				})
-				continue
-			}
-			u.calistir(func() { u.bitir(nil) })
-		}
-	}()
-	go tuslariOku(os.Stdin, tusAlici{
+	boyutuIzle(func() {
+		u.calistir(func() {
+			e.boyutAl()
+			e.tamCiz = true
+		})
+	})
+	kapanisiIzle(func() { u.calistir(func() { u.bitir(nil) }) })
+	go tuslariDinle(tusAlici{
 		Tus:      func(ad string) { u.calistir(func() { e.tus(ad) }) },
 		Harf:     func(r rune) { u.calistir(func() { e.harf(r) }) },
 		Yapistir: func(s string) { u.calistir(func() { e.yapistir(s) }) },
@@ -118,7 +119,16 @@ func (e *TamEkran) Baslat() error {
 
 func (e *TamEkran) boyutAl() {
 	if g, y, err := term.GetSize(int(os.Stdout.Fd())); err == nil && g > 0 && y > 0 {
-		e.gen, e.yuk = g, y
+		e.tamGen, e.yuk = g, y
+		e.yerlestir()
+	}
+}
+
+// yerlestir: pencereyi sohbet ile komut bölmesi arasında paylaştır (tmux'taki gibi %35'i komutların).
+func (e *TamEkran) yerlestir() {
+	e.gen = e.tamGen
+	if e.bolme != nil && e.tamGen >= ikiBolmeG {
+		e.gen -= e.tamGen*35/100 + 1
 	}
 }
 
@@ -126,14 +136,25 @@ func (e *TamEkran) boyutAl() {
 func (e *TamEkran) Bitir() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.bitti.CompareAndSwap(false, true) || e.eskiDurum == nil {
+	if !e.bitti.CompareAndSwap(false, true) || e.geriAl == nil {
 		return
 	}
-	os.Stdout.WriteString("\x1b[0m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
-	term.Restore(int(os.Stdin.Fd()), e.eskiDurum)
+	// Terminal yazdırmıyorsa (seçim açık kalmış) çıkış onu beklemesin.
+	tamam := make(chan struct{})
+	go func() {
+		if e.yazici.kapat(time.Second) {
+			os.Stdout.WriteString("\x1b[0m" + yapistirmaKapat + "\x1b[?7h\x1b[?25h\x1b[?1049l")
+		}
+		close(tamam)
+	}()
+	select {
+	case <-tamam:
+	case <-time.After(1500 * time.Millisecond):
+	}
+	e.geriAl()
 }
 
-func (e *TamEkran) zil() { os.Stdout.WriteString("\a") }
+func (e *TamEkran) zil() { e.zilCal = true }
 
 // belkiCiz: her işten sonra (olay döngüsünde): son çizimden 30 ms geçtiyse hemen, yoksa biraz sonra.
 func (e *TamEkran) belkiCiz() {
@@ -151,34 +172,73 @@ func (e *TamEkran) belkiCiz() {
 func (e *TamEkran) ciz() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.bitti.Load() {
+	if e.bitti.Load() || e.yazici == nil {
 		return
 	}
 	e.sonCizim = time.Now()
 	e.canli.Store(e.u.sesKanal != "")
-	satirlar := e.olustur()
-	var b strings.Builder
-	if e.tamCiz || len(e.onceki) != len(satirlar) {
-		b.WriteString("\x1b[H\x1b[2J")
-		e.onceki = nil
-		e.tamCiz = false
-	}
-	for i, s := range satirlar {
-		if i < len(e.onceki) && e.onceki[i] == s {
-			continue
-		}
-		fmt.Fprintf(&b, "\x1b[%d;1H%s\x1b[0m\x1b[K", i+1, s)
-	}
-	e.onceki = satirlar
-	if b.Len() == 0 && e.imlecS == e.oncekiI {
-		return
-	}
-	e.oncekiI = e.imlecS
-	os.Stdout.WriteString("\x1b[?2026h\x1b[?25l" + b.String() + fmt.Sprintf("\x1b[%d;%dH\x1b[?25h\x1b[?2026l", e.yuk, e.imlecS+1))
+	k := e.kare()
+	k.tam, k.zil = e.tamCiz, e.zilCal
+	e.tamCiz, e.zilCal = false, false
+	e.yazici.gonder(k)
 }
 
 // ---------------------------------------------------------------- düzen
 
+// kare: bütün pencere: sohbet ve (tek pencerede) sağında komut bölmesi; dar pencerede yalnızca seçili
+// olan.
+func (e *TamEkran) kare() ekranKaresi {
+	if e.bolme == nil {
+		return ekranKaresi{satirlar: e.olustur(), imlecY: e.yuk - 1, imlecX: e.imlecS}
+	}
+	bolmeG := e.tamGen - e.gen - 1
+	if bolmeG <= 0 {
+		if !e.bolmeOdak {
+			return ekranKaresi{satirlar: e.olustur(), imlecY: e.yuk - 1, imlecX: e.imlecS}
+		}
+		satirlar, imlec := e.bolmeSatirlari(e.tamGen)
+		return ekranKaresi{satirlar: satirlar, imlecY: e.yuk - 1, imlecX: imlec}
+	}
+	satirlar := e.olustur()
+	sag, imlec := e.bolmeSatirlari(bolmeG)
+	ayrac := e.u.ui.Soluk("│")
+	for i := range satirlar {
+		// Sağ bölme kendi sütunundan başlar: soldaki satır (emoji genişliği terminalden terminale
+		// değişir) onu kaydırmasın.
+		satirlar[i] += fmt.Sprintf("\x1b[0m\x1b[K\x1b[%dG", e.gen+1) + ayrac + sag[i]
+	}
+	k := ekranKaresi{satirlar: satirlar, imlecY: e.yuk - 1, imlecX: e.imlecS}
+	if e.bolmeOdak {
+		k.imlecX = e.gen + 1 + imlec
+	}
+	return k
+}
+
+// bolmeSatirlari: komut bölmesi w sütunda: başlık, yazılanlar, en altta giriş satırı. Dönüş: satırlar
+// ve imlecin sütunu.
+func (e *TamEkran) bolmeSatirlari(w int) ([]string, int) {
+	ui := e.u.ui
+	if w < 10 || e.yuk < 4 {
+		return make([]string, e.yuk), 0
+	}
+	ust, sag := e.ust, bolmeGecisi()
+	if e.bolmeOdak {
+		ust, sag = e.ustOdak, strings.Replace(sag, "→", "←", 1)+": sohbet"
+	}
+	if e.bolme.yukarida() {
+		sag = "Esc: en alta"
+	}
+	baslik := " " + iki(ui.Kalin("Komutlar"), sag, w-2) + " "
+	satirlar := append(make([]string, 0, e.yuk), ust+strings.ReplaceAll(baslik, "\x1b[0m", "\x1b[0m"+ust))
+	satirlar = append(satirlar, e.bolme.gorunen(w, e.yuk-2)...)
+	girdi, imlec := e.bolme.girdiSatiri(w)
+	return append(satirlar, girdi), imlec
+}
+
+// odakla: tuşlar hangi bölmeye gitsin.
+func (e *TamEkran) odakla(komutlar bool) { e.bolmeOdak = komutlar }
+
+// olustur: sohbet (e.gen × e.yuk).
 func (e *TamEkran) olustur() []string {
 	g, y := e.gen, e.yuk
 	satirlar := make([]string, y)
@@ -227,7 +287,11 @@ func (e *TamEkran) baslik(g int, kanalDa bool) string {
 		sag = u.ui.Soluk(fmt.Sprintf("%d kişi çevrimiçi", len(u.kimler)))
 	}
 	s := " " + iki(sol, sag, g-2) + " "
-	return e.ust + strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+e.ust) + strings.Repeat(" ", max(0, g-gorunur(s)))
+	ust := e.ust
+	if e.bolme != nil && !e.bolmeOdak {
+		ust = e.ustOdak
+	}
+	return ust + strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+ust) + strings.Repeat(" ", max(0, g-gorunur(s)))
 }
 
 func sunucuAdi(adres string) string {
@@ -503,7 +567,7 @@ func (e *TamEkran) girdiSatiri(g int) (string, int) {
 		}
 		switch {
 		case r == '\n':
-			b.WriteString(ui.Soluk("↵"))
+			b.WriteString(ui.Soluk(satirIsareti))
 		case r < 32:
 			b.WriteString("^" + string(r+64))
 		default:
@@ -614,6 +678,10 @@ func (e *TamEkran) soruyuKapat() *ekranSorusu {
 // ---------------------------------------------------------------- tuşlar
 
 func (e *TamEkran) harf(r rune) {
+	if e.bolmeOdak {
+		e.bolme.a.harf(r)
+		return
+	}
 	e.girdi, e.imlec = ekle(e.girdi, e.imlec, []rune{r})
 	e.yaziyor()
 }
@@ -625,6 +693,10 @@ func (e *TamEkran) yaziyor() {
 }
 
 func (e *TamEkran) yapistir(s string) {
+	if e.bolmeOdak {
+		e.bolme.a.yapistirildi(s)
+		return
+	}
 	s = strings.TrimRight(s, "\n")
 	u := e.u
 	// Terminale dosya sürüklendi (yalnızca var olan dosyaların yolları): paylaşılsın mı?
@@ -632,7 +704,7 @@ func (e *TamEkran) yapistir(s string) {
 		if yollar := yollariAyir(s); len(yollar) > 0 && hepsiDosyaMi(yollar) {
 			ne := fmt.Sprintf("%d dosya", len(yollar))
 			if len(yollar) == 1 {
-				ne = kisalt(yolAc(yollar[0])[strings.LastIndex(yolAc(yollar[0]), "/")+1:], 40)
+				ne = kisalt(yolunAdi(yollar[0]), 40)
 			}
 			e.Sor(fmt.Sprintf("%s #%s kanalında paylaşılsın mı? (Enter: evet · Esc: hayır)", ne, u.kanalAdi(u.aktifKanal)), true, func(c string) {
 				if evetMi(c) {
@@ -720,6 +792,22 @@ func (e *TamEkran) kaydirmaYap(n int) {
 func (e *TamEkran) tus(ad string) {
 	u := e.u
 	sayfa := max(1, e.yuk-6)
+	if e.bolme != nil {
+		switch ad {
+		case "alt+sol", "alt+sag":
+			e.odakla(ad == "alt+sag")
+			return
+		case "f6":
+			e.odakla(!e.bolmeOdak)
+			return
+		case "ctrl+c", "alt+m", "alt+d": // iki bölmede de aynı
+		default:
+			if e.bolmeOdak {
+				e.bolme.tus(ad, sayfa)
+				return
+			}
+		}
+	}
 	switch ad {
 	case "enter":
 		e.gonder()

@@ -1,3 +1,5 @@
+//go:build linux
+
 package ekran
 
 // Wayland'de ekran yakalama: masaüstü portalı (org.freedesktop.portal.ScreenCast, D-Bus) kullanıcıya

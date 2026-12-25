@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -54,7 +52,7 @@ func init() {
 		{[]string{"seviye"}, "<kişi> [paylaşım] <0-100>", "birinin sesi (yalnızca sende)", (*Uygulama).kSeviye, "Sesli kanal"},
 		{[]string{"sustur"}, "<kişi> [paylaşım]", "birini yalnızca kendin için sustur / aç", (*Uygulama).kSustur, "Sesli kanal"},
 		{[]string{"paylaş", "p"}, "[ekran [no] | ses [aygıt|uygulamalar] | gizle | göster | dur [ekran|ses]]", "ekranını ve/veya bilgisayarının sesini paylaş", (*Uygulama).kPaylas, "Sesli kanal"},
-		{[]string{"ekranlar"}, "", "paylaşılabilecek monitörler (X11)", (*Uygulama).kEkranlar, "Sesli kanal"},
+		{[]string{"ekranlar"}, "", "paylaşılabilecek monitörler", (*Uygulama).kEkranlar, "Sesli kanal"},
 
 		{[]string{"kişiler", "u"}, "", "çevrimiçi ve çevrimdışı kişiler", (*Uygulama).kKisiler, "Kişiler ve sunucu"},
 		{[]string{"kabul"}, "<ad>", "kapıyı çalanı içeri al", func(u *Uygulama, a string) { u.kKarar(a, true) }, "Kişiler ve sunucu"},
@@ -138,7 +136,7 @@ func (u *Uygulama) satirGeldi(s string) {
 	u.yaziGonder(s)
 }
 
-// konsolSatiri: komut bölmesinden (tmux'un sağ bölmesi) gelen satır: her zaman komut ("/" yazmak şart
+// konsolSatiri: komut bölmesinden gelen satır: her zaman komut ("/" yazmak şart
 // değil). Yalnızca dosya yolları yapıştırıldıysa (sürükle-bırak) açık kanalda paylaşılsın mı diye sorar.
 func (u *Uygulama) konsolSatiri(s string) {
 	s = strings.TrimSpace(s)
@@ -187,20 +185,6 @@ func (u *Uygulama) sohbetMesaji(s string) bool {
 		return false
 	}
 	return u.yaziGonder(s)
-}
-
-func hepsiDosyaMi(yollar []string) bool {
-	for _, y := range yollar {
-		y = yolAc(y)
-		if !strings.HasPrefix(y, "/") {
-			return false
-		}
-		b, err := os.Stat(y)
-		if err != nil || !b.Mode().IsRegular() {
-			return false
-		}
-	}
-	return true
 }
 
 func evetMi(s string) bool {
@@ -383,7 +367,7 @@ func (u *Uygulama) kKanallar(string) {
 		}
 		s := "  #" + k.Ad
 		if k.ID == u.aktifKanal {
-			s = u.ui.Kalin(s + " ◂")
+			s = u.ui.Kalin(s + " ◄")
 		}
 		if n := u.okunmamis[k.ID]; n > 0 {
 			s += u.ui.Sari(fmt.Sprintf(" (%d yeni)", n))
@@ -400,7 +384,7 @@ func (u *Uygulama) kKanallar(string) {
 			s += u.ui.Soluk(fmt.Sprintf(" %d/%d", len(k.Kisiler), u.sunucuMax))
 		}
 		if k.ID == u.sesKanal {
-			s = u.ui.Yesil(s + " ◂")
+			s = u.ui.Yesil(s + " ◄")
 		}
 		u.ui.Yaz(s)
 		for _, p := range k.Kisiler {
@@ -758,8 +742,8 @@ func (u *Uygulama) kEkranlar(string) {
 	switch ekran.Oturum() {
 	case "wayland":
 		u.ui.Yaz("Wayland: paylaşılacak ekranı (ya da pencereyi) masaüstünün seçim penceresi sorar; seçim hatırlanır." + u.ui.Soluk(" (başka bir ekran seçmek için: /ayar ekran-seçimi sıfırla)"))
-	case "x11":
-		ml, err := ekran.X11Monitorler()
+	case "x11", "windows":
+		ml, err := ekran.Monitorler()
 		if err != nil {
 			u.durum("Monitörler okunamadı: "+err.Error(), true)
 			return
@@ -947,8 +931,8 @@ func (u *Uygulama) kAyar(arg string) {
 			esik = fmt.Sprintf("%%%d (%.0f dBFS)", s.Esik, esikDb(s.Esik))
 		}
 		satirlar := [][2]string{
-			{"mik", firstNonEmpty(s.Mik, "varsayılan")},
-			{"hoparlör", firstNonEmpty(s.Hoparlor, "varsayılan")},
+			{"mik", firstNonEmpty(ses.AygitAdi(s.Mik), "varsayılan")},
+			{"hoparlör", firstNonEmpty(ses.AygitAdi(s.Hoparlor), "varsayılan")},
 			{"seviye", fmt.Sprintf("%%%d (mikrofonun gönderilen seviyesi, 0-200)", s.MikSeviye)},
 			{"eşik", esik + " (konuşma eşiği: altında ses gitmez)"},
 			{"kalite", fmt.Sprintf("%d kbps (mikrofon: 48, 96, 128)", s.Kalite)},
@@ -958,7 +942,7 @@ func (u *Uygulama) kAyar(arg string) {
 			{"sesler", acikKapali(s.Sesler) + " (giriş/çıkış sesleri)"},
 			{"yankı", acikKapali(s.YankiEngel) + " (yankı engelleme: hoparlörle konuşuyorsan aç; kulaklıkta gerekmez)"},
 			{"kare", fmt.Sprintf("%d (ekran paylaşımının kare hızı: 15, 30, 60)", s.Kare)},
-			{"paylaşım-aygıt", firstNonEmpty(s.YayinAygit, "uygulamaların sesi (Diszort hariç)")},
+			{"paylaşım-aygıt", firstNonEmpty(ses.AygitAdi(s.YayinAygit), "uygulamaların sesi (Diszort hariç)")},
 			{"güncelleme", acikKapali(!u.ayar.OtoGuncellemeKapali) + " (açılışta yeni sürüm varsa kendiliğinden güncellenir)"},
 		}
 		u.ui.Yaz(u.ui.Kalin("Ayarlar") + u.ui.Soluk(" · değiştirmek: /ayar <ad> <değer> · "+u.ayar.yol))
@@ -1167,7 +1151,7 @@ func (u *Uygulama) kAygitlar(string) {
 			}
 			s := fmt.Sprintf("  %d. %s", i+1, a.Aciklama)
 			if a.Ad == secili {
-				s = u.ui.Kalin(s + " ◂")
+				s = u.ui.Kalin(s + " ◄")
 			}
 			u.ui.Yaz(s + u.ui.Soluk(ek))
 		}
@@ -1200,7 +1184,7 @@ func (u *Uygulama) denemeIstemi() string {
 	o := md.Olcum
 	seviye := math.Max(0, math.Min(1, (o.CikisDb+60)/50))
 	dolu := int(math.Round(seviye * 10))
-	cubuk := strings.Repeat("▮", dolu) + strings.Repeat("▯", 10-dolu)
+	cubuk := strings.Repeat("█", dolu) + strings.Repeat("░", 10-dolu)
 	esik := ""
 	if u.ayar.Ses.Esik > 0 {
 		if o.Acik {
@@ -1214,13 +1198,14 @@ func (u *Uygulama) denemeIstemi() string {
 
 // ---------------------------------------------------------------- Tab tamamlama
 
-// konsolTamamlayicisi: komut bölmesinde baştaki "/" yazılmaz.
-func konsolTamamlayicisi(u *Uygulama) func(string) (string, []string) {
+// konsolTamamlayicisi: komut bölmesinde baştaki "/" yazılmaz (tamamla: u.tamamla; olay döngüsündeyken
+// u.tamamlaIc).
+func konsolTamamlayicisi(tamamla func(string) (string, []string)) func(string) (string, []string) {
 	return func(girdi string) (string, []string) {
 		if strings.HasPrefix(girdi, "/") {
-			return u.tamamla(girdi)
+			return tamamla(girdi)
 		}
-		y, adaylar := u.tamamla("/" + girdi)
+		y, adaylar := tamamla("/" + girdi)
 		for i := range adaylar {
 			adaylar[i] = strings.TrimPrefix(adaylar[i], "/")
 		}
@@ -1385,75 +1370,6 @@ func (u *Uygulama) tamamlaIc(girdi string) (string, []string) {
 		return yolTamamla(girdi, arg)
 	}
 	return girdi, nil
-}
-
-var yolKacisi = strings.NewReplacer(`\`, `\\`, " ", `\ `, "'", `\'`, `"`, `\"`)
-
-// yolTamamla: yazılan yolların sonuncusu (yollariAyir'ın okuduğu gibi: boşluk ve tırnak kaçışlı).
-func yolTamamla(girdi, yollar string) (string, []string) {
-	// Son yolun başı: tırnak dışındaki, kaçışsız son boşluktan sonrası.
-	bas0, tirnak := 0, ""
-	for i := 0; i < len(yollar); i++ {
-		switch h := yollar[i : i+1]; {
-		case h == `\` && tirnak != "'":
-			i++
-		case h == tirnak:
-			tirnak = ""
-		case tirnak == "" && (h == "'" || h == `"`):
-			tirnak = h
-		case tirnak == "" && h == " ":
-			bas0 = i + 1
-		}
-	}
-	yaz := yolKacisi.Replace
-	if tirnak != "" {
-		yaz = func(s string) string { return s }
-	}
-	son := yollar[bas0:]
-	acik := son
-	if l := yollariAyir(son); len(l) > 0 {
-		acik = l[0]
-	}
-	if strings.HasPrefix(acik, "~/") {
-		if ev, err := os.UserHomeDir(); err == nil {
-			acik = ev + acik[1:]
-		}
-	}
-	klasor, bas := filepath.Split(acik)
-	if klasor == "" {
-		klasor = "."
-	}
-	girdiler, err := os.ReadDir(klasor)
-	if err != nil {
-		return girdi, nil
-	}
-	var adaylar []string
-	for _, g := range girdiler {
-		ad := g.Name()
-		if strings.HasPrefix(ad, ".") && !strings.HasPrefix(bas, ".") {
-			continue
-		}
-		if !strings.HasPrefix(ad, bas) {
-			continue
-		}
-		if g.IsDir() {
-			ad += "/"
-		}
-		adaylar = append(adaylar, ad)
-	}
-	if len(adaylar) == 0 {
-		return girdi, nil
-	}
-	sort.Strings(adaylar)
-	onEk := girdi[:len(girdi)-len(son)] + son[:strings.LastIndex(son, "/")+1]
-	if len(adaylar) == 1 {
-		ek := ""
-		if !strings.HasSuffix(adaylar[0], "/") {
-			ek = tirnak + " "
-		}
-		return onEk + yaz(adaylar[0]) + ek, nil
-	}
-	return onEk + yaz(ortakBas(adaylar, false)), adaylar
 }
 
 // durumJSON: makinece okunur durum (denemeler için): "DURUM {...}".

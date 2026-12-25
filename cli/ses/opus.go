@@ -3,8 +3,9 @@ package ses
 // Opus kodlayıcı ve çözücü (libopus, programa gömülü).
 
 /*
-#cgo CFLAGS: -I/usr/include/opus
-#cgo LDFLAGS: -Wl,-Bstatic -lopus -Wl,-Bdynamic -lm
+#cgo linux CFLAGS: -I/usr/include/opus
+#cgo linux LDFLAGS: -Wl,-Bstatic -lopus -Wl,-Bdynamic -lm
+#cgo windows LDFLAGS: -lopus -lm
 #include <opus.h>
 
 static int kod_bit_hizi(OpusEncoder *e, int v) { return opus_encoder_ctl(e, OPUS_SET_BITRATE(v)); }

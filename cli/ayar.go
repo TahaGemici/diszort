@@ -234,11 +234,10 @@ func (a *Ayar) Kaydet() error {
 		return err
 	}
 	gecici := a.yol + ".yeni"
-	if err := os.WriteFile(gecici, append(b, '\n'), 0o600); err != nil {
+	if err := gizliYaz(gecici, append(b, '\n')); err != nil {
 		return err
 	}
-	os.Chmod(gecici, 0o600)
-	return os.Rename(gecici, a.yol)
+	return adDegistir(gecici, a.yol)
 }
 
 // adresDuzelt: "chat.ornek.com" → "https://chat.ornek.com"; "#anahtar=…" korunur.

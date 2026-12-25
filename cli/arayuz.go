@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/signal"
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
@@ -40,26 +38,29 @@ type soru struct {
 }
 
 type Arayuz struct {
-	mu        sync.Mutex
-	betik     bool
-	renk      bool
-	tamRenk   bool
-	girdi     []rune
-	imlec     int
-	kaydir    int
-	gecmis    []string
-	gecmisI   int
-	taslak    []rune
-	genislik  int
-	istem     string
-	soru      *soru
-	eskiDurum *term.State
-	bitti     bool
+	mu       sync.Mutex
+	betik    bool
+	renk     bool
+	tamRenk  bool
+	girdi    []rune
+	imlec    int
+	kaydir   int
+	gecmis   []string
+	gecmisI  int
+	taslak   []rune
+	genislik int
+	istem    string
+	soru     *soru
+	geriAl   func() // terminali eski haline getirir (ham kipteyken)
+	bitti    bool
 
 	// konsol: yazılanların komut konsollarına (tmux'un sağ bölmesi) giden kopyası (ana programda).
 	konsol konsolBag
 	// uzak: bu terminalde satır arayüzü yok (tam ekran sohbet açık): çıktı yalnızca konsollara gider.
 	uzak bool
+	// cikis: yazılanlar terminale değil buraya gider; giriş satırını da oradaki çizer (sohbetle aynı
+	// penceredeki komut bölmesi, bolme.go).
+	cikis func(metin string)
 	// HemenCik: Ctrl+C satırda yazı ya da soru olsa da hemen Tus("ctrl+c") (komut bölmesi: hepsi kapanır).
 	HemenCik bool
 
@@ -87,8 +88,7 @@ func yeniArayuz(betik bool) *Arayuz {
 	a := &Arayuz{betik: betik, genislik: 80}
 	if !betik {
 		a.renk = os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
-		ct := strings.ToLower(os.Getenv("COLORTERM"))
-		a.tamRenk = ct == "truecolor" || ct == "24bit"
+		a.tamRenk = tamRenkVar(strings.ToLower(os.Getenv("COLORTERM")))
 	}
 	return a
 }
@@ -102,25 +102,20 @@ func (a *Arayuz) Baslat() error {
 		go a.betikOku()
 		return nil
 	}
-	durum, err := term.MakeRaw(int(os.Stdin.Fd()))
+	geriAl, err := hamKip(false)
 	if err != nil {
 		return err
 	}
-	a.eskiDurum = durum
+	a.geriAl = geriAl
 	a.boyutAl()
-	// Yapıştırılan metin tek parça gelsin (bracketed paste).
-	os.Stdout.WriteString("\x1b[?2004h")
-	isaret := make(chan os.Signal, 4)
-	signal.Notify(isaret, syscall.SIGWINCH)
-	go func() {
-		for range isaret {
-			a.mu.Lock()
-			a.boyutAl()
-			a.ciz()
-			a.mu.Unlock()
-		}
-	}()
-	go tuslariOku(os.Stdin, tusAlici{
+	os.Stdout.WriteString(yapistirmaAc)
+	boyutuIzle(func() {
+		a.mu.Lock()
+		a.boyutAl()
+		a.ciz()
+		a.mu.Unlock()
+	})
+	go tuslariDinle(tusAlici{
 		Tus:      a.tus,
 		Harf:     a.harf,
 		Yapistir: a.yapistirildi,
@@ -150,9 +145,9 @@ func (a *Arayuz) Bitir() {
 		return
 	}
 	a.bitti = true
-	if a.eskiDurum != nil {
-		os.Stdout.WriteString("\r\x1b[K\x1b[?2004l")
-		term.Restore(int(os.Stdin.Fd()), a.eskiDurum)
+	if a.geriAl != nil {
+		os.Stdout.WriteString("\r\x1b[K" + yapistirmaKapat)
+		a.geriAl()
 	}
 }
 
@@ -170,6 +165,10 @@ func (a *Arayuz) Yaz(metin string) {
 
 // yerelYaz: yalnızca bu terminale (ör. Tab'ın seçenekleri).
 func (a *Arayuz) yerelYaz(metin string) {
+	if a.cikis != nil {
+		a.cikis(metin)
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.betik {
@@ -244,25 +243,36 @@ func runeGenislik(r rune) int {
 
 // ciz: giriş satırını yeniden çiz (kilit altında).
 func (a *Arayuz) ciz() {
-	if a.betik || a.bitti || a.uzak {
+	if a.betik || a.bitti || a.uzak || a.cikis != nil {
 		return
 	}
+	satir, sutun := a.girdiSatiri(a.genislik)
+	satir = "\r\x1b[K" + satir + "\r"
+	if sutun > 0 {
+		satir += fmt.Sprintf("\x1b[%dC", sutun)
+	}
+	os.Stdout.WriteString(satir)
+}
+
+// girdiSatiri: istem (ya da soru) + yazılan; imleç görünsün diye yatay kayar; g sütuna sığar.
+// Dönüş: satır ve imlecin sütunu (kilit altında).
+func (a *Arayuz) girdiSatiri(g int) (string, int) {
 	istem := a.istem
 	if a.soru != nil {
 		istem = a.soru.metin
 	}
 	pw := gorunenGenislik(istem)
-	if pw > a.genislik-10 {
+	if pw > g-10 {
 		// Çok uzun istem: kırp.
 		istem = renksiz(istem)
-		for gorunenGenislik(istem) > a.genislik-12 {
+		for gorunenGenislik(istem) > g-12 && istem != "" {
 			_, n := utf8.DecodeLastRuneInString(istem)
 			istem = istem[:len(istem)-n]
 		}
 		istem += "… "
 		pw = gorunenGenislik(istem)
 	}
-	alan := max(5, a.genislik-pw-1)
+	alan := max(5, g-pw-1)
 	girdi := a.girdi
 	gizli := a.soru != nil && a.soru.gizli
 	// Kaydırma: imleç görünsün.
@@ -280,7 +290,6 @@ func (a *Arayuz) ciz() {
 		a.kaydir++
 	}
 	var b strings.Builder
-	b.WriteString("\r\x1b[K")
 	b.WriteString(istem)
 	w, imlecW := 0, 0
 	for i := a.kaydir; i < len(girdi); i++ {
@@ -296,7 +305,7 @@ func (a *Arayuz) ciz() {
 		case gizli:
 			b.WriteRune('•')
 		case r == '\n':
-			b.WriteString("\x1b[2m↵\x1b[22m")
+			b.WriteString(solukKodu + satirIsareti + "\x1b[0m")
 		case r < 32:
 			b.WriteString("^" + string(rune(r+64)))
 		default:
@@ -310,11 +319,7 @@ func (a *Arayuz) ciz() {
 			imlecW = 0
 		}
 	}
-	b.WriteString("\r")
-	if pw+imlecW > 0 {
-		fmt.Fprintf(&b, "\x1b[%dC", pw+imlecW)
-	}
-	os.Stdout.WriteString(b.String())
+	return b.String(), pw + imlecW
 }
 
 // ---------------------------------------------------------------- renkler
@@ -373,7 +378,7 @@ func (a *Arayuz) sar(kod, s string) string {
 	return kod + s + "\x1b[0m"
 }
 
-func (a *Arayuz) Soluk(s string) string   { return a.sar("\x1b[2m", s) }
+func (a *Arayuz) Soluk(s string) string   { return a.sar(solukKodu, s) }
 func (a *Arayuz) Kalin(s string) string   { return a.sar("\x1b[1m", s) }
 func (a *Arayuz) Kirmizi(s string) string { return a.sar("\x1b[31m", s) }
 func (a *Arayuz) Yesil(s string) string   { return a.sar("\x1b[32m", s) }

@@ -1,20 +1,16 @@
-// Package ekran: ekran paylaşımı — yakalama (X11 doğrudan; Wayland'de masaüstü portalı ve PipeWire),
-// ölçekleme ve VP8 kodlama. Kodlanmış kareler geri çağrıyla verilir (WebRTC bu paketin dışında).
-// Kimse izlemiyorken (ya da ekran gizliyken) kodlama durur (X11'de yakalama da; Wayland'de masaüstü
-// kareleri PipeWire'dan göndermeyi sürdürür, yalnızca son kare kopyalanıp tutulur).
+// Package ekran: ekran paylaşımı — yakalama (X11 doğrudan; Wayland'de masaüstü portalı ve PipeWire;
+// Windows'ta DXGI ya da GDI), ölçekleme ve VP8 kodlama. Kodlanmış kareler geri çağrıyla verilir (WebRTC
+// bu paketin dışında). Kimse izlemiyorken (ya da ekran gizliyken) kodlama durur (yakalama da; Wayland'de
+// masaüstü kareleri PipeWire'dan göndermeyi sürdürür, yalnızca son kare kopyalanıp tutulur).
 package ekran
 
 import (
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // kaynak: bir yakalama yolu.
@@ -29,7 +25,7 @@ type kaynak interface {
 
 // Secim: ne paylaşılacak.
 type Secim struct {
-	Monitor       int // X11: monitör numarası (0 = birincil, -1 = bütün ekran)
+	Monitor       int // X11, Windows: monitör numarası (0 = birincil, -1 = bütün ekran)
 	Kare          int // kare/sn
 	EnCokG        int // kodlanan en büyük boy (0 = 1920×1080)
 	EnCokY        int
@@ -59,15 +55,39 @@ type Paylasim struct {
 	IzleyenVar func() bool
 }
 
-// Oturum: masaüstünün türü.
-func Oturum() string {
-	if os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland") {
-		return "wayland"
+// Monitor: bir ekran.
+type Monitor struct {
+	No          int
+	Ad          string
+	X, Y, G, Y_ int
+	Birincil    bool
+}
+
+func (m Monitor) String() string {
+	b := ""
+	if m.Birincil {
+		b = " (birincil)"
 	}
-	if X11Var() {
-		return "x11"
+	return fmt.Sprintf("%d. %s %d×%d%s", m.No, m.Ad, m.G, m.Y_, b)
+}
+
+// monitorSec: no: monitör numarası (0 = birincil).
+func monitorSec(l []Monitor, no int) (Monitor, error) {
+	if len(l) == 0 {
+		return Monitor{}, errors.New("monitör bulunamadı")
 	}
-	return ""
+	if no > len(l) {
+		return Monitor{}, fmt.Errorf("%d numaralı monitör yok (%d monitör var)", no, len(l))
+	}
+	if no > 0 {
+		return l[no-1], nil
+	}
+	for _, m := range l {
+		if m.Birincil {
+			return m, nil
+		}
+	}
+	return l[0], nil
 }
 
 // Baslat: yakalamayı aç (Wayland'de portalın seçim penceresi açılabilir: kullanıcı ekranı seçer).
@@ -78,21 +98,7 @@ func Baslat(s Secim) (*Paylasim, error) {
 	if s.EnCokG <= 0 || s.EnCokY <= 0 {
 		s.EnCokG, s.EnCokY = 1920, 1080
 	}
-	var k kaynak
-	var err error
-	belirtec := ""
-	switch Oturum() {
-	case "wayland":
-		var w *wayland
-		w, err = waylandAc(s)
-		if err == nil {
-			k, belirtec = w, w.belirtec
-		}
-	case "x11":
-		k, err = x11Ac(s.Monitor)
-	default:
-		err = errors.New("masaüstü bulunamadı (ne Wayland ne X11): ekran paylaşımı ancak masaüstü oturumunda olur")
-	}
+	k, belirtec, err := kaynakAc(s)
 	if err != nil {
 		return nil, err
 	}
@@ -227,5 +233,3 @@ func (p *Paylasim) dongu() {
 }
 
 var errKareYok = errors.New("henüz kare yok")
-
-func closeFd(fd int) { unix.Close(fd) }

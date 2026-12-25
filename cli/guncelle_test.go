@@ -50,7 +50,7 @@ func TestGuncelleme(t *testing.T) {
 	if b, _ := os.ReadFile(program); string(b) != string(yeniIcerik) {
 		t.Fatalf("dosya değişmedi: %q", b)
 	}
-	if fi, _ := os.Stat(program); fi.Mode().Perm()&0o100 == 0 {
+	if fi, _ := os.Stat(program); !windowsMu && fi.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("çalıştırılabilir değil: %v", fi.Mode())
 	}
 	// Özet tutmazsa: eski dosya kalır, geçici dosya silinir.

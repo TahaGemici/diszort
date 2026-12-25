@@ -1,0 +1,150 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/term"
+)
+
+// Terminal, Windows konsolu (Windows Terminal, conhost): çıktı kaçış dizileriyle (Windows 10+), girdi
+// tuş olaylarıyla (wintus.go). Yapıştırma bildirilmesi istenmez: konsol metni tuş gibi verir.
+
+const (
+	yapistirmaAc    = ""
+	yapistirmaKapat = ""
+
+	solukKodu    = "\x1b[90m" // conhost soluk (2) yazıyı bilmez: gri
+	satirIsareti = "¶"        // Consolas'ta ↵ yok
+	tamamIsareti = "√"        // ✓ de
+)
+
+// tamRenkVar: Windows 10'un konsolu 24 bit renk bilir (COLORTERM vermez).
+func tamRenkVar(string) bool { return true }
+
+var (
+	procReadConsoleInput = kernel32.NewProc("ReadConsoleInputW")
+	procSetConsoleTitle  = kernel32.NewProc("SetConsoleTitleW")
+	procGetConsoleTitle  = kernel32.NewProc("GetConsoleTitleW")
+)
+
+// hamKip: tuşlar tek tek, yankısız gelsin (Ctrl+C de tuştur); tamEkran: satır sonunda alta geçilmesin
+// (düzen bozulmasın), pencerenin adı Diszort olsun. Dönen işlev konsolu eski haline getirir.
+func hamKip(tamEkran bool) (func(), error) {
+	gir, cik := windows.Handle(os.Stdin.Fd()), windows.Handle(os.Stdout.Fd())
+	var eskiGir, eskiCik uint32
+	if err := errors.Join(windows.GetConsoleMode(gir, &eskiGir), windows.GetConsoleMode(cik, &eskiCik)); err != nil {
+		return nil, err
+	}
+	yeniCik := eskiCik | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
+	if tamEkran {
+		yeniCik &^= windows.ENABLE_WRAP_AT_EOL_OUTPUT
+	}
+	if windows.SetConsoleMode(cik, yeniCik) != nil {
+		return nil, errors.New("bu konsol eski kipte (renkleri ve imleci bilmiyor): Windows 10 ya da sonrası gerekir; pencerenin Özellikler'inde \"eski konsolu kullan\" seçiliyse kaldır ya da Windows Terminal'de aç")
+	}
+	yeniGir := eskiGir &^ (windows.ENABLE_ECHO_INPUT | windows.ENABLE_LINE_INPUT | windows.ENABLE_PROCESSED_INPUT |
+		windows.ENABLE_MOUSE_INPUT | windows.ENABLE_WINDOW_INPUT | windows.ENABLE_VIRTUAL_TERMINAL_INPUT)
+	if err := windows.SetConsoleMode(gir, yeniGir); err != nil {
+		windows.SetConsoleMode(cik, eskiCik)
+		return nil, err
+	}
+	eskiAd := make([]uint16, 1024)
+	if tamEkran {
+		procGetConsoleTitle.Call(uintptr(unsafe.Pointer(&eskiAd[0])), uintptr(len(eskiAd)))
+		if ad, err := windows.UTF16PtrFromString("Diszort"); err == nil {
+			procSetConsoleTitle.Call(uintptr(unsafe.Pointer(ad)))
+		}
+	}
+	return func() {
+		windows.SetConsoleMode(gir, eskiGir)
+		windows.SetConsoleMode(cik, eskiCik)
+		if tamEkran && eskiAd[0] != 0 {
+			procSetConsoleTitle.Call(uintptr(unsafe.Pointer(&eskiAd[0])))
+		}
+	}, nil
+}
+
+// girdiKaydi: INPUT_RECORD; tuş olayıysa (tur 1) gerisi KEY_EVENT_RECORD.
+type girdiKaydi struct {
+	tur       uint16
+	_         uint16
+	basildi   int32
+	yineleme  uint16
+	kod       uint16
+	tarama    uint16
+	harf      uint16
+	degistiri uint32
+}
+
+// tuslariDinle: girdi kapanana kadar (kendi goroutine'inde çağrılır). Kısa aralıklarla gelen olaylar
+// birlikte çevrilir ki yapıştırılan metin tanınsın.
+func tuslariDinle(a tusAlici) {
+	gir := windows.Handle(os.Stdin.Fd())
+	kayitlar := make([]girdiKaydi, 1024)
+	oku := func(l []konsolTusu) ([]konsolTusu, bool) {
+		var n uint32
+		r, _, _ := procReadConsoleInput.Call(uintptr(gir), uintptr(unsafe.Pointer(&kayitlar[0])), uintptr(len(kayitlar)), uintptr(unsafe.Pointer(&n)))
+		if r == 0 {
+			return l, false
+		}
+		for _, k := range kayitlar[:n] {
+			if k.tur == 1 {
+				l = append(l, konsolTusu{Basildi: k.basildi != 0, Yineleme: k.yineleme, Kod: k.kod, Harf: k.harf, Durum: k.degistiri})
+			}
+		}
+		return l, true
+	}
+	var c konsolCevirici
+	for acik := true; acik; {
+		var olaylar []konsolTusu
+		if olaylar, acik = oku(nil); len(olaylar) == 0 {
+			continue
+		}
+		for acik && len(olaylar) < 1<<20 {
+			aralik := grupAraligi
+			if yapistirmaMi(olaylar) {
+				aralik = yapistirmaAraligi
+			}
+			if s, _ := windows.WaitForSingleObject(gir, uint32(aralik/time.Millisecond)); s != windows.WAIT_OBJECT_0 {
+				break
+			}
+			olaylar, acik = oku(olaylar)
+		}
+		c.cevir(olaylar, a)
+	}
+	if a.Bitti != nil {
+		a.Bitti()
+	}
+}
+
+// boyutuIzle: pencerenin boyutu değiştikçe f (konsol bunu yalnızca girdi olayı olarak bildirir; o da
+// her terminalde gelmez: bakılır).
+func boyutuIzle(f func()) {
+	go func() {
+		g0, y0, _ := term.GetSize(int(os.Stdout.Fd()))
+		for range time.Tick(200 * time.Millisecond) {
+			if g, y, err := term.GetSize(int(os.Stdout.Fd())); err == nil && (g != g0 || y != y0) {
+				g0, y0 = g, y
+				f()
+			}
+		}
+	}()
+}
+
+// kapanisiIzle: pencere kapatılınca, oturum kapanınca (SIGTERM: Go kapanış olaylarını böyle verir) ya da
+// Ctrl+Break'te f. Pencere kapanırken Windows en çok 5 sn bekler.
+func kapanisiIzle(f func()) {
+	isaret := make(chan os.Signal, 4)
+	signal.Notify(isaret, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		for range isaret {
+			f()
+		}
+	}()
+}

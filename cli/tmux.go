@@ -1,9 +1,10 @@
+//go:build linux
+
 package main
 
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,10 +12,11 @@ import (
 	"syscall"
 )
 
-// Başlatıcı: kullanıcının açtığı ./diszort sohbeti (solda) ve komut konsolunu (sağda) tmux'ta yan yana
-// açar. Diszort'un kendi tmux sunucusu kullanılır (-L diszort, kendi ayarlarıyla): kullanıcının tmux'u
-// ve ayarları etkilenmez. Bölmeler arası Alt+←/→; pencere kapanınca (tmux'tan ayrılınca) Diszort da
-// kapanır. Kullanıcı zaten tmux'un içindeyse onun penceresi yan yana bölünür.
+// Başlatıcı, Linux: kullanıcının açtığı ./diszort sohbeti (solda) ve komut konsolunu (sağda) tmux'ta
+// yan yana açar. Diszort'un kendi tmux sunucusu kullanılır (-L diszort, kendi ayarlarıyla):
+// kullanıcının tmux'u ve ayarları etkilenmez. Bölmeler arası Alt+←/→; pencere kapanınca (tmux'tan
+// ayrılınca) Diszort da kapanır. Kullanıcı zaten tmux'un içindeyse onun penceresi yan yana bölünür.
+// Windows'ta tmux yoktur: iki bölmeyi de Diszort çizer (bolme.go; Linux'ta DISZORT_BOLME=tek ile).
 //
 // Bölmelerdeki programlar ortamdan ne olduklarını bilir: DISZORT_BOLME=sohbet|komut, DISZORT_TMUX=
 // ozel (Diszort'un tmux'u) | kullanici (kullanıcının tmux'u; DISZORT_KONSOL_BOLMESI: konsolun bölmesi).
@@ -31,9 +33,22 @@ var errTmuxYok = errors.New(`tmux bulunamadı. Diszort sohbeti ve komutları tmu
 // bolmede: bu süreç tmux'taki sohbet bölmesi mi.
 func bolmede() bool { return os.Getenv("DISZORT_BOLME") == "sohbet" }
 
+// tekPencere: sohbet ve komutlar tmux'suz, bu programın çizdiği iki bölmede.
+func tekPencere() bool { return os.Getenv("DISZORT_BOLME") == "tek" }
+
+// pencereKapanacak: program bitince pencere de kapanır (hata görünmez kalmasın).
+func pencereKapanacak() bool { return bolmede() }
+
 // baslat: tmux yoksa hata; Diszort zaten açıksa ona bağlanır; değilse (açılışta yeni sürüm varsa
 // önce güncellenip yeniden başlar) iki bölmeyi açar. Başarıda geri dönmez (tmux'a geçilir).
 func baslat(argv []string, ayarDosyasi string) error {
+	arg, err := adresArgumanlari(argv)
+	if err != nil {
+		return err
+	}
+	if tekPencere() {
+		return tekBaslat(ayarDosyasi)
+	}
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		return errTmuxYok
@@ -44,16 +59,6 @@ func baslat(argv []string, ayarDosyasi string) error {
 	}
 	if g, err := filepath.EvalSymlinks(program); err == nil {
 		program = g
-	}
-	var arg []string
-	for _, a := range argv {
-		if strings.HasPrefix(a, "-") {
-			return fmt.Errorf("bilinmeyen seçenek: %s (./diszort --yardim)", a)
-		}
-		if _, _, ok := adresDuzelt(a); !ok {
-			return errors.New("geçersiz sunucu adresi: " + a)
-		}
-		arg = append(arg, a)
 	}
 	oturum := tmuxOturumu(ayarDosyasi)
 	// Zaten açık mı (aynı klasördeki program)? Diszort'un tmux'undaysa ona bağlan.
@@ -124,20 +129,12 @@ func tmuxKomutu(tmux string, k ...string) *exec.Cmd {
 	return exec.Command(tmux, tmuxArgumanlari(k...)...)
 }
 
-// acikMi: aynı ayar dosyasıyla açık bir Diszort var mı (komut konsolunun soketine bağlanılabiliyor mu).
-func acikMi(ayarDosyasi string) bool {
-	c, err := net.DialUnix("unix", nil, konsolAdresi(konsolAdi(ayarDosyasi)))
-	if err != nil {
-		return false
-	}
-	defer c.Close()
-	uid, err := karsiKullanici(c)
-	return err == nil && uid == os.Getuid()
-}
-
-// tmuxKapat: sohbet bitince: Diszort'un tmux'undaysa oturum (iki bölme de) kapanır; kullanıcının
+// bolmeleriKapat: sohbet bitince: Diszort'un tmux'undaysa oturum (iki bölme de) kapanır; kullanıcının
 // tmux'undaysa yalnızca komut konsolunun bölmesi (sohbetin bölmesinde kullanıcının kabuğu kalır).
-func tmuxKapat(ayarDosyasi string) {
+func bolmeleriKapat(ayarDosyasi string) {
+	if !bolmede() {
+		return
+	}
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		return

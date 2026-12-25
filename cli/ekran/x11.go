@@ -1,3 +1,5 @@
+//go:build linux
+
 package ekran
 
 import (
@@ -18,22 +20,6 @@ import (
 // X11'de ekran yakalama: X sunucusuyla doğrudan (saf Go, kitaplık yok). Görüntü paylaşımlı bellekten
 // (MIT-SHM) okunur; yoksa soket üzerinden (yavaş). Fare imleci XFixes'ten alınıp kareye çizilir.
 // Monitörler RandR'dan: varsayılan birincil monitör.
-
-// Monitor: bir ekran.
-type Monitor struct {
-	No          int
-	Ad          string
-	X, Y, G, Y_ int
-	Birincil    bool
-}
-
-func (m Monitor) String() string {
-	b := ""
-	if m.Birincil {
-		b = " (birincil)"
-	}
-	return fmt.Sprintf("%d. %s %d×%d%s", m.No, m.Ad, m.G, m.Y_, b)
-}
 
 type x11 struct {
 	c      *xgb.Conn
@@ -73,8 +59,8 @@ func x11Monitorler(c *xgb.Conn, kok xproto.Window, ekran *xproto.ScreenInfo) []M
 	return liste
 }
 
-// X11Monitorler: paylaşılabilecek monitörler.
-func X11Monitorler() ([]Monitor, error) {
+// Monitorler: paylaşılabilecek monitörler (X11; Wayland'de portal sorar).
+func Monitorler() ([]Monitor, error) {
 	c, err := xgb.NewConn()
 	if err != nil {
 		return nil, err
@@ -104,23 +90,11 @@ func x11Ac(no int) (*x11, error) {
 	}
 	x := &x11{c: c, kok: ekran.Root}
 	monitorler := x11Monitorler(c, ekran.Root, ekran)
-	switch {
-	case no < 0:
-		x.m = Monitor{No: 0, Ad: "Bütün ekran", G: int(ekran.WidthInPixels), Y_: int(ekran.HeightInPixels)}
-	case no == 0:
-		x.m = monitorler[0]
-		for _, m := range monitorler {
-			if m.Birincil {
-				x.m = m
-				break
-			}
-		}
-	default:
-		if no > len(monitorler) {
-			c.Close()
-			return nil, fmt.Errorf("%d numaralı monitör yok (%d monitör var)", no, len(monitorler))
-		}
-		x.m = monitorler[no-1]
+	if no < 0 {
+		x.m = Monitor{Ad: "Bütün ekran", G: int(ekran.WidthInPixels), Y_: int(ekran.HeightInPixels)}
+	} else if x.m, err = monitorSec(monitorler, no); err != nil {
+		c.Close()
+		return nil, err
 	}
 	if x.m.G <= 0 || x.m.Y_ <= 0 {
 		c.Close()

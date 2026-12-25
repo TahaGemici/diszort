@@ -340,51 +340,6 @@ func (u *Uygulama) dosyalariPaylas(yollar []string) {
 	}
 }
 
-// yolAc: yollariAyir'dan çıkan yolun file:// ve ~/ başlangıcını açar.
-func yolAc(s string) string {
-	if strings.HasPrefix(s, "file://") {
-		s = urlAc(strings.TrimPrefix(s, "file://"))
-	}
-	if strings.HasPrefix(s, "~/") {
-		if ev, err := os.UserHomeDir(); err == nil {
-			s = filepath.Join(ev, s[2:])
-		}
-	}
-	return s
-}
-
-// yollariAyir: "/dosya a.txt 'b c.pdf' d\ e.png" → yollar.
-func yollariAyir(s string) []string {
-	var yollar []string
-	var b strings.Builder
-	tirnak := rune(0)
-	kacis := false
-	for _, r := range s {
-		switch {
-		case kacis:
-			b.WriteRune(r)
-			kacis = false
-		case r == '\\' && tirnak != '\'':
-			kacis = true
-		case tirnak != 0 && r == tirnak:
-			tirnak = 0
-		case tirnak == 0 && (r == '\'' || r == '"'):
-			tirnak = r
-		case tirnak == 0 && (r == ' ' || r == '\t' || r == '\n'):
-			if b.Len() > 0 {
-				yollar = append(yollar, b.String())
-				b.Reset()
-			}
-		default:
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() > 0 {
-		yollar = append(yollar, b.String())
-	}
-	return yollar
-}
-
 func (u *Uygulama) paylasimiBirak(k *dosyaKaydi) {
 	d := &u.dosyalar
 	if d.paylasimlarim[k.ID] == nil {
@@ -731,45 +686,11 @@ func (u *Uygulama) gonderimiIptalEt(akt *gidenAktarim) {
 
 // ---------------------------------------------------------------- indiren
 
-// indirmeKlasoru: XDG İndirilenler klasörü (~/Downloads, ~/İndirilenler…).
-func indirmeKlasoru() string {
-	ev, _ := os.UserHomeDir()
-	if b, err := os.ReadFile(filepath.Join(ev, ".config", "user-dirs.dirs")); err == nil {
-		for _, s := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(s, "XDG_DOWNLOAD_DIR=") {
-				d := strings.Trim(strings.TrimPrefix(s, "XDG_DOWNLOAD_DIR="), `"`)
-				d = strings.ReplaceAll(d, "$HOME", ev)
-				if bilgi, err := os.Stat(d); err == nil && bilgi.IsDir() {
-					return d
-				}
-			}
-		}
-	}
-	for _, d := range []string{filepath.Join(ev, "Downloads"), filepath.Join(ev, "İndirilenler")} {
-		if bilgi, err := os.Stat(d); err == nil && bilgi.IsDir() {
-			return d
-		}
-	}
-	d := filepath.Join(ev, "Downloads")
-	if os.MkdirAll(d, 0o755) == nil {
-		return d
-	}
-	return "."
-}
-
 // bosAd: klasörde var olmayan bir yol (ad.uzantı, ad (1).uzantı, …); inerken kullanılacak ".part"lı
 // hali de yoktur. Dosya sistemine sığmayan ad (çoğunda 255 bayt; şifreli ev klasöründe 143) kısalır,
 // uzantısı kalır.
 func bosAd(klasor, ad string) (string, error) {
-	ad = strings.Map(func(r rune) rune {
-		if r == '/' || r == 0 {
-			return '_'
-		}
-		return r
-	}, ad)
-	if ad == "" || ad == "." || ad == ".." {
-		ad = "dosya"
-	}
+	ad = temizAd(ad, windowsMu)
 	uz := filepath.Ext(ad)
 	if len(uz) > 32 {
 		uz = "" // uzantı değil, noktalı uzun bir ad
@@ -1039,7 +960,10 @@ func (u *Uygulama) indirmeyiTamamla(akt *gelenAktarim) {
 				akt.hedef = y
 			}
 		}
-		err = os.Rename(yarim, akt.hedef)
+		err = adDegistir(yarim, akt.hedef)
+	}
+	if err == nil {
+		indirilenIsareti(akt.hedef)
 	}
 	if dc := akt.kanal; dc != nil {
 		akt.kanalKoy(nil)
@@ -1058,7 +982,7 @@ func (u *Uygulama) indirmeyiTamamla(akt *gelenAktarim) {
 	if sure > 0.5 {
 		hiz = " · " + boyutYaz(int64(float64(akt.bilgi.Boyut-akt.hizBaz)/sure)) + "/sn"
 	}
-	u.ui.Yaz(u.ui.Yesil("✓ İndirildi: ") + akt.hedef + u.ui.Soluk(hiz))
+	u.ui.Yaz(u.ui.Yesil(tamamIsareti+" İndirildi: ") + akt.hedef + u.ui.Soluk(hiz))
 	u.istemGuncelle()
 }
 

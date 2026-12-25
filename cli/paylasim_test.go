@@ -14,7 +14,7 @@ import (
 // Ekran açılırken (masaüstünün seçim penceresi beklenirken) paylaşım bitirilir ya da kanaldan çıkılırsa
 // sonradan seçilen ekran paylaşılmaz.
 func TestAcilanEkrandanVazgecilir(t *testing.T) {
-	deneme.Xvfb(t)
+	deneme.Ekran(t)
 	t.Setenv("PULSE_SERVER", "unix:/olmayan")
 	asil := ekranBaslat
 	defer func() { ekranBaslat = asil }()

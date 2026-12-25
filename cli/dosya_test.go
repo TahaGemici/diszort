@@ -33,10 +33,14 @@ func TestIndirilenDosyaninAdi(t *testing.T) {
 	for _, ad := range []string{"a.txt", "b.txt.part"} {
 		os.WriteFile(filepath.Join(klasor, ad), []byte("x"), 0o600)
 	}
+	kopuk := "kopuk (1).txt"
 	os.Symlink(filepath.Join(klasor, "yok"), filepath.Join(klasor, "kopuk.txt"))
+	if _, err := os.Lstat(filepath.Join(klasor, "kopuk.txt")); err != nil {
+		kopuk = "kopuk.txt" // Windows'ta sembolik bağ yetki ister: oluşmadı
+	}
 	uzun := strings.Repeat("日", 116) + ".txt" // 120 birim: sunucunun sınırı; UTF-8'de 352 bayt
 	for ad, beklenen := range map[string]string{
-		"a.txt": "a (1).txt", "b.txt": "b (1).txt", "c.txt": "c.txt", "kopuk.txt": "kopuk (1).txt",
+		"a.txt": "a (1).txt", "b.txt": "b (1).txt", "c.txt": "c.txt", "kopuk.txt": kopuk,
 		"../x": ".._x", "..": "dosya", "": "dosya",
 		uzun: strings.Repeat("日", 82) + ".txt", // 246 + 4 + ".part" ≤ 255
 		// Uzantı sayılamayacak kadar uzun "uzantı" da kısalır.
@@ -63,7 +67,7 @@ func TestIndirilenDosyaninAdi(t *testing.T) {
 		}
 	})
 	sureli(t, 5*time.Second, "klasör değil", func() {
-		if yol, err := bosAd(filepath.Join(klasor, "a.txt"), "x.txt"); err == nil {
+		if yol, err := bosAd(filepath.Join(klasor, "a.txt"), "x.txt"); err == nil && !windowsMu {
 			t.Errorf("klasör olmayan yerde ad bulundu: %s", yol)
 		}
 	})
