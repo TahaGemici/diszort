@@ -42,6 +42,7 @@ type PaylasilanDosya struct {
 	Ad    string `json:"ad"`
 	Boyut int64  `json:"boyut"`
 	Tur   string `json:"tur"`
+	Zaman int64  `json:"zaman,omitempty"` // paylaşıldığı an (ms): çok dosyada en yeniler sunulur
 }
 
 type Ayar struct {
@@ -198,7 +199,11 @@ func (a *Ayar) duzelt() {
 	if s.Kare != 15 && s.Kare != 30 && s.Kare != 60 {
 		s.Kare = 30
 	}
-	for _, k := range a.Kisiler {
+	for ad, k := range a.Kisiler {
+		if k == nil { // elle bozulmuş dosya: "ad": null
+			delete(a.Kisiler, ad)
+			continue
+		}
 		k.Seviye = min(100, max(0, k.Seviye))
 		k.YayinSeviye = min(100, max(0, k.YayinSeviye))
 	}

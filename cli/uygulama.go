@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand"
 	"net"
 	"os"
@@ -200,6 +201,8 @@ type Uygulama struct {
 	sesHedef      string
 	sesVazgecilen string // yanıtı beklenirken vazgeçilen giriş: "ses-girdi" geç gelse de girilmez
 	sesGiriliyor  bool
+	sesGirisi     int    // kaçıncı giriş denemesi (eskisinin süresi dolunca yenisi iptal olmasın)
+	girisSes      string // son girişte (yeniden bağlanırken) sunucuya bildirilen sesli kanal
 	esler         map[string]*Es
 	mikVar        bool
 	denemede      bool
@@ -211,6 +214,7 @@ type Uygulama struct {
 	dosyalar dosyaDurumu
 
 	guncelleme      *surumBilgisi
+	guncelleniyor   bool     // /güncelle sürüyor
 	bekleyenler     []func() // girmeden yazılanlar (girince yapılır)
 	bahsedilen      map[string]bool
 	yenidenBasliyor bool
@@ -701,6 +705,10 @@ func (u *Uygulama) kanallarGeldi(liste []Kanal) {
 		}
 	}
 	u.yayinDurumlariDegisti(onceki)
+	// Silinen kanalın okunmamışları: açılıp okunamaz, toplamda sonsuza dek kalırdı.
+	silinen := func(id string) bool { return u.kanalBilgi(id) == nil }
+	maps.DeleteFunc(u.okunmamis, func(id string, _ int) bool { return silinen(id) })
+	maps.DeleteFunc(u.bahsedilen, func(id string, _ bool) bool { return silinen(id) })
 	if u.aktifKanal != "" && u.kanalBilgi(u.aktifKanal) == nil {
 		u.aktifKanal = ""
 		if ilk := u.ilkKanal(); ilk != "" {
@@ -1396,6 +1404,9 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 				}
 			}
 			u.gonder(map[string]any{"type": "ses-gir", "kanal": u.sesKanal, "devam": true, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
+		} else if u.girisSes != "" {
+			// Giriş "kanala dönüyorum" demişti, yanıtı gelmeden çıkıldı: askıdaki yer bırakılsın.
+			u.gonder(map[string]any{"type": "ses-cik"})
 		}
 	}
 	u.istemGuncelle()
@@ -1464,7 +1475,10 @@ func (u *Uygulama) beyazListeGeldi(m Gelen) {
 	for _, k := range u.kimler {
 		cevrimici[k.Ad] = true
 	}
-	u.ui.Yaz(u.ui.Kalin(fmt.Sprintf("Beyaz liste %d/%d", len(kisiler), max(m.MaxKullanici, u.maxKullanici))))
+	if m.MaxKullanici > 0 {
+		u.maxKullanici = m.MaxKullanici
+	}
+	u.ui.Yaz(u.ui.Kalin(fmt.Sprintf("Beyaz liste %d/%d", len(kisiler), u.maxKullanici)))
 	for _, k := range kisiler {
 		durum := "çevrimdışı"
 		if cevrimici[k.Ad] {

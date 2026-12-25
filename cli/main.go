@@ -8,6 +8,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -295,27 +296,24 @@ func dosyayiGuncelle(s *surumBilgisi, program string, bildir func(string)) error
 	if y.StatusCode != 200 {
 		return fmt.Errorf("indirilemedi (HTTP %d)", y.StatusCode)
 	}
-	gecici := filepath.Join(filepath.Dir(program), ".diszort.yeni")
-	f, err := os.OpenFile(gecici, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	// Geçici dosya her güncellemenin kendisinin: aynı anda güncellenen iki Diszort (iki terminal) aynı
+	// dosyaya yazsa program bozulabilirdi.
+	f, err := os.CreateTemp(filepath.Dir(program), ".diszort-*.yeni")
 	if err != nil {
 		return err
 	}
+	gecici := f.Name()
+	defer os.Remove(gecici) // yerine konduysa artık yok
 	h := sha256.New()
 	_, err = io.Copy(io.MultiWriter(f, h), y.Body)
-	f.Close()
+	err = cmp.Or(err, f.Chmod(0o755), f.Close())
 	if err != nil {
-		os.Remove(gecici)
 		return err
 	}
 	if beklenen := s.Sha256[ad]; beklenen != hex.EncodeToString(h.Sum(nil)) {
-		os.Remove(gecici)
 		return errors.New("indirilen dosyanın özeti tutmuyor; güncellenmedi")
 	}
-	if err := os.Rename(gecici, program); err != nil {
-		os.Remove(gecici)
-		return err
-	}
-	return nil
+	return os.Rename(gecici, program)
 }
 
 // yenidenBaslat: güncellenen programı aynı terminalde, aynı argümanlarla yeniden başlat. Yeni süreç

@@ -12,7 +12,6 @@ import (
 
 	"github.com/TahaGemici/diszort/cli/ses"
 	"github.com/pion/webrtc/v4"
-	"github.com/pion/webrtc/v4/pkg/media"
 )
 
 // Sesli kanal: giriş/çıkış, mikrofon, sağırlık, eşler, kurtarma döngüsü, bit hızları.
@@ -53,6 +52,8 @@ func (u *Uygulama) mikUygula() {
 	u.motor.Mikrofon(acik || u.denemede, u.mikAyari())
 }
 
+var girisSuresi = 10 * time.Second // kanala girişin yanıtına tanınan süre
+
 func (u *Uygulama) sesAc(kanal string) {
 	if u.sesKanal == kanal {
 		u.durum("Zaten bu kanaldasın.", false)
@@ -66,6 +67,8 @@ func (u *Uygulama) sesAc(kanal string) {
 		return
 	}
 	u.sesGiriliyor = true
+	u.sesGirisi++
+	bu := u.sesGirisi
 	u.sesHedef = kanal
 	u.sesVazgecilen = ""
 	u.motor.Cikis(true, u.ayar.Ses.Hoparlor)
@@ -73,8 +76,8 @@ func (u *Uygulama) sesAc(kanal string) {
 	u.mikUygula()
 	u.iceTazeMi()
 	u.gonder(map[string]any{"type": "ses-gir", "kanal": kanal, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
-	u.sonra(10*time.Second, func() {
-		if u.sesGiriliyor && u.sesHedef == kanal {
+	u.sonra(girisSuresi, func() {
+		if u.sesGiriliyor && u.sesGirisi == bu {
 			u.sesGiriliyor = false
 			u.sesHedef = ""
 			if u.sesKanal == "" {
@@ -170,6 +173,7 @@ func (u *Uygulama) sesKapat(bildir bool) {
 	u.sesKanal = ""
 	u.sesHedef = ""
 	u.sesGiriliyor = false
+	u.mikVar = false // sonraki girişte mikrofon yeniden açılana kadar "mikrofon yok"
 	for ad := range u.esler {
 		u.esKapat(ad)
 	}
@@ -308,7 +312,7 @@ type izKaydi struct {
 	mu       sync.Mutex
 	mik      []*sesIzi
 	pay      []*sesIzi
-	goruntu  []*webrtc.TrackLocalStaticSample
+	goruntu  []*goruntuIzi
 	kareIste func()
 }
 
@@ -317,7 +321,7 @@ var izler izKaydi
 // izleriKaydet: bağlı eşlerin izlerini kaydet (görüntü yalnızca ekranımı izleyenlere).
 func (u *Uygulama) izleriKaydet() {
 	var mik, pay []*sesIzi
-	var goruntu []*webrtc.TrackLocalStaticSample
+	var goruntu []*goruntuIzi
 	goster := u.yayin.ekran != nil && !u.yayin.ekransiz
 	for _, es := range u.esler {
 		if es.pc == nil || !es.izlerEklendi {
@@ -361,13 +365,14 @@ func (u *Uygulama) sesMotorunuBagla() {
 	}
 }
 
-// goruntuGonder: kodlanmış bir ekran karesini izleyenlere gönder (ekran goroutine'inden).
-func goruntuGonder(kare []byte, sure time.Duration) {
+// goruntuGonder: kodlanmış bir ekran karesini izleyenlere gönder (ekran goroutine'inden). an: karenin
+// paylaşım başından beri yakalandığı an.
+func goruntuGonder(kare []byte, an time.Duration) {
 	izler.mu.Lock()
 	liste := izler.goruntu
 	izler.mu.Unlock()
 	for _, iz := range liste {
-		iz.WriteSample(media.Sample{Data: kare, Duration: sure})
+		iz.gonder(kare, an)
 	}
 }
 
@@ -429,7 +434,7 @@ func (u *Uygulama) sesSaniyelik() {
 		sonIstatistik = time.Now()
 		for _, es := range u.esler {
 			if es.pc != nil {
-				go u.esIstatistik(es)
+				go u.esIstatistik(es, es.pc)
 			}
 		}
 	}

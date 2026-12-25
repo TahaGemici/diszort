@@ -157,9 +157,11 @@ func tmuxKapat(ayarDosyasi string) {
 func tmuxOrtami() string {
 	var b strings.Builder
 	b.WriteString("env ")
-	for _, ad := range []string{"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
-		"DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "PULSE_SINK", "PULSE_SOURCE", "PIPEWIRE_REMOTE", "LANG", "LC_ALL",
-		"LC_CTYPE", "NO_COLOR", "COLORTERM", "DISZORT_AYAR", "DISZORT_GUNLUK", "HOME"} {
+	for _, ad := range []string{"DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE",
+		"XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "PULSE_COOKIE",
+		"PULSE_RUNTIME_PATH", "PIPEWIRE_REMOTE", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "COLORTERM",
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+		"DISZORT_AYAR", "DISZORT_GUNLUK", "DISZORT_INDIRME", "DISZORT_ZORLA_TURN", "HOME"} {
 		if v, ok := os.LookupEnv(ad); ok && v != "" {
 			b.WriteString(ad + "=" + kabukTirnak(v) + " ")
 		}

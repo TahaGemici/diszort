@@ -17,9 +17,11 @@ type yayinDurumu struct {
 	ses      bool
 	sesAygit string
 	ekran    *ekran.Paylasim
-	ekranAc  bool // ekran açılıyor (portalın seçim penceresi bekleniyor)
-	ekransiz bool // ekran gizli: yalnızca ses gidiyor
+	ekranAc  chan struct{} // ekran açılıyor (portalın seçim penceresi bekleniyor); kapanırsa vazgeçildi
+	ekransiz bool          // ekran gizli: yalnızca ses gidiyor
 }
+
+var ekranBaslat = ekran.Baslat // denemeler değiştirir
 
 func (y *yayinDurumu) var_() bool { return y.ses || y.ekran != nil }
 
@@ -102,7 +104,8 @@ func (u *Uygulama) paylasEkran(monitor int) {
 		u.durum("Ekranın zaten paylaşılıyor ("+u.yayin.ekran.Bilgi()+"). Bitirmek için /paylaş dur ekran.", false)
 		return
 	}
-	if u.yayin.ekranAc {
+	if u.yayin.ekranAc != nil {
+		u.durum("Ekran seçimi bekleniyor (vazgeçmek: /paylaş dur ekran).", false)
 		return
 	}
 	oturum := ekran.Oturum()
@@ -110,23 +113,26 @@ func (u *Uygulama) paylasEkran(monitor int) {
 		u.durum("Ekran paylaşılamıyor: masaüstü oturumu bulunamadı (DISPLAY ya da WAYLAND_DISPLAY yok).", true)
 		return
 	}
-	u.yayin.ekranAc = true
+	vazgec := make(chan struct{})
+	u.yayin.ekranAc = vazgec
 	if oturum == "wayland" {
 		if u.ayar.EkranIzni == "" {
 			u.durum("Masaüstünün açtığı pencereden paylaşılacak ekranı (ya da pencereyi) seç…", false)
 		}
 	}
-	secim := ekran.Secim{Monitor: monitor, Kare: u.ayar.Ses.Kare, IzinBelirteci: u.ayar.EkranIzni}
+	secim := ekran.Secim{Monitor: monitor, Kare: u.ayar.Ses.Kare, IzinBelirteci: u.ayar.EkranIzni, Vazgec: vazgec}
 	go func() {
-		p, err := ekran.Baslat(secim)
+		p, err := ekranBaslat(secim)
 		u.calistir(func() {
-			u.yayin.ekranAc = false
-			if err != nil {
-				u.durum("Ekran paylaşılamadı: "+err.Error(), true)
+			if u.yayin.ekranAc != vazgec { // bu arada vazgeçildi (paylaşım bitirildi, kanaldan çıkıldı)
+				if err == nil {
+					p.Durdur()
+				}
 				return
 			}
-			if u.sesKanal == "" || u.yayin.ekran != nil {
-				p.Durdur()
+			u.yayin.ekranAc = nil
+			if err != nil {
+				u.durum("Ekran paylaşılamadı: "+err.Error(), true)
 				return
 			}
 			if p.IzinBelirteci != "" && p.IzinBelirteci != u.ayar.EkranIzni {
@@ -151,6 +157,16 @@ func (u *Uygulama) paylasEkran(monitor int) {
 			}()
 		})
 	}()
+}
+
+// ekranVazgec: ekran açılıyorsa vazgeçilir: seçim penceresi kapanır, sonradan seçilen ekran paylaşılmaz.
+func (u *Uygulama) ekranVazgec() bool {
+	if u.yayin.ekranAc == nil {
+		return false
+	}
+	close(u.yayin.ekranAc)
+	u.yayin.ekranAc = nil
+	return true
 }
 
 // ekranBitti: yakalama kendiliğinden bitti (pencere kapandı, sistemden durduruldu, hata).
@@ -194,7 +210,7 @@ func (u *Uygulama) ekranGizle(gizli bool) {
 
 // yayinDurdur: paylaşımı bitir (bildir=false: kanaldan çıkılırken).
 func (u *Uygulama) yayinDurdur(bildir bool) {
-	vardi := u.yayin.var_()
+	vardi := u.ekranVazgec() || u.yayin.var_()
 	if u.yayin.ekran != nil {
 		u.yayin.ekran.Durdur()
 		u.yayin.ekran = nil
@@ -221,6 +237,10 @@ func (u *Uygulama) yayinDurdur(bildir bool) {
 }
 
 func (u *Uygulama) ekranDurdur() {
+	if u.ekranVazgec() {
+		u.durum("Ekran paylaşımından vazgeçildi.", false)
+		return
+	}
 	if u.yayin.ekran == nil {
 		u.durum("Ekran paylaşılmıyor.", true)
 		return
@@ -241,14 +261,18 @@ func (u *Uygulama) sesPaylasimiDurdur() {
 		u.durum("Ses paylaşılmıyor.", true)
 		return
 	}
-	if u.yayin.ekran == nil || u.yayin.ekransiz {
+	if (u.yayin.ekran == nil && u.yayin.ekranAc == nil) || u.yayin.ekransiz {
 		u.yayinDurdur(true)
 		return
 	}
 	u.motor.Paylasim(false, "")
 	u.yayin.ses = false
 	u.yayinDegisti()
-	u.durum("Ses paylaşımı bitti; ekranın paylaşılıyor.", false)
+	if u.yayin.ekran == nil {
+		u.durum("Ses paylaşımı bitti; ekran seçimi bekleniyor.", false)
+	} else {
+		u.durum("Ses paylaşımı bitti; ekranın paylaşılıyor.", false)
+	}
 }
 
 // izleGeldi: o, ekranımı izliyor mu (izlemiyorsa görüntü gönderilmez).

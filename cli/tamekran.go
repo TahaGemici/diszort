@@ -794,7 +794,7 @@ func (e *TamEkran) adTamamla() {
 		e.girdi = append(append(append([]rune(nil), e.girdi[:bas]...), yeni...), e.girdi[e.imlec:]...)
 		e.imlec = bas + len(yeni)
 	default:
-		if o := ortakBas(adaylar); len([]rune(o)) > len([]rune(soz))-1 {
+		if o := ortakBas(adaylar, true); len([]rune(o)) > len([]rune(soz))-1 {
 			yeni := []rune("@" + o)
 			e.girdi = append(append(append([]rune(nil), e.girdi[:bas]...), yeni...), e.girdi[e.imlec:]...)
 			e.imlec = bas + len(yeni)

@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TahaGemici/diszort/cli/ekran/deneme"
 	"github.com/godbus/dbus/v5"
 )
 
-// X sunucusu gerekir (EKRAN_DENE=1, DISPLAY): bütün ekranı yakalayıp VP8'e kodlar.
+// X sunucusundan (Xvfb) bütün ekranı yakalayıp VP8'e kodlar.
 func TestX11Yakala(t *testing.T) {
-	if os.Getenv("EKRAN_DENE") != "1" || !X11Var() {
-		t.Skip("EKRAN_DENE=1 ve DISPLAY ile çalışır")
+	if os.Getenv("EKRAN_DENE") != "1" { // =1: bu makinenin gerçek ekranı (DISPLAY)
+		deneme.Xvfb(t)
 	}
 	ml, err := X11Monitorler()
 	if err != nil {
@@ -43,6 +44,45 @@ func TestX11Yakala(t *testing.T) {
 	}
 	if kareler < 30 || anahtar < 1 {
 		t.Fatalf("yeterli kare yok: %d (anahtar %d)", kareler, anahtar)
+	}
+}
+
+// kesikKaynak: bir süre kare vermeyen yakalama (yavaş ya da takılan masaüstü).
+type kesikKaynak struct {
+	bas       time.Time
+	arada     [2]time.Duration
+	veri      []byte
+	birakilan int
+}
+
+func (k *kesikKaynak) kare() ([]byte, int, int, int, bool, error) {
+	if g := time.Since(k.bas); g > k.arada[0] && g < k.arada[1] {
+		return nil, 0, 0, 0, false, errKareYok
+	}
+	k.veri[time.Now().UnixNano()%int64(len(k.veri))]++
+	return k.veri, 64 * 4, 64, 64, false, nil
+}
+func (k *kesikKaynak) birak()     { k.birakilan++ }
+func (k *kesikKaynak) ad() string { return "deneme" }
+func (k *kesikKaynak) kapat()     {}
+
+// Karenin zamanı yakalandığı andır: arada kare gelmese de gerçek zamanla ilerler.
+func TestKareZamani(t *testing.T) {
+	bas := time.Now()
+	p := kaynaktan(&kesikKaynak{bas: bas, arada: [2]time.Duration{200 * time.Millisecond, 800 * time.Millisecond}, veri: make([]byte, 64*64*4)}, Secim{Kare: 30}, "")
+	var anlar []time.Duration
+	p.IzleyenVar = func() bool { return true }
+	p.Gonder = func(_ []byte, an time.Duration) {
+		if fark := time.Since(bas) - an; fark < 0 || fark > 150*time.Millisecond {
+			t.Errorf("karenin zamanı %v, gerçek %v", an, time.Since(bas))
+		}
+		anlar = append(anlar, an)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	p.Durdur()
+	<-p.Bitti
+	if len(anlar) < 8 || anlar[len(anlar)-1]-anlar[0] < 800*time.Millisecond {
+		t.Fatalf("kare zamanları: %v", anlar)
 	}
 }
 

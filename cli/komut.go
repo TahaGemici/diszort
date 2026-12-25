@@ -63,7 +63,7 @@ func init() {
 		{[]string{"limit"}, "<2-50>", "beyaz liste sınırı", (*Uygulama).kLimit, "Kişiler ve sunucu"},
 		{[]string{"beyazliste"}, "", "beyaz listedekiler ve son girişleri", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "beyaz-liste"}) }, "Kişiler ve sunucu"},
 		{[]string{"sunucu"}, "", "veritabanı boyutu, mesaj/dosya sayısı, sürüm", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "sunucu-bilgi"}) }, "Kişiler ve sunucu"},
-		{[]string{"temizle"}, "[#kanal] [gün]", "sohbeti temizle (hepsi ya da o kadar günden eskiler)", (*Uygulama).kTemizle, "Kişiler ve sunucu"},
+		{[]string{"temizle"}, "[#kanal] [gün]", "sohbeti temizle (hepsi ya da 1, 7, 30, 90 günden eskiler)", (*Uygulama).kTemizle, "Kişiler ve sunucu"},
 
 		{[]string{"ayar"}, "[ad değer]", "ses ayarları (mikrofon, hoparlör, seviye, eşik, kalite, RED…)", (*Uygulama).kAyar, "Ayarlar"},
 		{[]string{"aygıtlar"}, "", "mikrofonlar ve hoparlörler", (*Uygulama).kAygitlar, "Ayarlar"},
@@ -307,10 +307,16 @@ func (u *Uygulama) kDurum(arg string) {
 }
 
 func (u *Uygulama) kGuncelle(string) {
+	if u.guncelleniyor {
+		u.durum("Güncelleme zaten sürüyor.", false)
+		return
+	}
+	u.guncelleniyor = true
 	u.durum("Yeni sürüm aranıyor…", false)
 	go func() {
 		yeni, err := guncelle(nil, func(m string) { u.calistir(func() { u.durum(m, false) }) })
 		u.calistir(func() {
+			u.guncelleniyor = false
 			switch {
 			case err != nil:
 				u.durum("Güncellenemedi: "+err.Error(), true)
@@ -732,7 +738,7 @@ func (u *Uygulama) kPaylas(arg string) {
 		case "ses":
 			u.sesPaylasimiDurdur()
 		default:
-			if !u.yayin.var_() {
+			if !u.yayin.var_() && u.yayin.ekranAc == nil {
 				u.durum("Paylaşım yok.", false)
 				return
 			}
@@ -893,6 +899,9 @@ func (u *Uygulama) temizlikArgumani(arg string) (kanal string, gun int, ok bool)
 	return "", 0, false
 }
 
+// temizlikGunleri: sunucunun kabul ettiği süreler (0: hepsi).
+var temizlikGunleri = []int{0, 1, 7, 30, 90}
+
 func (u *Uygulama) kTemizle(arg string) {
 	if !u.bagliMi() {
 		return
@@ -900,6 +909,10 @@ func (u *Uygulama) kTemizle(arg string) {
 	kanal, gun, ok := u.temizlikArgumani(arg)
 	if !ok {
 		u.durum("Böyle bir yazılı kanal yok: "+arg+" (kullanım: /temizle [#kanal] [gün])", true)
+		return
+	}
+	if !slices.Contains(temizlikGunleri, gun) {
+		u.durum("Yalnızca 1, 7, 30 ya da 90 günden eskiler temizlenebilir (gün yazılmazsa hepsi).", true)
 		return
 	}
 	kapsam := "Tüm yazılı kanallardaki"
@@ -1229,8 +1242,8 @@ func (u *Uygulama) tamamla(girdi string) (string, []string) {
 	}
 }
 
-// ortakBas: adayların ortak başı (büyük/küçük harf duyarsız).
-func ortakBas(adaylar []string) string {
+// ortakBas: adayların ortak başı. duyarsiz: büyük/küçük harf ayrılmaz (adlar, komutlar).
+func ortakBas(adaylar []string, duyarsiz bool) string {
 	if len(adaylar) == 0 {
 		return ""
 	}
@@ -1238,7 +1251,7 @@ func ortakBas(adaylar []string) string {
 	for _, a := range adaylar[1:] {
 		r := []rune(a)
 		n := 0
-		for n < len(bas) && n < len(r) && strings.EqualFold(string(bas[n]), string(r[n])) {
+		for n < len(bas) && n < len(r) && (bas[n] == r[n] || duyarsiz && strings.EqualFold(string(bas[n]), string(r[n]))) {
 			n++
 		}
 		bas = bas[:n]
@@ -1264,7 +1277,7 @@ func tamamlaListe(girdi, son string, adaylar []string, bosluk bool) (string, []s
 		}
 		return bas + uyan[0] + ek, nil
 	}
-	o := ortakBas(uyan)
+	o := ortakBas(uyan, true)
 	if len([]rune(o)) > len([]rune(son)) {
 		return bas + o, uyan
 	}
@@ -1440,7 +1453,7 @@ func yolTamamla(girdi, yollar string) (string, []string) {
 		}
 		return onEk + yaz(adaylar[0]) + ek, nil
 	}
-	return onEk + yaz(ortakBas(adaylar)), adaylar
+	return onEk + yaz(ortakBas(adaylar, false)), adaylar
 }
 
 // durumJSON: makinece okunur durum (denemeler için): "DURUM {...}".

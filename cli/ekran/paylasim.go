@@ -34,6 +34,8 @@ type Secim struct {
 	EnCokG        int // kodlanan en büyük boy (0 = 1920×1080)
 	EnCokY        int
 	IzinBelirteci string // Wayland: önceki seçimin hatırlanması (portal "restore token")
+	// Vazgec: kapanırsa açmaktan vazgeçilir (Wayland'in seçim penceresi de kapanır).
+	Vazgec <-chan struct{}
 }
 
 // Paylasim: süren bir ekran paylaşımı.
@@ -51,8 +53,8 @@ type Paylasim struct {
 	mu            sync.Mutex
 	boyut         string
 	gercekKare    float64
-	// Gonder: kodlanmış kare (yakalama goroutine'inden).
-	Gonder func(kare []byte, sure time.Duration)
+	// Gonder: kodlanmış kare (yakalama goroutine'inden); an: paylaşımın başından beri yakalandığı an.
+	Gonder func(kare []byte, an time.Duration)
 	// IzleyenVar: gönderilecek biri var mı (yoksa yakalanmaz).
 	IzleyenVar func() bool
 }
@@ -174,6 +176,7 @@ func (p *Paylasim) dongu() {
 		if p.gizli.Load() || (p.IzleyenVar != nil && !p.IzleyenVar()) {
 			continue
 		}
+		an := time.Since(bas)
 		veri, adim, g, y, rgb, err := p.k.kare()
 		if err != nil {
 			if errors.Is(err, errKareYok) {
@@ -204,15 +207,14 @@ func (p *Paylasim) dongu() {
 			p.anahtar.Store(true)
 		}
 		kod.BitHizi(int(p.hedefKbps.Load()))
-		pts := int64(time.Since(bas) / (time.Second / 90000))
-		kare, _, err := kod.Kodla(veri, adim, g, y, rgb, pts, p.anahtar.Swap(false))
+		kare, _, err := kod.Kodla(veri, adim, g, y, rgb, int64(an*90/time.Millisecond), p.anahtar.Swap(false))
 		p.k.birak()
 		if err != nil {
 			p.Hata = err
 			return
 		}
 		if kare != nil && p.Gonder != nil {
-			p.Gonder(kare, aralik)
+			p.Gonder(kare, an)
 		}
 		sayac++
 		if gecen := time.Since(sayacBas); gecen > 3*time.Second {
