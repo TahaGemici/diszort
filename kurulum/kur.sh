@@ -47,6 +47,8 @@ ayar_yaz() {
 	if grep -q "^$1=" "$VERI/.env"; then
 		sed -i "s|^$1=.*|$1=$2|" "$VERI/.env"
 	else
+		# Elle düzenlenen dosyanın son satırı satır sonu olmadan bitebilir: yeni ayar ona yapışmasın.
+		[ -z "$(tail -c 1 "$VERI/.env")" ] || echo >>"$VERI/.env"
 		printf '%s=%s\n' "$1" "$2" >>"$VERI/.env"
 	fi
 }

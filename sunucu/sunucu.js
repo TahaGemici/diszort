@@ -1168,8 +1168,9 @@ function dosyaPaylas(ws, m) {
 // kendi paylaştığı ve mesajı hâlâ duran dosyalar kabul edilir; yanıtta geçerli olanlar döner.
 // (Ad bilerek farklı: dosyaSun web dosyalarını sunar.)
 function sunulanlariAyarla(ws, m) {
-	const istenen = [...new Set((Array.isArray(m.idler) ? m.idler : []).map(String).filter((x) => P2P_KIMLIK.test(x)))];
-	const gecerli = db.sahipDosyalari(ws.ad, istenen.slice(0, EN_FAZLA_SUNULAN));
+	// Sınırı aşanların en yenileri; sorulmayanlar "geçersiz" sayılmaz (istemci onları silinmiş sanıp bırakırdı).
+	const istenen = [...new Set((Array.isArray(m.idler) ? m.idler : []).map(String).filter((x) => P2P_KIMLIK.test(x)))].slice(-EN_FAZLA_SUNULAN);
+	const gecerli = db.sahipDosyalari(ws.ad, istenen);
 	ws.sunulan = new Set(gecerli);
 	// Sayılmayanlar ayrıca söylenir: istemci, bu yanıt yoldayken paylaştığı (burada sorulmamış) dosyayı
 	// "geçersiz" sanıp bırakmasın.
@@ -1317,6 +1318,10 @@ const ISLEYICILER = {
 	'ses-gir': sesGir,
 	'ses-cik': (ws) => {
 		sesCikar(ws);
+		// Bağlantısı kopukken ayrılanın yeri hâlâ askıdadır: girişte kanala döneceğini söylemiş, yanıtı
+		// gelmeden vazgeçmiştir. Diğerleri onu süre dolana kadar kanalda görmesin.
+		const askida = askidakiKoltuk(ws.ad);
+		if (askida && koltukBirak(askida.kanal, ws.ad, askida.ws)) console.log(`[ses] ${askida.kanal}: ${ws.ad} geri dönmeden ayrıldı`);
 		durumYayinla();
 	},
 	'kanal-ekle': kanalEkleHandler,
@@ -1601,7 +1606,6 @@ async function main() {
 	try {
 		if (!db.kisiSayisi()) {
 			const anahtar = ILK_ANAHTAR || crypto.randomBytes(ANAHTAR_BAYT).toString('hex');
-			db.kisiKaydet({ ad: YONETICI_ADI, anahtar, yonetici: 1 });
 			const dosya = path.join(VERI_KLASORU, 'ilk-anahtar.txt');
 			const adres = SITE_ADRESI.replace(/\/$/, '');
 			const metin =
@@ -1611,7 +1615,10 @@ async function main() {
 				`Giriş bağlantısı: ${adres}/#anahtar=${anahtar}\n\n` +
 				'Bağlantıyı bir kez aç: anahtar tarayıcına yazılır ve bir daha sormaz.\n' +
 				'Bu dosyayı kaydettikten sonra silebilirsin.\n';
+			// Önce dosya, sonra liste: dosya yazılamazsa (disk dolu) liste boş kalır, sonraki açılış yeniden
+			// dener. Tersi olsaydı anahtarı kimse bilmez, sunucuya bir daha girilemezdi.
 			fs.writeFileSync(dosya, metin, { mode: 0o600 });
+			db.kisiKaydet({ ad: YONETICI_ADI, anahtar, yonetici: 1 });
 			console.log(`[beyaz liste] ilk anahtar oluşturuldu (${YONETICI_ADI}) → ${dosya}`);
 		}
 		beyazListeTazele(); // çevrimdışı beyaz liste adları arayüzde görünsün
