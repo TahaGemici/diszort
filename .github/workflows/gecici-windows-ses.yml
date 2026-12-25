@@ -8,17 +8,53 @@ on:
 
 permissions:
   contents: read
-  actions: read
-
-env:
-  KOSU: '51763538377' # derlenmiş programın ve denemelerin alınacağı yayinla koşusu
 
 defaults:
   run:
     shell: bash
 
 jobs:
+  windows-derle:
+    name: Windows CLI (derle)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          # derle.sh: önbellek Linux derlemesininkinden ayrı dursun.
+          cache-dependency-path: |
+            cli/go.sum
+            cli/windows/derle.sh
+
+      - name: Derleyici (mingw-w64) ve gömülen C kitaplıklarının derleme araçları
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 dpkg-dev nasm make wabt
+
+      - name: CLI'ı ve denemelerini derle (tek dosya, Windows x64)
+        run: |
+          DENEME=1 SURUM="v26.12.25" COMMIT="abc1234" DEPO="$GITHUB_REPOSITORY" \
+            sh cli/windows/derle.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yayin-windows
+          path: cikti/diszort-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-deneme
+          path: cikti/windows-deneme
+          if-no-files-found: error
+          retention-days: 7
+
   ses:
+    needs: windows-derle
     strategy:
       fail-fast: false
       matrix:
@@ -34,15 +70,11 @@ jobs:
         with:
           name: windows-deneme
           path: cikti/windows-deneme
-          run-id: ${{ env.KOSU }}
-          github-token: ${{ github.token }}
 
       - uses: actions/download-artifact@v4
         with:
           name: yayin-windows
           path: cikti
-          run-id: ${{ env.KOSU }}
-          github-token: ${{ github.token }}
 
       - name: Sanal ses kablosu
         id: kablo
@@ -50,6 +82,10 @@ jobs:
         timeout-minutes: 4
         run: |
           [Environment]::OSVersion.Version.ToString()
+          foreach ($y in 'HKLM:', 'HKCU:') {
+            $m = "$y\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+            foreach ($k in $m, "$m\NonPackaged") { New-Item -Force $k | Out-Null; Set-ItemProperty $k Value Allow }
+          }
           Start-Service AudioEndpointBuilder, audiosrv
           curl.exe -fsSLo vb.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip
           (Get-FileHash vb.zip).Hash
