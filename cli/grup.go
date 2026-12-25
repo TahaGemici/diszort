@@ -272,7 +272,7 @@ func (u *Uygulama) gruplariTazele(ulasilamadi bool) {
 	})
 }
 
-// davetleMi: gruba henüz kimse girmemiş (son listeye göre).
+// davetleMi: grubun kullanılmamış davet kodu var (son listeye göre).
 func (u *Uygulama) davetleMi() bool {
 	i := u.grupSirasi(u.grup.ID)
 	return i >= 0 && u.gruplar[i].Davet
@@ -281,7 +281,7 @@ func (u *Uygulama) davetleMi() bool {
 // girisNotu: ad ve davet kodu sorulurken: gruba nasıl girilir.
 func (u *Uygulama) girisNotu() string {
 	if u.asama == "davet" || u.davetleMi() {
-		return "Gruba henüz kimse girmemiş: ilk giren davet kodunu yazar. Kod sunucuda, grubun klasöründeki davet-kodu.txt dosyasındadır."
+		return "Bu gruba davet koduyla girilir. Kod sunucuda, grubun klasöründeki davet-kodu.txt dosyasındadır; yazmazsan içeridekilere sorulur."
 	}
 	return "İçeridekilere sorulacak; biri kabul edince girersin."
 }
@@ -309,7 +309,7 @@ func (u *Uygulama) adSor(not string) {
 	})
 }
 
-// davetSor: boş gruba ilk kişi davet koduyla girer. Kod yazılmazsa (bu arada giren olduysa) kapı çalınır.
+// davetSor: davet kodunu yazan doğrudan girer; yazmayan kapıyı çalar.
 func (u *Uygulama) davetSor(not string) {
 	u.girisSor("davet", "Davet kodu", not, func(s string) {
 		u.girisDaveti = s
