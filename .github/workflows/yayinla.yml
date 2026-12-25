@@ -250,14 +250,19 @@ jobs:
           name: windows-deneme
           path: cikti/windows-deneme
 
-      - name: Birim denemeleri
+      - name: Birim denemeleri ve program bir konsol penceresinde (tuşlar, bölmeler, güncelleme)
+        env:
+          CLI_ZORUNLU: '1'
+          CLI_IKILI: ${{ github.workspace }}\cikti\diszort-windows-x64.exe
         run: |
           ./cikti/diszort-windows-x64.exe --surum
+          HATA=0
           for P in . ekran gurultu ses; do
             AD=$P; [ "$P" != . ] || AD=cli
             echo "== $AD"
-            (cd "cli/$P" && "$GITHUB_WORKSPACE/cikti/windows-deneme/$AD.test.exe" -test.v -test.timeout 5m)
+            (cd "cli/$P" && "$GITHUB_WORKSPACE/cikti/windows-deneme/$AD.test.exe" -test.v -test.timeout 5m) || HATA=1
           done
+          exit $HATA
 
       - name: Deneme bağımlılıkları (ws, Playwright + Chromium)
         run: |

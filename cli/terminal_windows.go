@@ -33,8 +33,16 @@ var (
 	procGetConsoleTitle  = kernel32.NewProc("GetConsoleTitleW")
 )
 
+// tusOkuyucu: tuslariDinle'nin beklediği (0: durdurma olayı, 1: konsolun girdisi); bitti: okuyucu durdu.
+var tusOkuyucu struct {
+	beklenen [2]windows.Handle
+	bitti    chan struct{}
+}
+
 // hamKip: tuşlar tek tek, yankısız gelsin (Ctrl+C de tuştur); tamEkran: satır sonunda alta geçilmesin
-// (düzen bozulmasın), pencerenin adı Diszort olsun. Dönen işlev konsolu eski haline getirir.
+// (düzen bozulmasın), pencerenin adı Diszort olsun. Dönen işlev konsolu eski haline getirir ve tuşların
+// okunmasını durdurur: /güncelle'den sonra bu süreç aynı konsoldaki yeni sürümü bekler, okumayı
+// sürdürse tuşların bir kısmı ona ulaşmazdı.
 func hamKip(tamEkran bool) (func(), error) {
 	gir, cik := windows.Handle(os.Stdin.Fd()), windows.Handle(os.Stdout.Fd())
 	var eskiGir, eskiCik uint32
@@ -54,6 +62,14 @@ func hamKip(tamEkran bool) (func(), error) {
 		windows.SetConsoleMode(cik, eskiCik)
 		return nil, err
 	}
+	dur, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		windows.SetConsoleMode(gir, eskiGir)
+		windows.SetConsoleMode(cik, eskiCik)
+		return nil, err
+	}
+	bitti := make(chan struct{})
+	tusOkuyucu.beklenen, tusOkuyucu.bitti = [2]windows.Handle{dur, gir}, bitti
 	eskiAd := make([]uint16, 1024)
 	if tamEkran {
 		procGetConsoleTitle.Call(uintptr(unsafe.Pointer(&eskiAd[0])), uintptr(len(eskiAd)))
@@ -62,6 +78,11 @@ func hamKip(tamEkran bool) (func(), error) {
 		}
 	}
 	return func() {
+		windows.SetEvent(dur)
+		select {
+		case <-bitti:
+		case <-time.After(300 * time.Millisecond):
+		}
 		windows.SetConsoleMode(gir, eskiGir)
 		windows.SetConsoleMode(cik, eskiCik)
 		if tamEkran && eskiAd[0] != 0 {
@@ -82,44 +103,48 @@ type girdiKaydi struct {
 	degistiri uint32
 }
 
-// tuslariDinle: girdi kapanana kadar (kendi goroutine'inde çağrılır). Kısa aralıklarla gelen olaylar
-// birlikte çevrilir ki yapıştırılan metin tanınsın.
+// tuslariDinle: girdi kapanana ya da konsol eski haline gelene kadar (kendi goroutine'inde çağrılır).
+// Kısa aralıklarla gelen olaylar birlikte çevrilir ki yapıştırılan metin tanınsın.
 func tuslariDinle(a tusAlici) {
-	gir := windows.Handle(os.Stdin.Fd())
+	defer close(tusOkuyucu.bitti)
+	dur, gir := tusOkuyucu.beklenen[0], tusOkuyucu.beklenen[1]
 	kayitlar := make([]girdiKaydi, 1024)
-	oku := func(l []konsolTusu) ([]konsolTusu, bool) {
+	// oku: en çok ms içinde gelen olayları l'ye ekler. Dönüş: geldi mi; okumayı sürdürmeli mi.
+	oku := func(l []konsolTusu, ms uint32) (_ []konsolTusu, geldi, acik bool) {
+		switch s, _ := windows.WaitForMultipleObjects(tusOkuyucu.beklenen[:], false, ms); s {
+		case windows.WAIT_OBJECT_0 + 1:
+		case uint32(windows.WAIT_TIMEOUT):
+			return l, false, true
+		default:
+			return l, false, false
+		}
 		var n uint32
 		r, _, _ := procReadConsoleInput.Call(uintptr(gir), uintptr(unsafe.Pointer(&kayitlar[0])), uintptr(len(kayitlar)), uintptr(unsafe.Pointer(&n)))
 		if r == 0 {
-			return l, false
+			return l, false, false
 		}
 		for _, k := range kayitlar[:n] {
 			if k.tur == 1 {
 				l = append(l, konsolTusu{Basildi: k.basildi != 0, Yineleme: k.yineleme, Kod: k.kod, Harf: k.harf, Durum: k.degistiri})
 			}
 		}
-		return l, true
+		return l, true, true
 	}
 	var c konsolCevirici
 	for acik := true; acik; {
 		var olaylar []konsolTusu
-		if olaylar, acik = oku(nil); len(olaylar) == 0 {
-			continue
-		}
-		for acik && len(olaylar) < 1<<20 {
+		olaylar, _, acik = oku(nil, windows.INFINITE)
+		for geldi := len(olaylar) > 0; geldi && acik && len(olaylar) < 1<<20; {
 			aralik := grupAraligi
 			if yapistirmaMi(olaylar) {
 				aralik = yapistirmaAraligi
 			}
-			if s, _ := windows.WaitForSingleObject(gir, uint32(aralik/time.Millisecond)); s != windows.WAIT_OBJECT_0 {
-				break
-			}
-			olaylar, acik = oku(olaylar)
+			olaylar, geldi, acik = oku(olaylar, uint32(aralik/time.Millisecond))
 		}
 		c.cevir(olaylar, a)
 	}
-	if a.Bitti != nil {
-		a.Bitti()
+	if s, _ := windows.WaitForSingleObject(dur, 0); s != windows.WAIT_OBJECT_0 && a.Bitti != nil {
+		a.Bitti() // konsol gitti
 	}
 }
 

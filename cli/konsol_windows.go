@@ -35,7 +35,9 @@ func konsolDinle(ad string) (net.Listener, error) {
 	for son := time.Now().Add(3 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		l, err := winio.ListenPipe(ad, &winio.PipeConfig{SecurityDescriptor: "O:" + s + "D:P(A;;GA;;;" + s + ")"})
 		if err == nil {
-			return boruDinleyici{l}, nil
+			d := &boruDinleyici{Listener: l, gelen: make(chan net.Conn, 16)}
+			go d.karsila()
+			return d, nil
 		}
 		c, e := konsolBaglan(ad)
 		if e == nil {
@@ -49,18 +51,51 @@ func konsolDinle(ad string) (net.Listener, error) {
 	}
 }
 
-// boruDinleyici: kapatılan bağlantı borunun adını bırakır. Windows adı öbür uç da kapanana kadar tutar:
-// takılmış bir konsol (penceresinde metin seçiliyken durur) yeni bir Diszort'un açılmasını engellerdi.
-type boruDinleyici struct{ net.Listener }
-
-func (d boruDinleyici) Accept() (net.Conn, error) {
-	c, err := d.Listener.Accept()
-	if b, ok := c.(winio.PipeConn); ok {
-		return &boruUcu{PipeConn: b}, err
-	}
-	return c, err
+// boruDinleyici: bağlananları hemen karşılar, Accept'e sırayla verir (Linux'ta çekirdeğin yaptığı gibi).
+// Windows'ta o an bekleyen yoksa boruya bağlanılamaz: ilk açılışta adres sorulurken başlatılan ikinci
+// bir Diszort bunu görmez, o da açılırdı.
+type boruDinleyici struct {
+	net.Listener
+	gelen chan net.Conn
 }
 
+func (d *boruDinleyici) karsila() {
+	defer close(d.gelen)
+	for {
+		c, err := d.Listener.Accept()
+		if errors.Is(err, winio.ErrPipeListenerClosed) {
+			return
+		}
+		if err != nil {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if b, ok := c.(winio.PipeConn); ok {
+			c = &boruUcu{PipeConn: b}
+		}
+		d.gelen <- c
+	}
+}
+
+func (d *boruDinleyici) Accept() (net.Conn, error) {
+	c, ok := <-d.gelen
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return c, nil
+}
+
+func (d *boruDinleyici) Close() error {
+	go func() {
+		for c := range d.gelen { // sırada kalanlar
+			c.Close()
+		}
+	}()
+	return d.Listener.Close()
+}
+
+// boruUcu: kapatılan bağlantı borunun adını bırakır. Windows adı öbür uç da kapanana kadar tutar:
+// takılmış bir konsol (penceresinde metin seçiliyken durur) yeni bir Diszort'un açılmasını engellerdi.
 type boruUcu struct {
 	winio.PipeConn
 	bir sync.Once
