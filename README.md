@@ -183,8 +183,8 @@ birkaç saniyede görür.
 
 ### Dışarıya açmak
 
-Mikrofon yalnızca HTTPS'te çalışır (aynı makineden 127.0.0.1 dışında): sunucunun önüne bir alan adıyla
-[Caddy](https://caddyserver.com) koy, sertifikayı kendisi alır ve yeniler. `/etc/caddy/Caddyfile`:
+Tarayıcılar mikrofonu yalnızca HTTPS'te açar (tek istisna: sunucunun çalıştığı makinede 127.0.0.1). Sunucunun önüne
+bir alan adıyla [Caddy](https://caddyserver.com) koy; sertifikayı kendisi alır ve yeniler. `/etc/caddy/Caddyfile`:
 
 ```
 chat.ornek.com {
@@ -217,7 +217,7 @@ Program çökerse kendini yeniden açar.
 ### Güncelleme
 
 Kendiliğinden: açılışta ve saatte bir yeni sürüme bakar; yayınlanmışsa ve hiçbir sesli kanalda kimse yoksa indirir,
-özetini (sha256) denetler ve onunla yeniden açılır. Açık sayfalar kendiliğinden geri bağlanır. Yeni sürüm açılamazsa
+özetini (sha256) denetler ve onunla yeniden açılır; açık sayfalar da kendiliğinden yenilenir. Yeni sürüm açılamazsa
 öncekine döner ve onu bir daha denemez. Kapatmak: `ayarlar.txt`'e `OTOMATIK_GUNCELLEME=0`.
 
 Sürümlerin adı çıktıkları dakikadır (Türkiye saatiyle `vYY.AA.GG_SS_DD`, ör. `v26.12.25_18_30`). Belirli bir sürümü
@@ -348,8 +348,8 @@ açılışta okunur: değiştirince sunucuyu yeniden başlat. Aynı adlar ortam 
 - **Ses teşhisi:** `tail -20 tani.log`.
 
 Ses teşhisi: sesli kanaldaki her tarayıcı 10 saniyede bir (ve önemli olaylarda) kendi gördüğünü
-gönderir, sunucu yalnızca `tani.log`'a yazar (`[grup] ad: {…}`; dosya büyüyünce baştan başlar). Kişi başı: bağlantı durumu ve türü,
-konuşmasının ve paylaşımının gelen bit hızı, kaybı, uydurulan sesi, alıcı tamponunun tuttuğu süre
+gönderir, sunucu yalnızca `tani.log`'a yazar (`[grup] ad: {…}`; dosya büyüyünce baştan başlar). Kişi başı:
+bağlantı durumu ve türü, konuşmasının ve paylaşımının gelen bit hızı, kaybı, uydurulan sesi, alıcı tamponunun tuttuğu süre
 (`tamponMs`, sese eklenen gecikme) ve hedefi, tamponu eritmek/doldurmak için sesten atılan/eklenen
 süre (`hizlandirmaMs`/`yavaslatmaMs`, müzikte duyulur), uydurma olayları, titreşim, çalıyor mu;
 mikrofonun yolu (`micAyarlar.yol`: RNNoise çalışıyor mu, son ölçüm — konuşma olasılığı, bastırmadan
