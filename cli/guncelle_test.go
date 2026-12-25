@@ -66,4 +66,10 @@ func TestGuncelleme(t *testing.T) {
 	if s, _ := sonSurumSureli(5e9); yeniMi(s) {
 		t.Fatal("aynı commit yeni sayıldı")
 	}
+	surum = "v26.12.25"
+	for son, yeni := range map[string]bool{"v26.12.25": true, "v26.12.26": true, "v27.01.02": true, "v26.12.24": false, "v26.11.30": false} {
+		if yeniMi(&surumBilgisi{Surum: son, Commit: "ccccccc"}) != yeni {
+			t.Errorf("çalışan %s, yayındaki %s (başka commit): yeni sayılması %v olmalıydı", surum, son, yeni)
+		}
+	}
 }

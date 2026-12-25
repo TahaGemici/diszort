@@ -240,7 +240,11 @@ func sonSurumSureli(sure time.Duration) (*surumBilgisi, error) {
 	return &s, nil
 }
 
-func yeniMi(s *surumBilgisi) bool { return s != nil && s.Commit != "" && s.Commit != commit }
+// yeniMi: başka bir commit ve tarihi (sürüm adı) çalışanınkinden eski değil. Aynı gün ikinci kez
+// yayınlanırken önceki sürüm silinir: ~20 sn "son sürüm" bir önceki günündür, ona dönülmez.
+func yeniMi(s *surumBilgisi) bool {
+	return s != nil && s.Commit != "" && s.Commit != commit && s.Surum >= surum
+}
 
 func varlikAdi() string {
 	if runtime.GOARCH == "arm64" {

@@ -209,6 +209,9 @@ denetle "sürümlerden yalnızca çalışan kaldı" esit "$(find /opt/diszort -m
 PID=$(pid)
 guncelleyici >/dev/null
 denetle "yeni sürüm yokken dokunulmaz" esit "$(pid)" "$PID"
+ln -sfn ../download/v26.12.02 "$T/www/latest/download" # aynı gün yeniden yayınlanırken kısa süre böyledir
+denetle "son sürüm çalışandan eski görünürse geri dönülmez" iceriyor "$(guncelleyici) $(surum)" "eski; dokunulmadı v26.12.04-eeeeeee"
+ln -sfn ../download/v26.12.04 "$T/www/latest/download"
 
 mkdir -p "$T/www/download/v26.11.25"
 printf '{\n\t"surum": "v26.11.25",\n\t"commit": "0000000",\n\t"sha256": {\n\t\t"diszort-linux-x64": "00"\n\t}\n}\n' >"$T/www/download/v26.11.25/surum.json"

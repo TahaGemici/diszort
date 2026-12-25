@@ -225,10 +225,19 @@ WantedBy=timers.target
 ZAMANLAYICI
 }
 
+# tarih: v26.12.25-abc1234 -> 261225 (tarihsizse 0)
+tarih() {
+	printf '%s' "${1%%-*}" | tr -dc 0-9 | grep . || echo 0
+}
+
 # otomatik_olur_mu: otomatik güncelleyici çalıştırdı: gerek var mı, şimdi olur mu (olmazsa nedenini yazar).
 otomatik_olur_mu() {
 	SIMDIKI=$(cat "$PROGRAM/simdi/SURUM" 2>/dev/null) || SIMDIKI=
 	if [ "$SIMDIKI" = "$YAPI" ]; then
+		return 1
+	elif [ "$(tarih "$YAPI")" -lt "$(tarih "$SIMDIKI")" ]; then
+		# Aynı gün ikinci kez yayınlanırken önceki sürüm silinir: ~20 sn "son sürüm" bir önceki günündür.
+		echo "yayındaki sürüm ($YAPI) çalışandan ($SIMDIKI) eski; dokunulmadı"
 		return 1
 	elif [ "$(systemctl is-active "$AD.service" 2>/dev/null)" = inactive ]; then
 		echo "hizmet elle durdurulmuş; dokunulmadı"
