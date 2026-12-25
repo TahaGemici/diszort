@@ -2,6 +2,9 @@
 # (kurulum denemeleri: Docker'lı eski kurulumdan geçiş, güncelleme, geri dönüş; kurulan sunucuya karşı
 # sunucu denemeleri, gerçek Chromium'la WebRTC/ses, CLI'ın Chromium'la aynı kanalda denemesi: ses, RED,
 # yankı engelleme, ses ve ekran paylaşımı, dosya; jsdom'la arayüz) ve GitHub sürümü olarak yayınlanır.
+# CLI'ın Windows sürümü de Linux'ta derlenir (mingw-w64), gerçek Windows'ta denenir. İşler: surum → derle
+# (Linux, sunucu) ile windows-derle → windows-dene yan yana → yayinla (hepsi geçerse, yalnızca main'de).
+# Başka bir dalda elle çalıştırmak (Actions → yayinla → Run workflow) yalnızca dener.
 #
 # Sürüm adı tarihtir (Türkiye saatiyle): vYY.AA.GG, ör. v26.12.25. Aynı gün birden çok koşu olursa o
 # günün önceki sürümü silinir, yenisi aynı adla çıkar. Sunucunun kendi sürümü buna commit'i ekler
@@ -11,6 +14,8 @@
 #   curl -fsSL https://github.com/TahaGemici/diszort/releases/latest/download/kur.sh | sudo sh
 # Terminal istemcisi (Linux x64; kurulum yok, ayarlar programın yanında):
 #   curl -fsSLo diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64 && chmod +x diszort && ./diszort
+# Windows 10/11 (x64): indir, çalıştır:
+#   https://github.com/TahaGemici/diszort/releases/latest/download/diszort-windows-x64.exe
 name: yayinla
 
 on:
@@ -19,8 +24,11 @@ on:
     paths-ignore: ['**.md']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: yayinla # sürümler sırayla çıksın
+  group: yayinla-${{ github.ref }} # main'de sürümler sırayla çıksın; başka dalın denemesi onları bekletmesin
   cancel-in-progress: false
 
 env:
@@ -43,22 +51,33 @@ defaults:
     shell: bash # -e -o pipefail: borudaki bir komut hata verirse adım da başarısız olur
 
 jobs:
-  derle:
-    name: Derle, dene, yayınla
+  surum:
+    name: Sürüm adı
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write # GitHub sürümü
+    outputs:
+      surum: ${{ steps.ad.outputs.surum }}
+      kisa: ${{ steps.ad.outputs.kisa }}
     steps:
-      - uses: actions/checkout@v4
-
+      # Tek yerde: gece yarısını geçen koşuda işler ayrı günlerin adını almasın.
       - name: Sürüm adı (tarih, Türkiye saati) ve yapı kimliği
+        id: ad
         run: |
           SURUM=$(TZ=Europe/Istanbul date +v%y.%m.%d)
           KISA=${GITHUB_SHA::7}
-          echo "SURUM=$SURUM" >> "$GITHUB_ENV"
-          echo "KISA=$KISA" >> "$GITHUB_ENV"
-          echo "YAPI=$SURUM-$KISA" >> "$GITHUB_ENV"
+          echo "surum=$SURUM" >> "$GITHUB_OUTPUT"
+          echo "kisa=$KISA" >> "$GITHUB_OUTPUT"
           echo "Sürüm: $SURUM (yapı $SURUM-$KISA)"
+
+  derle:
+    name: Sunucu ve Linux CLI (derle, dene)
+    needs: surum
+    runs-on: ubuntu-24.04
+    env:
+      SURUM: ${{ needs.surum.outputs.surum }}
+      KISA: ${{ needs.surum.outputs.kisa }}
+      YAPI: ${{ needs.surum.outputs.surum }}-${{ needs.surum.outputs.kisa }}
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
@@ -73,7 +92,7 @@ jobs:
       - name: Sözdizimi
         run: |
           for f in sunucu/*.js web/*.js test/*.js; do node --check "$f"; done
-          for f in kurulum/*.sh test/*.sh cli/derle.sh cli/gurultu/uret.sh; do sh -n "$f"; done
+          for f in kurulum/*.sh test/*.sh cli/derle.sh cli/gurultu/uret.sh cli/windows/*.sh; do sh -n "$f"; done
           BICIMSIZ=$(gofmt -l cli)
           if [ -n "$BICIMSIZ" ]; then echo "gofmt gerekli: $BICIMSIZ"; exit 1; fi
 
@@ -159,9 +178,129 @@ jobs:
         if: failure()
         run: sudo journalctl -u diszort -n 300 --no-pager -o short-precise
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yayin-linux
+          path: |
+            ${{ env.PAKET }}
+            cikti/diszort-linux-x64
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  windows-derle:
+    name: Windows CLI (derle)
+    needs: surum
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          # derle.sh: önbellek Linux derlemesininkinden ayrı dursun.
+          cache-dependency-path: |
+            cli/go.sum
+            cli/windows/derle.sh
+
+      - name: Derleyici (mingw-w64) ve gömülen C kitaplıklarının derleme araçları
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 dpkg-dev nasm make wabt
+
+      - name: CLI'ı ve denemelerini derle (tek dosya, Windows x64)
+        run: |
+          DENEME=1 SURUM="${{ needs.surum.outputs.surum }}" COMMIT="${{ needs.surum.outputs.kisa }}" DEPO="$GITHUB_REPOSITORY" \
+            sh cli/windows/derle.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yayin-windows
+          path: cikti/diszort-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-deneme
+          path: cikti/windows-deneme
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-dene:
+    name: Windows CLI (Windows'ta dene)
+    needs: windows-derle
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: yayin-windows
+          path: cikti
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-deneme
+          path: cikti/windows-deneme
+
+      - name: Birim denemeleri ve program bir konsol penceresinde (tuşlar, bölmeler, güncelleme)
+        env:
+          CLI_ZORUNLU: '1'
+          CLI_IKILI: ${{ github.workspace }}\cikti\diszort-windows-x64.exe
+        run: |
+          ./cikti/diszort-windows-x64.exe --surum
+          HATA=0
+          for P in . ekran gurultu ses; do
+            AD=$P; [ "$P" != . ] || AD=cli
+            echo "== $AD"
+            (cd "cli/$P" && "$GITHUB_WORKSPACE/cikti/windows-deneme/$AD.test.exe" -test.v -test.timeout 5m) || HATA=1
+          done
+          exit $HATA
+
+      - name: Deneme bağımlılıkları (ws, Playwright + Chromium)
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_SURUM"
+          npx playwright install chromium
+
+      # Makinede ses aygıtı yok: çalınan ve kaydedilen ses Linux'ta denenir.
+      - name: CLI, gerçek Chromium'la aynı kanalda (yazı, komut konsolu, gelen ses, ekran, dosya)
+        if: ${{ !cancelled() }}
+        env:
+          CLI_ZORUNLU: '1'
+          CLI_IKILI: cikti/diszort-windows-x64.exe
+        run: node test/cli.js
+
+  yayinla:
+    name: Yayınla
+    needs: [surum, derle, windows-dene]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # GitHub sürümü
+    env:
+      SURUM: ${{ needs.surum.outputs.surum }}
+      KISA: ${{ needs.surum.outputs.kisa }}
+      YAPI: ${{ needs.surum.outputs.surum }}-${{ needs.surum.outputs.kisa }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: yayin-*
+          path: cikti
+          merge-multiple: true
+
       - name: Bu commit hâlâ main'in ucu mu
         id: uc
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -175,7 +314,7 @@ jobs:
             echo "::notice::main ilerledi (${UC:0:7}); yayınlamayı o commit'in koşusu yapacak."
           fi
 
-      - name: GitHub sürümü (kur.sh, sunucu paketi ve CLI)
+      - name: GitHub sürümü (kur.sh, sunucu paketi, Linux ve Windows CLI)
         if: steps.uc.outputs.yayinla == '1'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,16 +322,18 @@ jobs:
         run: |
           sed "s|^DEPO=.*|DEPO=$GITHUB_REPOSITORY|" kurulum/kur.sh > kur.sh
           sh -n kur.sh
+          SURUM="$SURUM" COMMIT="$KISA" sh kurulum/surum.sh cikti # üç dosyanın özetleri
           INDIR="https://github.com/$GITHUB_REPOSITORY/releases/latest/download"
           NOTLAR=$(printf '%s\n' \
             "**Sunucu.** Kurmak ya da güncellemek için sunucuda:" "" \
             "    curl -fsSL $INDIR/kur.sh | sudo sh" "" \
             "Kurulduktan sonra kendini günceller: açılışta ve saatte bir yeni sürüme bakar, sesli kanalda kimse yokken günceller (kapatmak: /var/lib/chat/.env içinde OTOMATIK_GUNCELLEME=0)." "" \
             "Bu sürüme dönmek için sonuna \`-s $SURUM\` ekle (o zaman otomatik güncelleme kapanır). Docker gerekmez; Docker'lı eski kurulum aynı komutla (ya da kendi otomatik güncellemesiyle) taşınır. Yapı: $YAPI." "" \
-            "**Terminal istemcisi (CLI, Linux x64, ~15 MB).** Kurulum yok: indir, çalıştır. Ayarlar programın yanındaki diszort.json'da." "" \
+            "**Terminal istemcisi (CLI, ~15 MB).** Kurulum yok: indir, çalıştır. Ayarlar programın yanındaki diszort.json'da. Solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`); bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
+            "Linux x64 (tmux gerekir: sudo apt install tmux):" "" \
             "    curl -fsSLo diszort $INDIR/diszort-linux-x64 && chmod +x diszort && ./diszort" "" \
-            "tmux'ta açılır (tmux gerekir: sudo apt install tmux): solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`). Bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
-            "Açılışta yeni sürüm varsa kendini günceller (kapatmak: \`ayar güncelleme kapalı\`); elle: \`güncelle\` ya da \`./diszort --guncelle\`.")
+            "Windows 10/11 x64: [diszort-windows-x64.exe]($INDIR/diszort-windows-x64.exe). İndir, bir klasöre koy, çift tıkla. İmzasız olduğu için Windows ilk açılışta uyarabilir: Ek bilgi → Yine de çalıştır." "" \
+            "Açılışta yeni sürüm varsa kendini günceller (kapatmak: \`ayar güncelleme kapalı\`); elle: \`güncelle\`.")
           # Eski düzendeki sürümler (v1, v2, …): etiketleriyle silinir (sürüm adı artık tarih).
           gh release list --limit 1000 --json tagName --jq '.[].tagName' | { grep -E '^v[0-9]+$' || true; } | while read -r ETIKET; do
             echo "eski sürüm siliniyor: $ETIKET"
@@ -207,4 +348,4 @@ jobs:
               sleep 1
             done
           fi
-          gh release create "$SURUM" kur.sh "$PAKET" cikti/diszort-linux-x64 cikti/surum.json --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest
+          gh release create "$SURUM" kur.sh "$PAKET" cikti/diszort-linux-x64 cikti/diszort-windows-x64.exe cikti/surum.json --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest

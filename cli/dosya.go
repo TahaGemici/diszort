@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +15,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -35,6 +38,8 @@ const (
 	tamponUst   = 4 * 1024 * 1024
 	pencere     = 32 * 1024 * 1024
 	onayAraligi = 4 * 1024 * 1024
+	// enFazlaSunulan: sunucu bir bağlantının en yeni bu kadar dosyasını tutar (bkz. EN_FAZLA_SUNULAN).
+	enFazlaSunulan = 500
 )
 
 // yanitSuresi: paylaşana bağlanıp ilk yanıtı almak için en çok bu kadar beklenir (denemeler kısaltır).
@@ -145,12 +150,21 @@ func (d *dosyaDurumu) kaydet(u *Uygulama) {
 	u.ayarKaydet()
 }
 
-func (d *dosyaDurumu) idler() []string {
-	var l []string
-	for id := range d.paylasimlarim {
-		l = append(l, id)
+// bildir: sunulan dosyalarımı sunucuya söyle: en yeni enFazlaSunulan tanesi, yenisi sonda. Binlercesi
+// tek iletiye sığmazdı (sunucu bağlantıyı kapatır, durmadan yeniden bağlanılırdı).
+func (d *dosyaDurumu) bildir(u *Uygulama) {
+	liste := make([]*yerelDosya, 0, len(d.paylasimlarim))
+	for _, p := range d.paylasimlarim {
+		liste = append(liste, p)
 	}
-	return l
+	slices.SortFunc(liste, func(a, b *yerelDosya) int {
+		return cmp.Or(cmp.Compare(a.Zaman, b.Zaman), cmp.Compare(a.Ad, b.Ad), cmp.Compare(a.ID, b.ID))
+	})
+	idler := []string{}
+	for _, p := range liste[max(0, len(liste)-enFazlaSunulan):] {
+		idler = append(idler, p.ID)
+	}
+	u.gonder(map[string]any{"type": "dosya-sun", "idler": idler})
 }
 
 func (d *dosyaDurumu) oturumHazir(u *Uygulama, sunulan []string) {
@@ -159,7 +173,7 @@ func (d *dosyaDurumu) oturumHazir(u *Uygulama, sunulan []string) {
 		d.sunulanlar[id] = true
 	}
 	if len(d.paylasimlarim) > 0 {
-		u.gonder(map[string]any{"type": "dosya-sun", "idler": d.idler()})
+		d.bildir(u)
 	}
 }
 
@@ -315,7 +329,7 @@ func (u *Uygulama) dosyalariPaylas(yollar []string) {
 			tur = tur[:i]
 		}
 		ileti := map[string]any{"type": "dosya-paylas", "kanal": u.aktifKanal, "id": id, "ad": ad, "boyut": bilgi.Size(), "tur": tur}
-		u.dosyalar.paylasimlarim[id] = &yerelDosya{PaylasilanDosya{ID: id, Yol: yol, Ad: ad, Boyut: bilgi.Size(), Tur: tur}}
+		u.dosyalar.paylasimlarim[id] = &yerelDosya{PaylasilanDosya{ID: id, Yol: yol, Ad: ad, Boyut: bilgi.Size(), Tur: tur, Zaman: time.Now().UnixMilli()}}
 		u.dosyalar.yoldaki[id] = ileti
 		u.gonder(ileti)
 		adet++
@@ -326,51 +340,6 @@ func (u *Uygulama) dosyalariPaylas(yollar []string) {
 	}
 }
 
-// yolAc: yollariAyir'dan çıkan yolun file:// ve ~/ başlangıcını açar.
-func yolAc(s string) string {
-	if strings.HasPrefix(s, "file://") {
-		s = urlAc(strings.TrimPrefix(s, "file://"))
-	}
-	if strings.HasPrefix(s, "~/") {
-		if ev, err := os.UserHomeDir(); err == nil {
-			s = filepath.Join(ev, s[2:])
-		}
-	}
-	return s
-}
-
-// yollariAyir: "/dosya a.txt 'b c.pdf' d\ e.png" → yollar.
-func yollariAyir(s string) []string {
-	var yollar []string
-	var b strings.Builder
-	tirnak := rune(0)
-	kacis := false
-	for _, r := range s {
-		switch {
-		case kacis:
-			b.WriteRune(r)
-			kacis = false
-		case r == '\\' && tirnak != '\'':
-			kacis = true
-		case tirnak != 0 && r == tirnak:
-			tirnak = 0
-		case tirnak == 0 && (r == '\'' || r == '"'):
-			tirnak = r
-		case tirnak == 0 && (r == ' ' || r == '\t' || r == '\n'):
-			if b.Len() > 0 {
-				yollar = append(yollar, b.String())
-				b.Reset()
-			}
-		default:
-			b.WriteRune(r)
-		}
-	}
-	if b.Len() > 0 {
-		yollar = append(yollar, b.String())
-	}
-	return yollar
-}
-
 func (u *Uygulama) paylasimiBirak(k *dosyaKaydi) {
 	d := &u.dosyalar
 	if d.paylasimlarim[k.ID] == nil {
@@ -378,7 +347,7 @@ func (u *Uygulama) paylasimiBirak(k *dosyaKaydi) {
 		return
 	}
 	d.birak(u, k.ID)
-	u.gonder(map[string]any{"type": "dosya-sun", "idler": d.idler()})
+	d.bildir(u)
 	u.durum(k.Ad+" artık sunulmuyor.", false)
 }
 
@@ -420,36 +389,31 @@ func (u *Uygulama) bagOlustur(id, ad string, alici bool) *dosyaBagi {
 	return bag
 }
 
-func (u *Uygulama) aliciBagi(ad string) *dosyaBagi {
+// aliciBagi: o kişiden dosya almak için bağlantı: açık olan ya da yenisi (yeni: teklif, ilk veri kanalı
+// açıldıktan sonra gönderilmeli ki SCTP satırı teklife girsin).
+func (u *Uygulama) aliciBagi(ad string) (bag *dosyaBagi, yeni bool) {
 	for _, b := range u.dosyalar.baglar {
 		if b.alici && b.ad == ad && !b.kapandi {
 			d := b.pc.ConnectionState()
 			if d != webrtc.PeerConnectionStateFailed && d != webrtc.PeerConnectionStateClosed && d != webrtc.PeerConnectionStateDisconnected {
-				return b
+				return b, false
 			}
 		}
 	}
-	bag := u.bagOlustur(rastgeleKimlik(16), ad, true)
-	if bag == nil {
-		return nil
+	return u.bagOlustur(rastgeleKimlik(16), ad, true), true
+}
+
+func (u *Uygulama) dosyaTeklifiVer(bag *dosyaBagi) {
+	teklif, err := bag.pc.CreateOffer(nil)
+	if err == nil {
+		err = bag.pc.SetLocalDescription(teklif)
 	}
-	// Teklif, ilk veri kanalı açıldıktan sonra (SCTP satırı teklife girsin diye).
-	u.calistir(func() {
-		if bag.kapandi {
-			return
-		}
-		teklif, err := bag.pc.CreateOffer(nil)
-		if err == nil {
-			err = bag.pc.SetLocalDescription(teklif)
-		}
-		if err != nil {
-			u.bagKapat(bag, "Bağlantı kurulamadı", false)
-			return
-		}
-		d := bag.pc.LocalDescription()
-		u.dosyaSinyali(ad, map[string]any{"tur": "teklif", "bag": bag.id, "sdp": map[string]string{"type": d.Type.String(), "sdp": d.SDP}})
-	})
-	return bag
+	if err != nil {
+		u.bagKapat(bag, "Bağlantı kurulamadı", false)
+		return
+	}
+	d := bag.pc.LocalDescription()
+	u.dosyaSinyali(bag.ad, map[string]any{"tur": "teklif", "bag": bag.id, "sdp": map[string]string{"type": d.Type.String(), "sdp": d.SDP}})
 }
 
 func (u *Uygulama) bagKapat(bag *dosyaBagi, neden string, karsiKapatti bool) {
@@ -722,57 +686,49 @@ func (u *Uygulama) gonderimiIptalEt(akt *gidenAktarim) {
 
 // ---------------------------------------------------------------- indiren
 
-// indirmeKlasoru: XDG İndirilenler klasörü (~/Downloads, ~/İndirilenler…).
-func indirmeKlasoru() string {
-	ev, _ := os.UserHomeDir()
-	if b, err := os.ReadFile(filepath.Join(ev, ".config", "user-dirs.dirs")); err == nil {
-		for _, s := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(s, "XDG_DOWNLOAD_DIR=") {
-				d := strings.Trim(strings.TrimPrefix(s, "XDG_DOWNLOAD_DIR="), `"`)
-				d = strings.ReplaceAll(d, "$HOME", ev)
-				if bilgi, err := os.Stat(d); err == nil && bilgi.IsDir() {
-					return d
-				}
-			}
+// bosAd: klasörde var olmayan bir yol (ad.uzantı, ad (1).uzantı, …); inerken kullanılacak ".part"lı
+// hali de yoktur. Dosya sistemine sığmayan ad (çoğunda 255 bayt; şifreli ev klasöründe 143) kısalır,
+// uzantısı kalır.
+func bosAd(klasor, ad string) (string, error) {
+	ad = temizAd(ad, windowsMu)
+	uz := filepath.Ext(ad)
+	if len(uz) > 32 {
+		uz = "" // uzantı değil, noktalı uzun bir ad
+	}
+	kok := strings.TrimSuffix(ad, uz)
+	enUzun := 255
+	for i := 0; i < 10000; i++ {
+		ek := uz
+		if i > 0 {
+			ek = fmt.Sprintf(" (%d)%s", i, uz)
+		}
+		yol := filepath.Join(klasor, baytaKisalt(kok, enUzun-len(ek+".part"))+ek)
+		_, err := os.Lstat(yol)
+		if errors.Is(err, os.ErrNotExist) {
+			_, err = os.Lstat(yol + ".part")
+		}
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return yol, nil
+		case errors.Is(err, syscall.ENAMETOOLONG) && enUzun > 143:
+			enUzun = 143
+			i--
+		case err != nil:
+			return "", err
 		}
 	}
-	for _, d := range []string{filepath.Join(ev, "Downloads"), filepath.Join(ev, "İndirilenler")} {
-		if bilgi, err := os.Stat(d); err == nil && bilgi.IsDir() {
-			return d
-		}
-	}
-	d := filepath.Join(ev, "Downloads")
-	if os.MkdirAll(d, 0o755) == nil {
-		return d
-	}
-	return "."
+	return "", errors.New("klasörde boş ad bulunamadı: " + ad)
 }
 
-// bosAd: klasörde var olmayan bir ad (ad.uzantı, ad (1).uzantı, …).
-func bosAd(klasor, ad string) string {
-	ad = strings.Map(func(r rune) rune {
-		if r == '/' || r == 0 {
-			return '_'
-		}
-		return r
-	}, ad)
-	if ad == "" || ad == "." || ad == ".." {
-		ad = "dosya"
+// baytaKisalt: s'nin en çok n baytlık başı (harf ortasından kesilmez).
+func baytaKisalt(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	uz := filepath.Ext(ad)
-	kok := strings.TrimSuffix(ad, uz)
-	for i := 0; ; i++ {
-		aday := ad
-		if i > 0 {
-			aday = fmt.Sprintf("%s (%d)%s", kok, i, uz)
-		}
-		yol := filepath.Join(klasor, aday)
-		if _, err := os.Stat(yol); errors.Is(err, os.ErrNotExist) {
-			if _, err := os.Stat(yol + ".part"); errors.Is(err, os.ErrNotExist) {
-				return yol
-			}
-		}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
+	return s[:n]
 }
 
 func (u *Uygulama) dosyaIndir(k *dosyaKaydi) {
@@ -793,9 +749,11 @@ func (u *Uygulama) dosyaIndir(k *dosyaKaydi) {
 		u.durum(k.sahip+" şu an bu dosyayı sunmuyor (programı ya da sayfası kapalı).", true)
 		return
 	}
-	klasor := indirmeKlasoru()
-	hedef := bosAd(klasor, k.Ad)
-	f, err := os.OpenFile(hedef+".part", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	hedef, err := bosAd(indirmeKlasoru(), k.Ad)
+	var f *os.File
+	if err == nil {
+		f, err = os.OpenFile(hedef+".part", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	}
 	if err != nil {
 		u.durum("Dosya yazılamıyor: "+err.Error(), true)
 		return
@@ -815,7 +773,7 @@ func (akt *gelenAktarim) kanalKoy(dc *webrtc.DataChannel) {
 }
 
 func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
-	bag := u.aliciBagi(akt.kisi)
+	bag, yeni := u.aliciBagi(akt.kisi)
 	if bag == nil {
 		u.indirmeBitti(akt, "Bağlantı kurulamadı.")
 		return
@@ -823,6 +781,9 @@ func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
 	ordered := true
 	dc, err := bag.pc.CreateDataChannel("dosya", &webrtc.DataChannelInit{Ordered: &ordered})
 	if err != nil {
+		if yeni {
+			u.bagKapat(bag, "", false)
+		}
 		u.indirmeBitti(akt, "Bağlantı kurulamadı.")
 		return
 	}
@@ -856,6 +817,9 @@ func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
 			u.aktarimKoptu(akt, akt.kisi+" yanıt vermedi")
 		}
 	})
+	if yeni {
+		u.dosyaTeklifiVer(bag)
+	}
 }
 
 // indirmeMesaji: veri kanalının goroutine'inde (parçalar doğrudan diske yazılır).
@@ -988,8 +952,18 @@ func (u *Uygulama) indirmeyiTamamla(akt *gelenAktarim) {
 		akt.yeniden.Stop()
 	}
 	err := f.Close()
+	yarim := akt.hedef + ".part"
 	if err == nil {
-		err = os.Rename(akt.hedef+".part", akt.hedef)
+		if _, e := os.Lstat(akt.hedef); !errors.Is(e, os.ErrNotExist) {
+			// İnerken bu adda başka bir dosya belirdi: üstüne yazılmaz.
+			if y, e := bosAd(filepath.Dir(akt.hedef), akt.bilgi.Ad); e == nil {
+				akt.hedef = y
+			}
+		}
+		err = adDegistir(yarim, akt.hedef)
+	}
+	if err == nil {
+		indirilenIsareti(akt.hedef)
 	}
 	if dc := akt.kanal; dc != nil {
 		akt.kanalKoy(nil)
@@ -1008,7 +982,7 @@ func (u *Uygulama) indirmeyiTamamla(akt *gelenAktarim) {
 	if sure > 0.5 {
 		hiz = " · " + boyutYaz(int64(float64(akt.bilgi.Boyut-akt.hizBaz)/sure)) + "/sn"
 	}
-	u.ui.Yaz(u.ui.Yesil("✓ İndirildi: ") + akt.hedef + u.ui.Soluk(hiz))
+	u.ui.Yaz(u.ui.Yesil(tamamIsareti+" İndirildi: ") + akt.hedef + u.ui.Soluk(hiz))
 	u.istemGuncelle()
 }
 

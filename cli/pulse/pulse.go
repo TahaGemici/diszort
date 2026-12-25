@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package pulse: PulseAudio yerel protokolünün saf Go istemcisi.
 //
 // Linux masaüstlerinde ses sunucusu ya PulseAudio'dur ya da PipeWire'ın PulseAudio uyumluluk katmanı

@@ -40,8 +40,24 @@ func TestEskiAyarGecisi(t *testing.T) {
 	if err != nil || b.Anahtar != "abc" || b.Ses.MikSeviye != 120 || b.Kisiler["zeynep"].Seviye != 40 {
 		t.Fatalf("yeniden okunamadı: %v %+v", err, b)
 	}
-	if bilgi, _ := os.Stat(yol); bilgi.Mode().Perm() != 0o600 {
+	if bilgi, _ := os.Stat(yol); !windowsMu && bilgi.Mode().Perm() != 0o600 {
 		t.Fatalf("izin %v", bilgi.Mode().Perm())
+	}
+}
+
+// Elle bozulmuş ayar dosyası (kişisi null) programı düşürmez.
+func TestBosKisiAyari(t *testing.T) {
+	yol := filepath.Join(t.TempDir(), "diszort.json")
+	os.WriteFile(yol, []byte(`{"sunucu":"https://chat.ornek.com","kisiler":{"ali":null,"zeynep":{"seviye":40,"yayinSeviye":100}}}`), 0o600)
+	a, err := ayarOku(yol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.kisi("ali").Seviye != 100 || a.kisi("zeynep").Seviye != 40 {
+		t.Fatalf("%+v %+v", a.kisi("ali"), a.kisi("zeynep"))
+	}
+	if err := a.Kaydet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

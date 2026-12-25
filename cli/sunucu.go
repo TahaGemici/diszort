@@ -127,8 +127,8 @@ func (u *Uygulama) baglan() {
 			s := yeniSoket(c)
 			u.ws = s
 			u.sonSunucu = time.Now()
-			ses := u.sesKanal
-			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.ayar.Anahtar, "ses": ses})
+			u.girisSes = u.sesKanal
+			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.ayar.Anahtar, "ses": u.girisSes})
 			go u.oku(s)
 		})
 	}()

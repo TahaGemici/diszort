@@ -2,12 +2,14 @@
 // programın yanındaki diszort.json'da. Web istemcisiyle aynı protokolü konuşur: yazılı ve sesli
 // kanallar, RNNoise ve konuşma eşiği, kayıplara karşı yedek (RED), ekran ve ses paylaşımı, P2P
 // dosya, giriş istekleri, beyaz liste, kanal ve sunucu yönetimi. Fare yok; başkalarının ekranı
-// gösterilmez. ./diszort tmux'ta iki bölme açar: solda sohbet (yazılan mesaj olarak gider), sağda
-// komut konsolu (tmux.go). Açılışta yeni sürüm varsa kendini günceller. Terminal değilken (betik,
-// deneme) satır satır okur ve yazar.
+// gösterilmez. İki bölme açılır: solda sohbet (yazılan mesaj olarak gider), sağda komut konsolu
+// (Linux'ta tmux'ta: tmux.go; Windows'ta kendisi çizer: bolme.go). Açılışta yeni sürüm varsa kendini
+// günceller. Terminal değilken (betik, deneme) satır satır okur ve yazar. İşletim sistemine göre
+// değişenler: *_linux.go, *_windows.go.
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,7 +23,6 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -39,19 +40,6 @@ func surumYazisi() string {
 	return "Diszort " + surum
 }
 
-const yardimMetni = `%s — terminalden Diszort
-
-  ./diszort                      tmux'ta açılır: solda sohbet (yazdığın mesaj olarak gider), sağda
-                                 komutlar; ayar dosyasındaki sunucuya bağlanır (ilk açılışta sorulur)
-  ./diszort https://sunucu/…     o sunucuya bağlanır (giriş bağlantısı, #anahtar=… da olur)
-  ./diszort --guncelle           son sürüme günceller (açılışta zaten kendiliğinden güncellenir)
-  ./diszort --surum              sürümü yazar
-
-tmux gerekir (sudo apt install tmux). Ayarlar: %s
-Bölmeler arası Alt+←/→. Komut bölmesinde "yardım" komutları listeler. Sohbette: Alt+↑/↓ kanal,
-↑/↓ ve PgUp/PgDn kaydır, Esc en alta, Alt+M mikrofon, Alt+D sağırlaştır. Ctrl+C: hepsini kapatır.
-`
-
 func main() {
 	argv := os.Args[1:]
 	bayrak := func(adlar ...string) bool {
@@ -67,7 +55,7 @@ func main() {
 	ayarDosyasi := ayarYolu()
 	switch {
 	case len(argv) > 0 && argv[0] == "komut":
-		// tmux'taki komut bölmesi (başlatıcı açar; elle de açılabilir).
+		// Komut konsolu: tmux'taki komut bölmesi (başlatıcı açar) ya da elle açılan başka bir pencere.
 		if err := konsolIstemcisi(ayarDosyasi); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -95,18 +83,15 @@ func main() {
 	// Az iş parçacığı: goroutine'ler çoğunlukla bekler; çok çekirdekte boşuna dönen iş parçacıkları
 	// (zamanlayıcı) işlemci harcamasın. Ekran kodlayıcısının kendi (C) iş parçacıkları bundan etkilenmez.
 	runtime.GOMAXPROCS(min(2, runtime.NumCPU()))
-	if runtime.GOOS != "linux" {
-		fmt.Fprintln(os.Stderr, "Diszort CLI yalnızca Linux'ta çalışır.")
-		os.Exit(1)
-	}
 	betik := os.Getenv("DISZORT_BETIK") == "1" || !terminalMi()
 	if !betik && !bolmede() {
-		// Kullanıcının açtığı ./diszort: tmux'ta iki bölme (başarıda buraya dönülmez).
+		// Kullanıcının açtığı ./diszort. Linux'ta tmux'ta iki bölme (başarıda buraya dönülmez: sohbet
+		// kendi bölmesinde yeniden başlar); tek pencerede denetim ve güncellemeden sonra buradan sürer.
 		if err := baslat(argv, ayarDosyasi); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			kapanmadanBekle()
 			os.Exit(1)
 		}
-		return
 	}
 	// Geliştirme: işlemci profili (DISZORT_PROFIL=dosya).
 	if y := os.Getenv("DISZORT_PROFIL"); y != "" {
@@ -122,17 +107,45 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		if bolmede() {
-			// Bölme kapanınca hata görünmez kalmasın.
-			satirOku("\nKapatmak için Enter… ")
-		}
+		kapanmadanBekle()
 	}
-	if bolmede() {
-		tmuxKapat(ayarDosyasi)
-	}
+	bolmeleriKapat(ayarDosyasi)
 	if err != nil {
 		os.Exit(1)
 	}
+}
+
+// kapanmadanBekle: programla birlikte penceresi de kapanacaksa hata okunabilsin.
+func kapanmadanBekle() {
+	if pencereKapanacak() {
+		satirOku("\nKapatmak için Enter… ")
+	}
+}
+
+// adresArgumanlari: kullanıcının verdiği argümanlar: yalnızca sunucu adresi (ya da giriş bağlantısı).
+func adresArgumanlari(argv []string) ([]string, error) {
+	var arg []string
+	for _, a := range argv {
+		if strings.HasPrefix(a, "-") {
+			return nil, fmt.Errorf("bilinmeyen seçenek: %s (%s --yardim)", a, programAdi())
+		}
+		if _, _, ok := adresDuzelt(a); !ok {
+			return nil, errors.New("geçersiz sunucu adresi: " + a)
+		}
+		arg = append(arg, a)
+	}
+	return arg, nil
+}
+
+// tekBaslat: tek pencerede açılıştan önce: zaten açık mı, yeni sürüm var mı (varsa güncellenip yeniden
+// başlar).
+func tekBaslat(ayarDosyasi string) error {
+	if acikMi(ayarDosyasi) {
+		return errors.New("Diszort bu klasörde zaten açık (başka bir pencerede)")
+	}
+	ayar, _ := ayarOku(ayarDosyasi)
+	acilistaGuncelle(ayar)
+	return nil
 }
 
 // errYenidenBaslat: /güncelle: program yeni sürümle aynı terminalde yeniden başlar.
@@ -158,7 +171,7 @@ func calistir(argv []string, ayarDosyasi string, betik bool) error {
 		return errors.New("Diszort bu klasörde zaten açık")
 	}
 	if err != nil {
-		if tamEkran {
+		if tamEkran && !tekPencere() { // komut bölmesi (tmux) ona bağlanır
 			return fmt.Errorf("komut konsolunun soketi açılamadı: %w", err)
 		}
 		dinleyici = nil
@@ -174,7 +187,7 @@ func calistir(argv []string, ayarDosyasi string, betik bool) error {
 	}
 	if sunucu == "" {
 		if betik {
-			return errors.New("sunucu adresi verilmeli: ./diszort https://sunucu")
+			return errors.New("sunucu adresi verilmeli: " + programAdi() + " https://sunucu")
 		}
 		fmt.Println("Diszort — ilk açılış.\nSunucunun adresini ya da sana verilen giriş bağlantısını yapıştır (ör. https://chat.ornek.com).")
 		satir, err := satirOku("Adres: ")
@@ -246,11 +259,16 @@ func yeniMi(s *surumBilgisi) bool {
 	return s != nil && s.Commit != "" && s.Commit != commit && s.Surum >= surum
 }
 
+// varlikAdi: yayınlanan dosyalardan bu sisteminki.
 func varlikAdi() string {
+	ad := "diszort-" + runtime.GOOS + "-x64"
 	if runtime.GOARCH == "arm64" {
-		return "diszort-linux-arm64"
+		ad = "diszort-" + runtime.GOOS + "-arm64"
 	}
-	return "diszort-linux-x64"
+	if windowsMu {
+		ad += ".exe"
+	}
+	return ad
 }
 
 // guncelle: programı son sürümle değiştir (s: önceden alınmış sürüm bilgisi; nil: şimdi sorulur).
@@ -295,40 +313,27 @@ func dosyayiGuncelle(s *surumBilgisi, program string, bildir func(string)) error
 	if y.StatusCode != 200 {
 		return fmt.Errorf("indirilemedi (HTTP %d)", y.StatusCode)
 	}
-	gecici := filepath.Join(filepath.Dir(program), ".diszort.yeni")
-	f, err := os.OpenFile(gecici, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	// Geçici dosya her güncellemenin kendisinin: aynı anda güncellenen iki Diszort (iki terminal) aynı
+	// dosyaya yazsa program bozulabilirdi.
+	f, err := os.CreateTemp(filepath.Dir(program), ".diszort-*.yeni")
 	if err != nil {
 		return err
 	}
+	gecici := f.Name()
+	defer os.Remove(gecici) // yerine konduysa artık yok
 	h := sha256.New()
 	_, err = io.Copy(io.MultiWriter(f, h), y.Body)
-	f.Close()
+	err = cmp.Or(err, f.Chmod(0o755), f.Close())
 	if err != nil {
-		os.Remove(gecici)
 		return err
 	}
 	if beklenen := s.Sha256[ad]; beklenen != hex.EncodeToString(h.Sum(nil)) {
-		os.Remove(gecici)
 		return errors.New("indirilen dosyanın özeti tutmuyor; güncellenmedi")
 	}
-	if err := os.Rename(gecici, program); err != nil {
-		os.Remove(gecici)
-		return err
-	}
-	return nil
+	return yerineKoy(gecici, program)
 }
 
-// yenidenBaslat: güncellenen programı aynı terminalde, aynı argümanlarla yeniden başlat. Yeni süreç
-// açılışta yeniden güncellemeye bakmaz (bir şey ters giderse döngüye girmesin).
-func yenidenBaslat() error {
-	program, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	return syscall.Exec(program, append([]string{program}, os.Args[1:]...), append(os.Environ(), "DISZORT_GUNCELLENDI=1"))
-}
-
-// acilistaGuncelle: başlatıcıda, tmux açılmadan: yeni sürüm yayınlandıysa indirir, özetini denetler,
+// acilistaGuncelle: başlatıcıda, sohbet açılmadan: yeni sürüm yayınlandıysa indirir, özetini denetler,
 // kendini değiştirip yeniden başlar (başarıda geri dönmez). Ağ yoksa ya da bir şey ters giderse eski
 // sürümle açılır. Kapatmak: komut bölmesinde "ayar güncelleme kapalı" (ya da DISZORT_GUNCELLEME=0).
 func acilistaGuncelle(ayar *Ayar) {

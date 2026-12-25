@@ -36,6 +36,14 @@ func gidenleriTut(u *Uygulama) func() []map[string]any {
 	}
 }
 
+// sahteKonsol: komut konsoluna yazılanlar.
+type sahteKonsol struct{ strings.Builder }
+
+func (k *sahteKonsol) yaz(metin string) { k.WriteString(metin + "\n") }
+func (k *sahteKonsol) istem(string)     {}
+func (k *sahteKonsol) sor(string, bool) {}
+func (k *sahteKonsol) sorBitti()        {}
+
 func turleri(liste []map[string]any, tur string) (l []map[string]any) {
 	for _, m := range liste {
 		if m["type"] == tur {
@@ -122,12 +130,20 @@ func TestGirmedenBosKomut(t *testing.T) {
 	u.satirGeldi("/   ")
 }
 
+// dosyaAdresi: yolun file:// hali (dosya yöneticisinden yapıştırılınca böyle gelebilir).
+func dosyaAdresi(yol string) string {
+	if windowsMu {
+		yol = "/" + filepath.ToSlash(yol)
+	}
+	return (&url.URL{Scheme: "file", Path: yol}).String()
+}
+
 func TestDosyaYolundaArti(t *testing.T) {
 	yol := filepath.Join(t.TempDir(), "C++ notları %20 (1).txt")
 	if err := os.WriteFile(yol, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if v := yolAc((&url.URL{Scheme: "file", Path: yol}).String()); v != yol {
+	if v := yolAc(dosyaAdresi(yol)); v != yol {
 		t.Fatalf("%q", v)
 	}
 }
@@ -150,7 +166,7 @@ func TestKonsoldaDosyaYolu(t *testing.T) {
 // Komut bölmesinde "/" yazılmadan da Tab tamamlar.
 func TestKonsoldaTab(t *testing.T) {
 	u := denemeUygulamasi(t)
-	tamamla := konsolTamamlayicisi(u)
+	tamamla := konsolTamamlayicisi(u.tamamla)
 	for _, d := range [][2]string{{"kanall", "kanallar "}, {"/kanall", "/kanallar "}, {"git oy", "git oyun"}, {"at zey", "at zeynep "}} {
 		sonuc := make(chan string, 1)
 		go func() {
@@ -185,14 +201,31 @@ func TestTamamlama(t *testing.T) {
 			t.Errorf("%q → %q, beklenen %q", girdi, y, beklenen)
 		}
 	}
+	// Büyük/küçük harfi farklı dosyalar: ortak baş uydurulmaz (yazılan yol var olmalı).
+	harfler := t.TempDir()
+	for _, ad := range []string{"Film1.mkv", "film2.mkv"} {
+		os.WriteFile(filepath.Join(harfler, ad), nil, 0o600)
+	}
+	yolu, sayi := "/dosya "+harfler+"/", 2
+	if windowsMu {
+		yolu += "film" // orada harfin büyüğü küçüğü bir
+	}
+	if y, o := u.tamamlaIc("/dosya " + harfler + "/"); !strings.EqualFold(y, yolu) || len(o) != sayi {
+		t.Errorf("%q %v", y, o)
+	}
 	klasor := filepath.Join(t.TempDir(), "Ali'nin Arşivi")
 	os.Mkdir(klasor, 0o755)
 	dosya := filepath.Join(klasor, `tatil "2026" \ yaz.txt`)
-	os.WriteFile(dosya, []byte("x"), 0o600)
 	kacir := strings.NewReplacer(" ", `\ `, "'", `\'`).Replace
-	for _, girdi := range []string{"/dosya " + filepath.Dir(klasor) + "/Al", "/dosya " + kacir(klasor) + "/ta", "/dosya " + kacir(klasor[:len(klasor)-3]), `/dosya "` + klasor + `/ta`} {
+	girdiler := []string{"/dosya " + filepath.Dir(klasor) + "/Al", "/dosya " + kacir(klasor) + "/ta", "/dosya " + kacir(klasor[:len(klasor)-3]), `/dosya "` + klasor + `/ta`}
+	if windowsMu {
+		dosya = filepath.Join(klasor, "tatil 2026'da.txt")
+		girdiler = []string{"/dosya " + filepath.Dir(klasor) + `\al`, `/dosya "` + klasor + `\TA`, `/dosya "` + klasor[:len(klasor)-3], `/dosya "` + klasor + `"\ta`}
+	}
+	os.WriteFile(dosya, []byte("x"), 0o600)
+	for _, girdi := range girdiler {
 		y, _ := u.tamamlaIc(girdi)
-		if strings.HasSuffix(y, "/") { // klasör tamamlandı: içindeki dosya
+		if strings.HasSuffix(y, "/") || strings.HasSuffix(y, `\`) { // klasör tamamlandı: içindeki dosya
 			y, _ = u.tamamlaIc(y)
 		}
 		yollar := yollariAyir(strings.TrimPrefix(y, "/dosya "))
@@ -247,7 +280,7 @@ func TestTemizleKomutu(t *testing.T) {
 		gun        int
 	}{
 		{"", "", 0}, {"30", "", 30}, {"#oyun", "k2", 0}, {"oyun 30", "k2", 30}, {"30 oyun", "k2", 30},
-		{"Film Gecesi", "k3", 0}, {"#Film Gecesi 7", "k3", 7}, {"Oda 5", "k5", 0}, {"Oda 6", "k4", 6}, {"Oda 5 10", "k5", 10},
+		{"Film Gecesi", "k3", 0}, {"#Film Gecesi 7", "k3", 7}, {"Oda 5", "k5", 0}, {"Oda 7", "k4", 7}, {"Oda 5 90", "k5", 90},
 	} {
 		u.ui.soru = nil
 		u.satirGeldi("/temizle " + d.arg)
@@ -262,10 +295,14 @@ func TestTemizleKomutu(t *testing.T) {
 			t.Errorf("%q: %v", d.arg, g)
 		}
 	}
-	u.ui.soru = nil
-	u.satirGeldi("/temizle yokböylebirkanal 5")
-	if u.ui.soru != nil {
-		t.Error("olmayan kanal için onay soruldu")
+	// Olmayan kanal; sunucunun kabul etmediği süre (onaydan sonra "geçersiz" demesin; -5 "bütün mesajlar"
+	// gibi soruluyordu).
+	for _, arg := range []string{"yokböylebirkanal 7", "-5", "3", "oyun 5", "5 oyun", "Oda 6"} {
+		u.ui.soru = nil
+		u.satirGeldi("/temizle " + arg)
+		if u.ui.soru != nil {
+			t.Errorf("%q: onay soruldu: %s", arg, u.ui.soru.metin)
+		}
 	}
 }
 
@@ -879,6 +916,75 @@ func TestVazgecilenKanal(t *testing.T) {
 		t.Fatal("sonra yeniden girilemedi")
 	}
 	u.sesKapat(true)
+}
+
+// Kanala girişten vazgeçip hemen yeniden girince, ilk girişin süresi dolduğunda ikincisi iptal olmaz
+// (mikrofon ve hoparlör kapanıyordu).
+func TestYenidenGirisSuresi(t *testing.T) {
+	t.Setenv("PULSE_SERVER", "unix:/olmayan")
+	defer func(s time.Duration) { girisSuresi = s }(girisSuresi)
+	girisSuresi = 300 * time.Millisecond
+	u := denemeUygulamasi(t)
+	gidenleriTut(u)
+	u.sesAc("s1")
+	u.sesKapat(true)
+	time.Sleep(200 * time.Millisecond)
+	u.sesAc("s1")
+	bas := time.Now()
+	donene(t, u, "ilk girişin süresi doldu", func() bool { return time.Since(bas) > 200*time.Millisecond })
+	if !u.sesGiriliyor {
+		t.Fatal("ikinci giriş, ilkinin süresi dolunca iptal edildi")
+	}
+	donene(t, u, "yanıt gelmeyince vazgeçilir", func() bool { return !u.sesGiriliyor })
+}
+
+// Yeniden bağlanırken giriş "kanala dönüyorum" der. Yanıtı gelmeden kanaldan ayrılan, sunucudaki
+// askıdaki yerini bırakır (bir dakika kanalda görünüyordu).
+func TestBaglanirkenAyrilan(t *testing.T) {
+	t.Setenv("PULSE_SERVER", "unix:/olmayan")
+	s := sahteSunucuAc(t)
+	for i, ayril := range []bool{true, false} {
+		u := denemeUygulamasi(t)
+		u.ayar.Sunucu = s.adres
+		u.bagli = false
+		u.sesKanal = "s1"
+		u.baglan()
+		if g := s.bekle(t, u, "giris"); g["ses"] != "s1" {
+			t.Fatalf("giriş: %v", g)
+		}
+		tur := "ses-gir"
+		if ayril {
+			u.sesKapat(true)
+			tur = "ses-cik"
+		}
+		s.yolla(t, i, hazirIletisi)
+		s.bekle(t, u, tur)
+		u.sesKapat(false)
+	}
+}
+
+// Okunmamış mesajı olan kanal silinince sayısı da gider (sekme başlığındaki toplamda kalıyordu).
+func TestSilinenKanalinOkunmamislari(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenleriTut(u)
+	u.okunmamis["k2"], u.bahsedilen["k2"] = 3, true
+	gelsin(t, u, `{"type":"kanallar","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}]}`)
+	if len(u.okunmamis) != 0 || len(u.bahsedilen) != 0 {
+		t.Fatalf("silinen kanalın okunmamışları duruyor: %v %v", u.okunmamis, u.bahsedilen)
+	}
+}
+
+// Beyaz listenin sınırı sunucunun söylediğidir (küçültülünce eski, büyük sınır yazılıyordu).
+func TestBeyazListeSiniri(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenleriTut(u)
+	k := &sahteKonsol{}
+	u.ui.konsol = k
+	u.maxKullanici = 20
+	gelsin(t, u, `{"type":"beyaz-liste","kisiler":[{"ad":"ali","son_giris":0}],"maxKullanici":5}`)
+	if s := renksiz(k.String()); !strings.Contains(s, "Beyaz liste 1/5") {
+		t.Fatal(s)
+	}
 }
 
 // Sunucu her güncellendiğinde sürüme bir kez bakılır (6 saatlik yeni bir denetim döngüsü başlamaz).

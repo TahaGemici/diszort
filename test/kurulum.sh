@@ -219,10 +219,11 @@ CIKTI=$(kur -s v26.11.25) || true
 denetle "Docker'lı eski sürüme dönülemeyeceği söylenir" iceriyor "$CIKTI" "Docker'lı eski bir sürüm"
 kur -s v26.12.02 >/dev/null
 denetle "belirli bir sürüme dönülür, otomatik güncelleme kapanır" esit "$(surum) $(systemctl is-active diszort-guncelle.timer) $(systemctl is-enabled diszort-guncelle.timer)" "v26.12.02-bbbbbbb inactive disabled"
+printf 'TANI=0' >>"$VERI/.env" # elle düzenlenmiş: son satırında satır sonu yok
 # http_proxy tanımlı makinede de: sağlık sorusu vekile gitmemeli (9. kapıda kimse yok).
 MAX_KULLANICI=9 http_proxy=http://127.0.0.1:9 no_proxy=localhost DISZORT_YAYIN="http://localhost:$PORT" kur >/dev/null || true
 denetle "argümansız çalıştırınca son sürüm ve otomatik güncelleme" esit "$(surum) $(systemctl is-active diszort-guncelle.timer)" "v26.12.04-eeeeeee active"
-denetle "ayarlar korunur, ortamda verilen yazılır" esit "$(grep -c '^ILK_ANAHTAR=' "$VERI/.env") $(grep '^MAX_KULLANICI=' "$VERI/.env")" "1 MAX_KULLANICI=9"
+denetle "ayarlar korunur, ortamda verilen yazılır (son satıra yapışmaz)" esit "$(grep -c '^ILK_ANAHTAR=' "$VERI/.env") $(grep '^TANI=' "$VERI/.env") $(grep '^MAX_KULLANICI=' "$VERI/.env")" "1 TANI=0 MAX_KULLANICI=9"
 
 # ---------------------------------------------------------------- kaldırma (README'deki komutlar)
 

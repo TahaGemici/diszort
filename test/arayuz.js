@@ -1777,6 +1777,13 @@ async function girisli(secenek = {}) {
 			for (let i = 0; i < 60 && s.oc.wsler.length === once; i++) await bekle(50);
 			await bekle(20);
 		},
+		// Sesli kanala girer (kanalda bora var).
+		async seseGir(kisiler = ['bora']) {
+			s.window.eval("sesAc('sesli-sohbet')");
+			await bekle(60);
+			gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler, ice: ICE, devam: false });
+			await bekle(40);
+		},
 		yazilar: () => [...s.d.querySelectorAll('#mesajlar .metin')].map((x) => x.textContent),
 		async gonder(metin) {
 			s.d.getElementById('metin').value = metin;
@@ -2071,6 +2078,189 @@ function ayriSayfalar() {
 		s.d.getElementById('temizle').disabled = true;
 		for (let i = 0; i < 3; i++) s.gelsin({ type: 'hata', message: 'Sunucuda bir hata oldu; tekrar dene.' });
 		denetle('temizlik reddedilince düğme açılır, sunucu bilgisi bir kez istenir', !s.d.getElementById('temizle').disabled && s.say('sunucu-bilgi') === 1, String(s.say('sunucu-bilgi')));
+	});
+
+	// --- giriş yanıtı beklenirken sesli kanaldan ayrılan: sunucudaki askıdaki yeri de bırakılır
+	yandan(async () => {
+		const s = await girisli();
+		await s.seseGir();
+		await s.kopsun();
+		denetle('yeniden bağlanırken dönülecek sesli kanal söylenir', s.son('giris').ses === 'sesli-sohbet');
+		s.w.eval('sesKapat()');
+		await s.hazir();
+		denetle('yanıt gelmeden ayrılan kanalda hayalet kalmaz', s.say('ses-cik') === 1 && s.say('ses-gir') === 1, `${s.say('ses-cik')} ${s.say('ses-gir')}`);
+		await s.kopsun();
+		await s.hazir();
+		denetle('sonraki bağlantıda yeniden çıkılmaz', s.say('ses-cik') === 1 && s.son('giris').ses === '');
+	});
+
+	// --- silinen kanalın okunmamışları sekme başlığında kalmaz
+	yandan(async () => {
+		const s = await girisli();
+		for (let i = 1; i <= 2; i++) s.gelsin({ type: 'yazi', kanal: 'muhabbet', mesaj: yaziMesaji(i) });
+		denetle('okunmamış sayısı sekme başlığında', s.d.title === '(2) Diszort', s.d.title);
+		s.gelsin({ type: 'kanallar', kanallar: kanallar.filter((k) => k.id !== 'muhabbet') });
+		denetle('kanal silinince sayısı başlıktan gider', s.d.title === 'Diszort', s.d.title);
+		s.gelsin({ type: 'kanallar', kanallar });
+		denetle('aynı adla yeniden açılan kanal okunmuş başlar', !s.d.querySelector('#yazi-kanallari .rozet'));
+	});
+
+	// --- çok dosya paylaşan: bildirilen liste sunucunun sınırını (500 dosya, 64 KB ileti) aşmaz
+	yandan(async () => {
+		const s = await girisli();
+		s.w.eval("for (let i = 0; i < 3000; i++) paylasimlarim.set(i.toString(16).padStart(24, '0'), new File(['x'], 'a'))");
+		await s.kopsun();
+		await s.hazir();
+		const ileti = s.son('dosya-sun');
+		denetle('binlerce dosyada en yeni 500 dosya bildirilir', ileti.idler.length === 500 && ileti.idler.at(-1) === (2999).toString(16).padStart(24, '0') && JSON.stringify(ileti).length < 64 * 1024, `${ileti.idler.length} dosya, ${JSON.stringify(ileti).length} bayt`);
+		s.w.eval("paylasimiBirak((2999).toString(16).padStart(24, '0'))");
+		denetle('paylaşım durdurulunca da', s.son('dosya-sun').idler.length === 500 && s.son('dosya-sun').idler.at(-1) === (2998).toString(16).padStart(24, '0'));
+	});
+
+	// --- indirme: son parça diske yazılırken iptal; bağlantı yokken iptal edilen dosya sonra yeniden indirilebilir
+	yandan(async () => {
+		const s = await girisli();
+		s.w.eval(`{
+			const akt = { yon: 'gelen', id: 'x', bilgi: {}, ad: 'x.zip', kisi: 'bora', boyut: 1, yazilan: 1, bitti: false, yazici: { tur: 'bellek', bitir: () => new Promise((r) => setTimeout(() => r(new Blob(['a'])), 60)), iptal: async () => {} } };
+			indirmeyiTamamla(akt);
+			indirmeBitti(akt, '');
+		}`);
+		await bekle(120);
+		denetle('son anda iptal edilen indirme kaydedilmez', !s.w.eval("alinanlar.has('x')") && !s.oc.indirilen.length && !/indirildi/.test(s.d.getElementById('durum').textContent));
+
+		const belge = '3'.repeat(24);
+		s.w.localStorage.setItem('dosya-yazici', 'bellek');
+		s.gelsin({ type: 'dosya-durum', sunulan: [belge] });
+		s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(1, '', { dosya: { id: belge, ad: 'notlar.txt', boyut: 4 } }) });
+		const dugmesi = (ad) => [...s.d.querySelectorAll(`.p2p-dosya[data-dosya="${belge}"] button`)].find((x) => x.textContent === ad);
+		dugmesi('İndir').click();
+		await bekle(20);
+		await s.kopsun();
+		dugmesi('İptal').click();
+		denetle('bağlantı yokken indirilemez', dugmesi('İndir').disabled);
+		await s.hazir({ sunulanDosyalar: [belge] });
+		denetle('bağlantı gelince İndir düğmesi açılır', !dugmesi('İndir').disabled);
+	});
+
+	// --- mikrofon yeniden alınırken susturulursa açık kalmaz
+	yandan(async () => {
+		const s = await girisli();
+		const acikMi = () => s.oc.sonIz.readyState === 'live';
+		await s.seseGir();
+		s.oc.sonIz.bitir(); // aygıt çıkarıldı: 500 ms sonra yeniden alınacak
+		s.w.eval('mikDegistir()');
+		await bekle(700);
+		denetle('kesilen mikrofon, bu arada susturulduysa yeniden açılmaz', !acikMi() && !s.w.eval('mikrofon'));
+		s.w.eval('mikDegistir()');
+		await bekle(60);
+		denetle('susturma kalkınca alınır', acikMi() && s.w.eval('!!gidenIz && gidenIz.enabled'));
+		s.w.eval('mikrofonuYenile(); mikDegistir()');
+		await bekle(60);
+		denetle('mikrofon ayarı değişirken susturulduysa açık kalmaz', !acikMi() && !s.w.eval('mikrofon'));
+		s.w.eval('mikDegistir()');
+		await bekle(60);
+		denetle('sonra açılınca yine alınır', acikMi() && !!s.w.eval('mikrofon'));
+	});
+
+	// --- kanala girerken (yanıt yoldayken) mikrofon düğmesi: girince seçime uyulur
+	yandan(async () => {
+		const s = await girisli();
+		s.w.eval("sesAc('sesli-sohbet')");
+		await bekle(60);
+		s.w.eval('mikDegistir()');
+		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: false });
+		await bekle(60);
+		denetle('girerken susturulduysa mikrofon bırakılır', s.oc.sonIz.readyState === 'ended' && !s.w.eval('mikrofon'));
+		s.w.eval('sesKapat()');
+		s.w.eval("sesAc('sesli-sohbet')"); // susturulmuş giriliyor: mikrofon alınmaz
+		s.w.eval('mikDegistir()');
+		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: false });
+		await bekle(60);
+		denetle('girerken susturma kalktıysa mikrofon alınır', s.oc.sonIz.readyState === 'live' && s.w.eval('!!gidenIz && gidenIz.enabled'));
+	});
+
+	// --- vazgeçilen girişin süre denetimi, arkasından gelen yeni girişi bozmaz
+	yandan(async () => {
+		const s = await girisli();
+		const asil = s.w.setTimeout;
+		s.w.setTimeout = (f, ms, ...a) => asil.call(s.w, f, ms === 10000 ? 300 : ms, ...a);
+		s.w.eval("sesAc('sesli-sohbet')");
+		await bekle(100);
+		s.w.eval('sesKapat()');
+		await bekle(100);
+		s.w.eval("sesAc('sesli-sohbet')");
+		await bekle(180); // ilk girişin süresi doldu, ikincininki dolmadı
+		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: false });
+		await bekle(40);
+		denetle('çıkıp hemen yeniden girince mikrofon açık kalır', s.w.eval('sesKanal') === 'sesli-sohbet' && s.oc.sonIz.readyState === 'live' && !!s.w.eval('mikrofon'));
+	});
+
+	// --- bağlantı yokken yapılanlar sessizce kaybolmaz
+	yandan(async () => {
+		const s = await girisli();
+		const uyari = () => s.d.getElementById('durum').textContent;
+		const izleler = () => s.oc.gonderilen.filter((m) => m.type === 'izle' && m.to === 'bora').map((m) => m.izle).join();
+		await s.seseGir();
+		s.d.getElementById('sunucu-ac').click();
+		s.gelsin({ type: 'sunucu-bilgi', veritabani: 1, mesaj: 1, dosya: 0, bosAlan: 0, surum: 'v1' });
+		await s.kopsun();
+		s.w.eval("izlemeAyarla(esler.get('bora'), false)");
+		s.d.getElementById('temizle').click();
+		s.d.getElementById('pencere-form').dispatchEvent(new s.w.Event('submit', { cancelable: true, bubbles: true }));
+		denetle('bağlantı yokken sohbet temizlenmez, söylenir; düğme kilitlenmez', s.say('sohbet-temizle') === 0 && /bağlı değilsin/.test(uyari()) && !s.d.getElementById('temizle').disabled, uyari());
+		s.w.eval("durum(''); kanalEkleIste('yazi')");
+		s.d.getElementById('pencere-girdi').value = 'duyurular';
+		s.d.getElementById('pencere-form').dispatchEvent(new s.w.Event('submit', { cancelable: true, bubbles: true }));
+		denetle('bağlantı yokken kanal eklenmez, söylenir', s.say('kanal-ekle') === 0 && /bağlı değilsin/.test(uyari()), uyari());
+		const bilgiSayisi = s.say('sunucu-bilgi');
+		await s.hazir();
+		denetle('bağlantı gelince açık sunucu penceresi tazelenir', s.say('sunucu-bilgi') === bilgiSayisi + 1);
+		const once = izleler();
+		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: true });
+		await bekle(20);
+		denetle('bağlantı yokken kapatılan görüntü, dönünce paylaşana söylenir', izleler() === (once ? once + ',' : '') + 'false', izleler());
+	});
+
+	// --- "Mikrofonu dene": izin beklenirken pencere kapanırsa mikrofon açık kalmaz
+	yandan(async () => {
+		const s = await girisli();
+		const dugme = s.d.getElementById('ayar-mik-dene');
+		s.w.eval('ayarlarAc()');
+		dugme.click();
+		s.w.eval('ayarlarKapat()');
+		await bekle(60);
+		denetle('izin beklenirken kapatılan denemenin mikrofonu bırakılır', s.oc.mikrofon === 1 && s.oc.sonIz.readyState === 'ended' && dugme.textContent === 'Mikrofonu dene');
+		s.w.eval('ayarlarAc()');
+		dugme.click();
+		dugme.click(); // izin gelmeden ikinci tık: vazgeçer
+		await bekle(60);
+		denetle('izin beklenirken ikinci tık denemeyi bitirir', s.oc.sonIz.readyState === 'ended' && dugme.textContent === 'Mikrofonu dene');
+		dugme.click();
+		await bekle(60);
+		denetle('sonra yeniden denenebilir', s.oc.sonIz.readyState === 'live' && dugme.textContent === 'Denemeyi bitir');
+	});
+
+	// --- ses aygıtından paylaşım açılırken (ya da yakalaması tazelenirken) "Durdur": sonradan kendiliğinden başlamaz
+	yandan(async () => {
+		const s = await girisli({ firefox: true });
+		s.oc.ekranSesiYok = true;
+		s.oc.ekranSesiVer = false;
+		await s.seseGir();
+		s.w.eval("yayin.tazeleme = null; aygitSesiniPaylas('mon', 'Monitor of X')");
+		await bekle(700);
+		denetle('ses aygıtından paylaşılıyor', s.w.eval("yayin.aygit") === 'mon' && s.oc.aygitIzi.readyState === 'live');
+		s.w.eval('yakalamayiTazele(900)');
+		await bekle(50);
+		s.w.eval('yayinDurdur()');
+		await bekle(800);
+		denetle('tazelenirken durdurulan paylaşım geri gelmez', !s.w.eval('yayinVar()') && s.oc.aygitIzi.readyState === 'ended');
+		denetle('mikrofon yine açılır', s.oc.sonIz.readyState === 'live' && !!s.w.eval('mikrofon'));
+		await s.w.eval('yayinBaslat(false)');
+		s.w.eval("aygitSesiniPaylas('mon', 'Monitor of X')");
+		await bekle(50);
+		s.w.eval('yayinDurdur()');
+		await bekle(800);
+		denetle('ses eklenirken durdurulan ekran paylaşımı sesle sürmez', !s.w.eval('yayinVar()') && s.oc.aygitIzi.readyState === 'ended');
 	});
 
 	// --- 0) anahtar kurulum bağlantısı: #anahtar=… → localStorage + otomatik giriş

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand"
 	"net"
 	"os"
@@ -200,6 +201,8 @@ type Uygulama struct {
 	sesHedef      string
 	sesVazgecilen string // yanıtı beklenirken vazgeçilen giriş: "ses-girdi" geç gelse de girilmez
 	sesGiriliyor  bool
+	sesGirisi     int    // kaçıncı giriş denemesi (eskisinin süresi dolunca yenisi iptal olmasın)
+	girisSes      string // son girişte (yeniden bağlanırken) sunucuya bildirilen sesli kanal
 	esler         map[string]*Es
 	mikVar        bool
 	denemede      bool
@@ -211,6 +214,7 @@ type Uygulama struct {
 	dosyalar dosyaDurumu
 
 	guncelleme      *surumBilgisi
+	guncelleniyor   bool     // /güncelle sürüyor
 	bekleyenler     []func() // girmeden yazılanlar (girince yapılır)
 	bahsedilen      map[string]bool
 	yenidenBasliyor bool
@@ -218,12 +222,12 @@ type Uygulama struct {
 	// tam ekran sohbet (tamekran.go) ve komut konsolu (konsol.go)
 	ekran     *TamEkran
 	konsol    *konsolSunucu
-	dinleyici *net.UnixListener
+	dinleyici net.Listener
 }
 
 // yeniUygulama: tamEkran: sohbet terminali kaplar, komutlar komut konsolundan (yoksa satır arayüzü).
 // dinleyici: komut konsolunun soketi (nil: konsol yok).
-func yeniUygulama(ayar *Ayar, betik, tamEkran bool, dinleyici *net.UnixListener) *Uygulama {
+func yeniUygulama(ayar *Ayar, betik, tamEkran bool, dinleyici net.Listener) *Uygulama {
 	u := &Uygulama{
 		is:           make(chan func(), 1024),
 		ayar:         ayar,
@@ -287,12 +291,20 @@ func (u *Uygulama) Calis() error {
 	u.ui.Degisti = func(s string) { u.calistir(func() { u.girdiDegisti(s) }) }
 	u.ui.Tus = func(t string) { u.calistir(func() { u.tusGeldi(t) }) }
 	u.ui.Tamamla = u.tamamla
+	var konsollar cokluKonsol
 	if u.dinleyici != nil {
 		u.konsol = yeniKonsolSunucu(u.dinleyici, u.ui)
-		u.konsol.tamamla = konsolTamamlayicisi(u)
+		u.konsol.tamamla = konsolTamamlayicisi(u.tamamla)
 		u.konsol.tus = func(t string) { u.calistir(func() { u.tusGeldi(t) }) }
 		u.konsol.cik = func() { u.calistir(func() { u.bitir(nil) }) }
-		u.ui.konsol = u.konsol
+		konsollar = append(konsollar, u.konsol)
+	}
+	if u.ekran != nil && tekPencere() {
+		u.ekran.bolme = yeniKomutBolmesi(u)
+		konsollar = append(konsollar, u.ekran.bolme)
+	}
+	if len(konsollar) > 0 {
+		u.ui.konsol = konsollar
 	}
 	if err := u.ui.Baslat(); err != nil {
 		return err
@@ -701,6 +713,10 @@ func (u *Uygulama) kanallarGeldi(liste []Kanal) {
 		}
 	}
 	u.yayinDurumlariDegisti(onceki)
+	// Silinen kanalın okunmamışları: açılıp okunamaz, toplamda sonsuza dek kalırdı.
+	silinen := func(id string) bool { return u.kanalBilgi(id) == nil }
+	maps.DeleteFunc(u.okunmamis, func(id string, _ int) bool { return silinen(id) })
+	maps.DeleteFunc(u.bahsedilen, func(id string, _ bool) bool { return silinen(id) })
 	if u.aktifKanal != "" && u.kanalBilgi(u.aktifKanal) == nil {
 		u.aktifKanal = ""
 		if ilk := u.ilkKanal(); ilk != "" {
@@ -1396,6 +1412,9 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 				}
 			}
 			u.gonder(map[string]any{"type": "ses-gir", "kanal": u.sesKanal, "devam": true, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
+		} else if u.girisSes != "" {
+			// Giriş "kanala dönüyorum" demişti, yanıtı gelmeden çıkıldı: askıdaki yer bırakılsın.
+			u.gonder(map[string]any{"type": "ses-cik"})
 		}
 	}
 	u.istemGuncelle()
@@ -1464,7 +1483,10 @@ func (u *Uygulama) beyazListeGeldi(m Gelen) {
 	for _, k := range u.kimler {
 		cevrimici[k.Ad] = true
 	}
-	u.ui.Yaz(u.ui.Kalin(fmt.Sprintf("Beyaz liste %d/%d", len(kisiler), max(m.MaxKullanici, u.maxKullanici))))
+	if m.MaxKullanici > 0 {
+		u.maxKullanici = m.MaxKullanici
+	}
+	u.ui.Yaz(u.ui.Kalin(fmt.Sprintf("Beyaz liste %d/%d", len(kisiler), u.maxKullanici)))
 	for _, k := range kisiler {
 		durum := "çevrimdışı"
 		if cevrimici[k.Ad] {

@@ -10,3 +10,5 @@
 /cli/gurultu/rnnoise_w2c.*
 /cli/gurultu/wasm-rt*.h
 /cli/gurultu/wasm_rt_impl.c
+# Windows programının simgesi ve sürüm bilgisi (cli/windows/derle.sh)
+/cli/*.syso

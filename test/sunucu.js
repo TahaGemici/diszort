@@ -3,6 +3,8 @@
 //   - sistem saati geri alınınca (açılışta NTP düzeltmesi) giriş kilitlenmez
 //   - nasıl çıkarsa çıksın coturn'ü ve TURN sırrını taşıyan geçici klasörü geride bırakmaz
 //   - coturn ölürse sunucu da çıkar (systemd ikisini birden yeniden başlatır)
+//   - kopukken sesli kanaldan ayrılan, geri bağlanınca askıdaki yerinde hayalet kalmaz
+//   - ilk anahtarın dosyası yazılamazsa sonraki açılışta yeniden denenir (kilitli kalınmaz)
 //   - sürüm, kodun yanındaki SURUM dosyasından okunur
 //   - veritabanı: önceki sürümün dosyası açılır, yarım kayıt kalmaz, küçültme başarısız olsa da temizlenir
 //
@@ -128,6 +130,50 @@ const DENEMELER = {
 		b.kapat();
 		s.surec.kill('SIGTERM');
 		await s.bitti;
+	},
+
+	'geri bağlanırken "kanala dönüyorum" deyip hemen ayrılanın askıdaki yeri boşalır': async () => {
+		const s = sunucuAc('askida-ayrilan', { ortam: { GIRIS_ARALIK_MS: '0', SES_ASKI_MS: '60000' } });
+		await s.acildi();
+		const ilk = baglan(s);
+		await ilk.acildi;
+		ilk.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR });
+		await ilk.bekle('hazir');
+		ilk.yolla({ type: 'ses-gir', kanal: 'sesli-sohbet' });
+		await ilk.bekle('ses-girdi');
+		ilk.kapat();
+		// Yeri askıda: kopan geri gelene kadar kanalda görünür.
+		await kosul('yer askıya alındı', () => /askıda/.test(s.gunluk));
+		assert.equal((await s.saglik()).kisi, 1);
+		// Giriş iletisi yoldayken "Ayrıl"a basıldı: önce kanala döneceğini söylemişti, sonra çıktı.
+		const b = baglan(s);
+		await b.acildi;
+		b.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR, ses: 'sesli-sohbet' });
+		await b.bekle('hazir');
+		b.yolla({ type: 'ses-cik' });
+		b.yolla({ type: 'ping' });
+		await b.bekle('pong');
+		assert.equal((await s.saglik()).kisi, 0, 'ayrılan, süre dolana kadar kanalda hayalet kaldı');
+		b.kapat();
+		s.surec.kill('SIGTERM');
+		await s.bitti;
+	},
+
+	'ilk anahtarın dosyası yazılamazsa açılış durur; sonraki açılış yeniden dener': async () => {
+		const ortam = { GIRIS_ARALIK_MS: '0' };
+		const engel = path.join(GECICI, 'ilk-anahtar', 'veri', 'ilk-anahtar.txt');
+		fs.mkdirSync(engel, { recursive: true }); // dosyanın yerinde klasör: yazılamaz
+		const s = sunucuAc('ilk-anahtar', { ortam });
+		assert.equal(await s.bitti, 1, s.gunluk);
+		assert.match(s.gunluk, /Beyaz liste hazırlanamadı/);
+		fs.rmdirSync(engel);
+		const yeni = sunucuAc('ilk-anahtar', { ortam });
+		await yeni.acildi();
+		assert.ok(fs.existsSync(engel), 'anahtar kaydedildi ama kimseye verilmedi: sunucuya hiç girilemez');
+		assert.match(fs.readFileSync(engel, 'utf8'), new RegExp('Anahtar: ' + ANAHTAR));
+		assert.equal((await gir(yeni)).type, 'hazir');
+		yeni.surec.kill('SIGTERM');
+		await yeni.bitti;
 	},
 
 	'son giriş zamanı yazılamasa da (disk dolu) girene hata gösterilmez': async () => {

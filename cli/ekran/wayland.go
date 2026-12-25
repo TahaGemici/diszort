@@ -1,3 +1,5 @@
+//go:build linux
+
 package ekran
 
 // Wayland'de ekran yakalama: masaüstü portalı (org.freedesktop.portal.ScreenCast, D-Bus) kullanıcıya
@@ -153,6 +155,18 @@ static const struct pw_stream_events pw_olaylar = {
 	.process = pw_isle,
 };
 
+static void pw_kapat(pwa *a) {
+	if (!a) return;
+	if (a->dongu) p_tl_stop(a->dongu);
+	if (a->akis) { p_stream_disconnect(a->akis); p_stream_destroy(a->akis); }
+	if (a->cekirdek) p_core_disconnect(a->cekirdek);
+	if (a->baglam) p_ctx_destroy(a->baglam);
+	if (a->dongu) p_tl_destroy(a->dongu);
+	pthread_mutex_destroy(&a->mu);
+	free(a->kare);
+	free(a);
+}
+
 static pwa *pw_ac(int fd, uint32_t dugum, int kare, char *hata, int n) {
 	if (pw_yukle(hata, n)) return NULL;
 	pwa *a = calloc(1, sizeof(pwa));
@@ -160,12 +174,12 @@ static pwa *pw_ac(int fd, uint32_t dugum, int kare, char *hata, int n) {
 	pthread_mutex_init(&a->mu, NULL);
 	a->dongu = p_tl_new("diszort-ekran", NULL);
 	a->baglam = a->dongu ? p_ctx_new(p_tl_get_loop(a->dongu), NULL, 0) : NULL;
-	if (!a->baglam || p_tl_start(a->dongu) < 0) { snprintf(hata, n, "PipeWire döngüsü başlatılamadı"); return NULL; }
+	if (!a->baglam || p_tl_start(a->dongu) < 0) { snprintf(hata, n, "PipeWire döngüsü başlatılamadı"); pw_kapat(a); return NULL; }
 	p_tl_lock(a->dongu);
 	a->cekirdek = p_connect_fd(a->baglam, fcntl(fd, F_DUPFD_CLOEXEC, 5), NULL, 0);
-	if (!a->cekirdek) { p_tl_unlock(a->dongu); snprintf(hata, n, "PipeWire'a bağlanılamadı"); return NULL; }
+	if (!a->cekirdek) { p_tl_unlock(a->dongu); snprintf(hata, n, "PipeWire'a bağlanılamadı"); pw_kapat(a); return NULL; }
 	a->akis = p_stream_new(a->cekirdek, "Diszort ekran", p_props_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL));
-	if (!a->akis) { p_tl_unlock(a->dongu); snprintf(hata, n, "PipeWire akışı kurulamadı"); return NULL; }
+	if (!a->akis) { p_tl_unlock(a->dongu); snprintf(hata, n, "PipeWire akışı kurulamadı"); pw_kapat(a); return NULL; }
 	p_stream_add_listener(a->akis, &a->dinleyici, &pw_olaylar, a);
 	uint8_t tampon[1024];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(tampon, sizeof(tampon));
@@ -180,7 +194,7 @@ static pwa *pw_ac(int fd, uint32_t dugum, int kare, char *hata, int n) {
 		SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&hiz, &hizEnaz, &hizEncok));
 	int r = p_stream_connect(a->akis, PW_DIRECTION_INPUT, dugum, PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS, p, 1);
 	p_tl_unlock(a->dongu);
-	if (r < 0) { snprintf(hata, n, "PipeWire akışına bağlanılamadı (%d)", r); return NULL; }
+	if (r < 0) { snprintf(hata, n, "PipeWire akışına bağlanılamadı (%d)", r); pw_kapat(a); return NULL; }
 	return a;
 }
 
@@ -195,17 +209,6 @@ static int pw_kilitle(pwa *a, uint8_t **veri, int *g, int *y, int *adim, int *rg
 }
 static void pw_birak(pwa *a) { pthread_mutex_unlock(&a->mu); }
 static const char *pw_hata(pwa *a) { return a->hata; }
-
-static void pw_kapat(pwa *a) {
-	if (!a) return;
-	if (a->dongu) p_tl_stop(a->dongu);
-	if (a->akis) { p_stream_disconnect(a->akis); p_stream_destroy(a->akis); }
-	if (a->cekirdek) p_core_disconnect(a->cekirdek);
-	if (a->baglam) p_ctx_destroy(a->baglam);
-	if (a->dongu) p_tl_destroy(a->dongu);
-	free(a->kare);
-	free(a);
-}
 */
 import "C"
 
@@ -236,8 +239,9 @@ const portalAdi = "org.freedesktop.portal.Desktop"
 const portalYolu = dbus.ObjectPath("/org/freedesktop/portal/desktop")
 const ekranArayuzu = "org.freedesktop.portal.ScreenCast"
 
-// portalIstegi: portal yöntemini çağır ve isteğin yanıtını (Response sinyali) bekle.
-func portalIstegi(conn *dbus.Conn, metod string, sure time.Duration, secenek map[string]dbus.Variant, args ...any) (map[string]dbus.Variant, error) {
+// portalIstegi: portal yöntemini çağır ve isteğin yanıtını (Response sinyali) bekle; vazgec kapanırsa
+// beklenmez (çağıran D-Bus bağlantısını kapatınca portal seçim penceresini de kapatır).
+func portalIstegi(conn *dbus.Conn, vazgec <-chan struct{}, metod string, sure time.Duration, secenek map[string]dbus.Variant, args ...any) (map[string]dbus.Variant, error) {
 	belirtec := fmt.Sprintf("diszort%d", rand.Int63())
 	secenek["handle_token"] = dbus.MakeVariant(belirtec)
 	gonderen := strings.ReplaceAll(strings.TrimPrefix(conn.Names()[0], ":"), ".", "_")
@@ -271,6 +275,8 @@ func portalIstegi(conn *dbus.Conn, metod string, sure time.Duration, secenek map
 			default:
 				return nil, errors.New("ekran paylaşımına izin verilmedi")
 			}
+		case <-vazgec:
+			return nil, errors.New("ekran seçiminden vazgeçildi")
 		case <-zaman:
 			return nil, errors.New("ekran seçimi zaman aşımına uğradı")
 		}
@@ -304,7 +310,7 @@ func waylandAc(s Secim) (*wayland, error) {
 	if v, err := nesne.GetProperty(ekranArayuzu + ".AvailableCursorModes"); err == nil {
 		imlecKipleri, _ = v.Value().(uint32)
 	}
-	sonuc, err := portalIstegi(conn, "CreateSession", 15*time.Second, map[string]dbus.Variant{"session_handle_token": dbus.MakeVariant(fmt.Sprintf("diszort%d", rand.Int63()))})
+	sonuc, err := portalIstegi(conn, s.Vazgec, "CreateSession", 15*time.Second, map[string]dbus.Variant{"session_handle_token": dbus.MakeVariant(fmt.Sprintf("diszort%d", rand.Int63()))})
 	if err != nil {
 		return nil, fmt.Errorf("portal oturumu açılamadı: %w", err)
 	}
@@ -328,10 +334,10 @@ func waylandAc(s Secim) (*wayland, error) {
 			secenek["restore_token"] = dbus.MakeVariant(s.IzinBelirteci)
 		}
 	}
-	if _, err := portalIstegi(conn, "SelectSources", 15*time.Second, secenek, w.oturum); err != nil {
+	if _, err := portalIstegi(conn, s.Vazgec, "SelectSources", 15*time.Second, secenek, w.oturum); err != nil {
 		return nil, fmt.Errorf("kaynak seçilemedi: %w", err)
 	}
-	sonuc, err = portalIstegi(conn, "Start", 3*time.Minute, map[string]dbus.Variant{}, w.oturum, "")
+	sonuc, err = portalIstegi(conn, s.Vazgec, "Start", 3*time.Minute, map[string]dbus.Variant{}, w.oturum, "")
 	if err != nil {
 		return nil, err
 	}

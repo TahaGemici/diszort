@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"testing"
 	"time"
 )
@@ -34,7 +33,7 @@ func TestKonsolSunucu(t *testing.T) {
 	ui.Istem("#genel> ")
 	k.baslat()
 
-	c, err := net.DialUnix("unix", nil, konsolAdresi(ad))
+	c, err := konsolBaglan(ad)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +103,7 @@ func TestKonsolSunucu(t *testing.T) {
 	if m := al(); m.T != "bitti" {
 		t.Fatalf("kapanış: %+v", m)
 	}
-	// Ad yeniden kullanılabilir (soyut soket, dosya kalmaz).
+	// Ad yeniden kullanılabilir (dosya kalmaz).
 	l2, err := konsolDinle(ad)
 	if err != nil {
 		t.Fatalf("kapandıktan sonra açılmadı: %v", err)

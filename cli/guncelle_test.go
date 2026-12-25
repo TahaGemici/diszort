@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,7 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Güncelleme: sürüm bilgisi, dosyanın indirilmesi, özetin denetlenmesi ve yerine konması; özet
@@ -45,7 +50,7 @@ func TestGuncelleme(t *testing.T) {
 	if b, _ := os.ReadFile(program); string(b) != string(yeniIcerik) {
 		t.Fatalf("dosya değişmedi: %q", b)
 	}
-	if fi, _ := os.Stat(program); fi.Mode().Perm()&0o100 == 0 {
+	if fi, _ := os.Stat(program); !windowsMu && fi.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("çalıştırılabilir değil: %v", fi.Mode())
 	}
 	// Özet tutmazsa: eski dosya kalır, geçici dosya silinir.
@@ -58,8 +63,8 @@ func TestGuncelleme(t *testing.T) {
 	if b, _ := os.ReadFile(program); string(b) != "eski" {
 		t.Fatalf("eski dosya bozuldu: %q", b)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(program), ".diszort.yeni")); !os.IsNotExist(err) {
-		t.Fatal("geçici dosya kaldı")
+	if l, _ := os.ReadDir(filepath.Dir(program)); len(l) != 1 {
+		t.Fatalf("geçici dosya kaldı: %v", l)
 	}
 	// Aynı commit: güncellenecek bir şey yok.
 	commit = "bbbbbbb"
@@ -72,4 +77,82 @@ func TestGuncelleme(t *testing.T) {
 			t.Errorf("çalışan %s, yayındaki %s (başka commit): yeni sayılması %v olmalıydı", surum, son, yeni)
 		}
 	}
+}
+
+// Aynı klasörde aynı anda iki güncelleme (iki terminalde açılış): biri yarıda kalsa da program bozulmaz.
+func TestAyniAndaIkiGuncelleme(t *testing.T) {
+	icerik := bytes.Repeat([]byte("yeni sürüm\n"), 10000)
+	ozet := sha256.Sum256(icerik)
+	s := &surumBilgisi{Surum: "v99.1.1", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
+	var kacinci atomic.Int32
+	geldi := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	birak := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	sunucu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := int(kacinci.Add(1)) - 1
+		if i == 0 {
+			w.Write(icerik)
+		} else {
+			w.Write(icerik[:len(icerik)/2])
+		}
+		w.(http.Flusher).Flush()
+		close(geldi[i])
+		<-birak[i]
+		if i == 1 {
+			panic(http.ErrAbortHandler) // ikincisinin bağlantısı yarıda kopar
+		}
+	}))
+	defer sunucu.Close()
+	t.Setenv("DISZORT_INDIRME", sunucu.URL)
+	program := filepath.Join(t.TempDir(), "diszort")
+	os.WriteFile(program, []byte("eski"), 0o755)
+	sonuc := [2]chan error{make(chan error, 1), make(chan error, 1)}
+	for i := range 2 {
+		go func() { sonuc[i] <- dosyayiGuncelle(s, program, func(string) {}) }()
+		<-geldi[i]
+		time.Sleep(200 * time.Millisecond) // gelen diske yazılsın
+	}
+	close(birak[0])
+	if err := <-sonuc[0]; err != nil {
+		t.Fatal(err)
+	}
+	close(birak[1])
+	if err := <-sonuc[1]; err == nil {
+		t.Fatal("yarıda kopan indirme başarılı sayıldı")
+	}
+	if b, _ := os.ReadFile(program); !bytes.Equal(b, icerik) {
+		t.Fatalf("program bozuldu: %d bayt, beklenen %d", len(b), len(icerik))
+	}
+	if l, _ := os.ReadDir(filepath.Dir(program)); len(l) != 1 {
+		t.Fatalf("geçici dosya kaldı: %v", l)
+	}
+}
+
+// /güncelle ikinci kez yazılınca ikinci bir indirme başlamaz.
+func TestIkiKezGuncelle(t *testing.T) {
+	var istek atomic.Int32
+	birak := make(chan struct{})
+	sunucu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		istek.Add(1)
+		<-birak
+		json.NewEncoder(w).Encode(surumBilgisi{Surum: "v1.1.1", Commit: "aaaaaaa"})
+	}))
+	defer sunucu.Close()
+	bitir := sync.OnceFunc(func() { close(birak) })
+	defer bitir() // deneme düşerse sunucu.Close() yanıtlanmamış isteği beklemesin
+	t.Setenv("DISZORT_INDIRME", sunucu.URL)
+	eskiSurum, eskiCommit := surum, commit
+	surum, commit = "v1.1.1", "aaaaaaa"
+	defer func() { surum, commit = eskiSurum, eskiCommit }()
+	u := denemeUygulamasi(t)
+	u.satirGeldi("/güncelle")
+	donene(t, u, "sürüme bakıldı", func() bool { return istek.Load() == 1 })
+	u.satirGeldi("/güncelle")
+	time.Sleep(200 * time.Millisecond)
+	if n := istek.Load(); n != 1 {
+		t.Fatalf("%d kez bakıldı", n)
+	}
+	bitir()
+	donene(t, u, "sonuç", func() bool { return strings.Contains(u.ekran.bildirim, "Zaten son sürüm") })
+	u.satirGeldi("/güncelle")
+	donene(t, u, "bitince yeniden denenebilir", func() bool { return istek.Load() == 2 })
 }

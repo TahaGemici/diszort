@@ -16,6 +16,7 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -38,7 +39,7 @@ type Es struct {
 
 	trMik, trPay, trGoruntu *webrtc.RTPTransceiver
 	mikIz, payIz            *sesIzi
-	goruntuIz               *webrtc.TrackLocalStaticSample
+	goruntuIz               *goruntuIzi
 	izlerEklendi            bool
 
 	adaylar       []bekleyenAday
@@ -143,6 +144,32 @@ func (s *sesIzi) ID() string                { return s.tur }
 func (s *sesIzi) RID() string               { return "" }
 func (s *sesIzi) StreamID() string          { return "diszort-" + s.tur }
 func (s *sesIzi) Kind() webrtc.RTPCodecType { return webrtc.RTPCodecTypeAudio }
+
+// goruntuIzi: ekran karelerini (VP8) RTP paketlerine bölüp gönderen iz. Damga karenin yakalandığı andır:
+// kare atlanınca ya da yakalama duraklayınca (kimse izlemiyor, ekran gizli) da gerçek zamanla ilerler.
+// Kare başına sabit süre eklense geride kalır; izleyen gecikmeyi büyütür, sesle görüntü ayrılır.
+type goruntuIzi struct {
+	*webrtc.TrackLocalStaticRTP
+	mu  sync.Mutex
+	bol codecs.VP8Payloader
+	seq uint16
+	bas uint32 // ilk karenin damgası (rastgele)
+}
+
+func yeniGoruntuIzi() *goruntuIzi {
+	iz, _ := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, "goruntu", "diszort-goruntu")
+	return &goruntuIzi{TrackLocalStaticRTP: iz, bol: codecs.VP8Payloader{EnablePictureID: true}, seq: uint16(rand.Uint32()), bas: rand.Uint32()}
+}
+
+func (g *goruntuIzi) gonder(kare []byte, an time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	parcalar := g.bol.Payload(1200-12, kare)
+	for i, p := range parcalar {
+		g.seq++
+		g.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: i == len(parcalar)-1, SequenceNumber: g.seq, Timestamp: g.bas + uint32(an*90/time.Millisecond)}, Payload: p})
+	}
+}
 
 // kodekleriGuncelle: yeniden anlaşmada karşı taraf RED'i bırakmış/eklemiş olabilir.
 func (s *sesIzi) kodekleriGuncelle(snd *webrtc.RTPSender) {
@@ -306,7 +333,7 @@ func (u *Uygulama) pcKur(es *Es, oturum string) {
 	es.durum = webrtc.PeerConnectionStateNew
 	es.mikIz = yeniSesIzi("mik")
 	es.payIz = yeniSesIzi("pay")
-	es.goruntuIz, _ = webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, "goruntu", "diszort-goruntu")
+	es.goruntuIz = yeniGoruntuIzi()
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c == nil {
 			return
@@ -818,7 +845,7 @@ func (u *Uygulama) esDurumDegisti(es *Es) {
 		u.izleGerekiyorsa(es)
 		u.izleriKaydet()
 		u.anahtarKareIste()
-		go u.esIstatistik(es)
+		go u.esIstatistik(es, es.pc)
 	} else if es.sorunBasi.IsZero() {
 		es.sorunBasi = time.Now()
 	}
@@ -839,12 +866,9 @@ func (u *Uygulama) redleriAyarla(es *Es) {
 	}
 }
 
-// esIstatistik: bağlantı türü (P2P/TURN) ve gidiş-dönüş süresi.
-func (u *Uygulama) esIstatistik(es *Es) {
-	pc := es.pc
-	if pc == nil {
-		return
-	}
+// esIstatistik: bağlantı türü (P2P/TURN) ve gidiş-dönüş süresi (kendi goroutine'inde; es'e yalnızca
+// olay döngüsünde dokunulur).
+func (u *Uygulama) esIstatistik(es *Es, pc *webrtc.PeerConnection) {
 	rapor := pc.GetStats()
 	tip, rtt := "", 0.0
 	for _, s := range rapor {

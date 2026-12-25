@@ -78,7 +78,7 @@ func TestKacisCoz(t *testing.T) {
 	durumlar := map[string]string{
 		"\x1b[A": "yukari", "\x1b[1;3A": "alt+yukari", "\x1b[1;5B": "ctrl+asagi", "\x1b\x1b[A": "alt+yukari",
 		"\x1b[5~": "sayfa-yukari", "\x1b[6~": "sayfa-asagi", "\x1b[1;5H": "ctrl+bas", "\x1b[Z": "shift+tab",
-		"\x1b[1;3C": "sozcuk-sag", "\x1bOA": "yukari", "\x1bm": "alt+m", "\x1b1": "alt+1", "\x1b\r": "alt+enter",
+		"\x1b[1;3C": "alt+sag", "\x1b[1;5D": "sozcuk-sol", "\x1b[17~": "f6", "\x1bOA": "yukari", "\x1bm": "alt+m", "\x1b1": "alt+1", "\x1b\r": "alt+enter",
 		"\x1b[3~": "sil", "\x1b[200~": "yapistir",
 	}
 	for dizi, beklenen := range durumlar {

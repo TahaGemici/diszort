@@ -1,5 +1,6 @@
 #!/bin/sh
 # Terminal istemcisini tek dosya olarak derler: cikti/diszort-linux-x64 ve cikti/surum.json (özet).
+# Windows'unki: cli/windows/derle.sh.
 # Gerekenler: Go, gcc ve C kitaplıklarının geliştirme paketleri (programa gömülürler):
 #   sudo apt install golang gcc libopus-dev libvpx-dev libyuv-dev libspeexdsp-dev libpipewire-0.3-dev wabt
 # Ortam değişkenleri: SURUM (vYY.AA.GG), COMMIT, DEPO (güncelleme için), CIKTI (klasör).

@@ -11,17 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
-// Komut konsolu: sohbet tam ekranken komutlar tmux'un sağ bölmesinden verilir (./diszort komut;
-// başlatıcı açar, bkz. tmux.go).
-// Ana program yerel bir soket dinler: Linux'un soyut ad alanında (dosya oluşmaz); adı kullanıcı
-// kimliğinden ve ayar dosyasının yolundan türer, yani her kurulumun kendi konsolu olur. İki uç da
-// karşısının aynı kullanıcı olduğunu denetler (SO_PEERCRED). İletiler satır satır JSON:
+// Komut konsolu: sohbet tam ekranken komutlar başka bir terminalden verilir (./diszort komut):
+// Linux'ta tmux'un sağ bölmesi (başlatıcı açar, bkz. tmux.go); Windows'ta komut bölmesi sohbetin
+// penceresindedir (bolme.go), bu konsol ayrıca başka bir pencerede açılabilir.
+// Ana program yerel bir soket dinler: Linux'ta soyut ad alanında bir unix soketi (konsol_linux.go),
+// Windows'ta adlı boru (konsol_windows.go): dosya oluşmaz. Adı kullanıcıdan ve ayar dosyasının
+// yolundan türer, yani her kurulumun kendi konsolu olur; iki uç da karşısının aynı kullanıcı olduğunu
+// denetler. İletiler satır satır JSON:
 //
 //	program → konsol: hos (son satırlar + istem), yaz, istem, sor, sorbitti, tamam, bitti, yeniden
 //	konsol → program: satir, tamamla, tus, cik (Ctrl+C: program kapansın)
@@ -35,12 +34,11 @@ type konsolIleti struct {
 	Satirlar []string `json:"satirlar,omitempty"`
 }
 
-var errZatenAcik = errors.New("zaten açık")
-
-// konsolAdi: soketin adı (başındaki @: soyut ad alanı).
-func konsolAdi(ayarDosyasi string) string {
-	return fmt.Sprintf("@diszort-%d-%s", os.Getuid(), ayarKimligi(ayarDosyasi))
-}
+var (
+	errZatenAcik = errors.New("zaten açık")
+	// errBaskasinin: soketin öbür ucu başka bir kullanıcının programı.
+	errBaskasinin = errors.New("soketi başka bir kullanıcının programı tutuyor")
+)
 
 // ayarKimligi: ayar dosyasının yolundan: aynı dosyayı kullananlar birbirini bulur, başkaları karışmaz.
 func ayarKimligi(ayarDosyasi string) string {
@@ -48,34 +46,25 @@ func ayarKimligi(ayarDosyasi string) string {
 	if err != nil {
 		yol = ayarDosyasi
 	}
-	h := sha256.Sum256([]byte(yol))
+	h := sha256.Sum256([]byte(ayniYol(yol)))
 	return fmt.Sprintf("%x", h[:8])
 }
 
-func konsolAdresi(ad string) *net.UnixAddr { return &net.UnixAddr{Name: ad, Net: "unix"} }
-
-// karsiKullanici: soketin öbür ucundaki sürecin kullanıcısı.
-func karsiKullanici(c *net.UnixConn) (int, error) {
-	ham, err := c.SyscallConn()
+// acikMi: aynı ayar dosyasıyla açık bir Diszort var mı (komut konsolunun soketine bağlanılabiliyor mu).
+func acikMi(ayarDosyasi string) bool {
+	c, err := konsolBaglan(konsolAdi(ayarDosyasi))
 	if err != nil {
-		return -1, err
+		return false
 	}
-	var uc *unix.Ucred
-	var e error
-	if err := ham.Control(func(fd uintptr) { uc, e = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
-		return -1, err
-	}
-	if e != nil {
-		return -1, e
-	}
-	return int(uc.Uid), nil
+	c.Close()
+	return true
 }
 
 // ---------------------------------------------------------------- program tarafı
 
 type konsolSunucu struct {
 	ui        *Arayuz
-	dinleyici *net.UnixListener
+	dinleyici net.Listener
 	tamamla   func(girdi string) (string, []string)
 	tus       func(ad string)
 	cik       func()
@@ -92,7 +81,7 @@ type konsolSunucu struct {
 }
 
 type konsolIstemci struct {
-	c      *net.UnixConn
+	c      net.Conn
 	mu     sync.Mutex
 	gid    chan []byte
 	kapali bool
@@ -123,25 +112,7 @@ func (ist *konsolIstemci) kapat() {
 	}
 }
 
-// konsolDinle: dinlemeye başla. Aynı ayar dosyasıyla açık bir Diszort varsa errZatenAcik.
-func konsolDinle(ad string) (*net.UnixListener, error) {
-	l, err := net.ListenUnix("unix", konsolAdresi(ad))
-	if err == nil {
-		return l, nil
-	}
-	if errors.Is(err, syscall.EADDRINUSE) {
-		if c, e := net.DialUnix("unix", nil, konsolAdresi(ad)); e == nil {
-			uid, e2 := karsiKullanici(c)
-			c.Close()
-			if e2 == nil && uid == os.Getuid() {
-				return nil, errZatenAcik
-			}
-		}
-	}
-	return nil, err
-}
-
-func yeniKonsolSunucu(l *net.UnixListener, ui *Arayuz) *konsolSunucu {
+func yeniKonsolSunucu(l net.Listener, ui *Arayuz) *konsolSunucu {
 	return &konsolSunucu{dinleyici: l, ui: ui, istemciler: map[*konsolIstemci]bool{}}
 }
 
@@ -149,11 +120,11 @@ func (k *konsolSunucu) baslat() { go k.kabulEt() }
 
 func (k *konsolSunucu) kabulEt() {
 	for {
-		c, err := k.dinleyici.AcceptUnix()
+		c, err := k.dinleyici.Accept()
 		if err != nil {
 			return
 		}
-		if uid, err := karsiKullanici(c); err != nil || uid != os.Getuid() {
+		if !bizimMi(c) {
 			c.Close()
 			continue
 		}
@@ -318,7 +289,7 @@ func konsolIstemcisi(ayarDosyasi string) error {
 	a.HemenCik = !betik
 
 	var mu sync.Mutex
-	var c *net.UnixConn
+	var c net.Conn
 	tamamlar := map[int]chan konsolIleti{}
 	sayac := 0
 	gonder := func(m konsolIleti) {
@@ -385,15 +356,18 @@ func konsolIstemcisi(ayarDosyasi string) error {
 		return err
 	}
 	defer a.Bitir()
-	gecis := "Alt+←"
-	if os.Getenv("DISZORT_TMUX") == "kullanici" {
-		gecis = "Ctrl+B ←"
+	gecis := ""
+	switch {
+	case bolme && os.Getenv("DISZORT_TMUX") == "kullanici":
+		gecis = "Ctrl+B ←: sohbet · "
+	case bolme:
+		gecis = "Alt+←: sohbet · "
 	}
-	a.Yaz(a.Kalin("Diszort komutları") + a.Soluk(" · yazdığın komut olarak gider (başına / gerekmez) · yardım: liste · "+gecis+": sohbet · Ctrl+C: hepsini kapat"))
+	a.Yaz(a.Kalin("Diszort komutları") + a.Soluk(" · yazdığın komut olarak gider (başına / gerekmez) · yardım: liste · "+gecis+"Ctrl+C: hepsini kapat"))
 	a.Istem(a.Soluk("[bağlanıyor…] "))
 
 	// oku: bağlantı kapanana kadar; dönüş: programın söylediği neden ("" = bağlantı koptu).
-	oku := func(cc *net.UnixConn) string {
+	oku := func(cc net.Conn) string {
 		s := bufio.NewScanner(cc)
 		s.Buffer(make([]byte, 64*1024), 4<<20)
 		for s.Scan() {
@@ -443,7 +417,12 @@ func konsolIstemcisi(ayarDosyasi string) error {
 				return
 			default:
 			}
-			cc, err := net.DialUnix("unix", nil, konsolAdresi(ad))
+			cc, err := konsolBaglan(ad)
+			if errors.Is(err, errBaskasinin) {
+				a.Yaz(a.Kirmizi("Soketi başka bir kullanıcının programı tutuyor; bağlanılmadı."))
+				time.Sleep(3 * time.Second)
+				continue
+			}
 			if err != nil {
 				if bolme && time.Since(bekleme) > 15*time.Second {
 					// Sohbet bölmesi açılmadı ya da kapandı: tek başına beklemenin anlamı yok.
@@ -456,18 +435,12 @@ func konsolIstemcisi(ayarDosyasi string) error {
 					if bolme {
 						a.Istem(a.Soluk("[Diszort açılıyor…] "))
 					} else {
-						a.Yaz(a.Sari("Diszort açık değil.") + a.Soluk(" ./diszort açılınca buraya kendiliğinden bağlanır (çıkmak: Ctrl+C)."))
+						a.Yaz(a.Sari("Diszort açık değil.") + a.Soluk(" "+programAdi()+" açılınca buraya kendiliğinden bağlanır (çıkmak: Ctrl+C)."))
 						a.Istem(a.Soluk("[bekleniyor…] "))
 					}
 					dendi = true
 				}
 				time.Sleep(300 * time.Millisecond)
-				continue
-			}
-			if uid, err := karsiKullanici(cc); err != nil || uid != os.Getuid() {
-				cc.Close()
-				a.Yaz(a.Kirmizi("Soketi başka bir kullanıcının programı tutuyor; bağlanılmadı."))
-				time.Sleep(3 * time.Second)
 				continue
 			}
 			mu.Lock()

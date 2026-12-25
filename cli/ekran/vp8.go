@@ -4,7 +4,8 @@ package ekran
 
 /*
 #cgo CFLAGS: -O2
-#cgo LDFLAGS: -Wl,-Bstatic -lvpx -lyuv -Wl,-Bdynamic -lstdc++ -lm -lpthread
+#cgo linux LDFLAGS: -Wl,-Bstatic -lvpx -lyuv -Wl,-Bdynamic -lstdc++ -lm -lpthread
+#cgo windows LDFLAGS: -lvpx -lyuv -lstdc++ -lm
 #include <stdlib.h>
 #include <string.h>
 #include <vpx/vpx_encoder.h>
