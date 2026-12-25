@@ -669,9 +669,14 @@ func (b *Baglanti) komutGeldi(r *okur) {
 		if calma != nil {
 			r.u32()
 			ad := r.metin()
+			r.atla(2) // askıda mı, en uzun
+			hedef := r.u32()
 			b.mu.Lock()
 			calma.aygit = ad
 			b.mu.Unlock()
+			if r.h == nil {
+				calma.hedef.Store(int64(hedef))
+			}
 		}
 	}
 }
@@ -879,8 +884,8 @@ type Calma struct {
 	Indeks  uint32
 	Kanal   int
 	Hiz     int
-	aygit   string // çaldığı çıkışın adı (kullanıcı taşıyınca değişir; b.mu)
-	Hedef   int64  // sunucunun kabul ettiği hedef uzunluk (bayt)
+	aygit   string       // çaldığı çıkışın adı (kullanıcı taşıyınca değişir; b.mu)
+	hedef   atomic.Int64 // sunucunun kabul ettiği hedef uzunluk (bayt; başka çıkışa taşınınca değişir)
 	kredi   atomic.Int64
 	Bosalma atomic.Int64 // sunucu sesin bittiğini kaç kez bildirdi
 	kapali  atomic.Bool
@@ -912,7 +917,7 @@ func (b *Baglanti) CalmaAc(aygit string, kanal int, hedefMs int, ad string, ozel
 		a.Indeks = r.u32()
 		a.kredi.Store(int64(r.u32()))
 		r.atla(1)
-		a.Hedef = int64(r.u32())
+		a.hedef.Store(int64(r.u32()))
 		r.atla(4)
 		r.atla(1)
 		a.aygit = r.metin()
@@ -938,8 +943,9 @@ func (a *Calma) Aygit() string {
 // Kredi: sunucunun istediği, henüz yazılmamış ses (örnek çerçevesi).
 func (a *Calma) Kredi() int { return int(a.kredi.Load()) / (a.Kanal * 4) }
 
-// HedefCerceve: sunucudaki hedef tampon (örnek çerçevesi).
-func (a *Calma) HedefCerceve() int { return int(a.Hedef) / (a.Kanal * 4) }
+// HedefCerceve: sunucunun kuyrukta tuttuğu ses (örnek çerçevesi); istenenin bir kısmı çıkışın kendi
+// tamponundadır.
+func (a *Calma) HedefCerceve() int { return int(a.hedef.Load()) / (a.Kanal * 4) }
 
 // Yaz: araya geçmiş (interleaved) örnekleri yaz.
 func (a *Calma) Yaz(ornek []float32) error {

@@ -498,23 +498,31 @@ const tarayiciHatalari = [];
 
 	await dene('yankı engelleme: hoparlörden mikrofona dönen ses (oda) /ayar yankı açıkken Chromium\'a geri gitmez', async () => {
 		durCal(); // CLI'nın kendi konuşması dursun: mikrofona yalnızca hoparlörün yankısı gelsin
-		const modul = spawnSync('pactl', ['load-module', 'module-loopback', 'source=diszort_hoparlor.monitor', 'sink=diszort_mikkaynak', 'latency_msec=30'], { env: pulseOrtami, encoding: 'utf8' }).stdout.trim();
+		// adjust_time=0: odanın gecikmesi sabittir; modül kendi gecikmesini hız değiştirerek ayarlamasın.
+		const modul = spawnSync('pactl', ['load-module', 'module-loopback', 'source=diszort_hoparlor.monitor', 'sink=diszort_mikkaynak', 'latency_msec=30', 'adjust_time=0'], { env: pulseOrtami, encoding: 'utf8' }).stdout.trim();
 		assert.match(modul, /^\d+$/, 'loopback modülü yüklenemedi');
 		try {
 			cliYaz('/ayar eşik kapalı'); // eşik yankıyı gizlemesin: yalnızca yankı engelleme ölçülsün
-			await bekle(2500);
+			await bekle(1000);
+			// Makine takılır: CLI hoparlörün tamponunu büyütür, çalınanla yankısının arası değişir.
+			for (let i = 0; i < 4; i++) {
+				process.kill(cli.pid, 'SIGSTOP');
+				await bekle(200);
+				process.kill(cli.pid, 'SIGCONT');
+				await bekle(600);
+			}
 			const kapali = await farki(olcTarayici, 'taha', 'enerji', 3000);
 			cliYaz('/ayar yankı açık');
 			await bekle(4000); // mikrofon yeniden açılır, süzgeç oturur
 			let acik = await farki(olcTarayici, 'taha', 'enerji', 3000);
-			if (acik >= kapali / 5) {
-				// Süzgecin oturması makineye göre değişir (yerelde bir kez 4 sn yetmedi): bir kez daha ölç.
-				await bekle(3000);
+			if (acik >= kapali / 10) {
+				// Makine o sırada kendiliğinden takıldıysa süzgeç yeniden oturur: bir kez daha ölç.
+				await bekle(4000);
 				acik = await farki(olcTarayici, 'taha', 'enerji', 3000);
 			}
 			console.log(`     Chromium'a geri dönen kendi sesi: yankı engelleme kapalıyken enerji +${kapali.toFixed(4)}, açıkken +${acik.toFixed(4)} (${(10 * Math.log10(kapali / Math.max(acik, 1e-9))).toFixed(1)} dB)`);
 			assert.ok(kapali > 0.005, 'yankı oluşmadı (deneme düzeni)');
-			assert.ok(acik < kapali / 5, 'yankı engellenmedi');
+			assert.ok(acik < kapali / 10, 'yankı engellenmedi');
 		} finally {
 			spawnSync('pactl', ['unload-module', modul], { env: pulseOrtami });
 			cliYaz('/ayar yankı kapalı');

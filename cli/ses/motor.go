@@ -378,6 +378,12 @@ func (m *Motor) cikisDongusu(c *pulse.Calma) {
 		// 6 blok yaz: ses sunucusu kaçanı zaten sessizlikle geçti.
 		for i := 0; i < 6 && c.Kredi() >= 480; i++ {
 			m.karistir(blok, gecici)
+			m.mu.Lock()
+			mk := m.mik
+			m.mu.Unlock()
+			if mk != nil && mk.yanki != nil {
+				mk.yanki.calindi(blok, c.HedefCerceve())
+			}
 			if err := c.Yaz(blok); err != nil {
 				return
 			}
@@ -421,16 +427,7 @@ func (m *Motor) karistir(cikis, gecici []float32) {
 			cikis[i] += t[i]
 		}
 	}
-	// Yumuşak sınırlayıcı: taşma cızırtısı olmasın (döngü aşağıda); sonra çalınan yankı engelleyiciye.
-	defer func() {
-		m.mu.Lock()
-		mk := m.mik
-		hedef := m.cikisHedefMs
-		m.mu.Unlock()
-		if mk != nil && mk.yanki != nil {
-			mk.yanki.calindi(cikis, hedef+10)
-		}
-	}()
+	// Yumuşak sınırlayıcı: taşma cızırtısı olmasın.
 	for i, x := range cikis {
 		if x > 0.95 || x < -0.95 {
 			cikis[i] = float32(math.Tanh(float64(x)))

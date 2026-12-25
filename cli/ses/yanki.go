@@ -5,6 +5,9 @@ package ses
 // kendi seslerini geri duyar. CLI ne çaldığını tam olarak bilir: çalınan ses (karıştırıcının çıkışı)
 // gecikmesine göre hizalanıp mikrofondan uyarlamalı süzgeçle çıkarılır (SpeexDSP, 200 ms kuyruk),
 // kalan yankı ayrıca bastırılır. Varsayılan kapalı (kulaklıkta gerekmez, kapalıyken ses daha doğal).
+//
+// Süzgeç ancak çalınanla yankısı arasındaki süre sabitse ve yankı çalınandan sonra geliyorsa oturur
+// (yankiEngeli.esle).
 
 /*
 #cgo LDFLAGS: -Wl,-Bstatic -lspeexdsp -Wl,-Bdynamic -lm
@@ -43,11 +46,15 @@ import "C"
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"unsafe"
 )
 
-const yankiCerceve = 480 // 10 ms
+const (
+	yankiCerceve = 480 // 10 ms
+	yankiPay     = 960 // çalınan ses süzgece kuyruğun gerektirdiğinden 20 ms erken verilir
+)
 
 // yankiEngeli: çalınan sesin halkası + Speex durumu.
 type yankiEngeli struct {
@@ -55,7 +62,10 @@ type yankiEngeli struct {
 	y                *C.yanki
 	halka            [][]int16 // son ~1 sn'de çalınan bloklar (tek kanal)
 	yazilan          int       // toplam yazılan blok
-	gecikme          int       // mikrofonla çalınan arasındaki gecikme (blok)
+	gecikme          int       // yazılan blok en erken bu kadar blok sonra duyulur
+	gelen            int       // mikrofondan gelen blok
+	fark             int       // mikrofonun n. bloğuna çalınanın n+fark. bloğu verilir
+	farklar          []int     // blokların varış anlarına göre fark (son ~1 sn)
 	mik, uzak, cikis []int16
 }
 
@@ -64,7 +74,7 @@ func yeniYankiEngeli() (*yankiEngeli, error) {
 	if y == nil {
 		return nil, errors.New("yankı engelleyici kurulamadı")
 	}
-	e := &yankiEngeli{y: y, halka: make([][]int16, 100), gecikme: 5}
+	e := &yankiEngeli{y: y, halka: make([][]int16, 100)}
 	for i := range e.halka {
 		e.halka[i] = make([]int16, yankiCerceve)
 	}
@@ -85,8 +95,11 @@ func kirp16(v float32) int16 {
 	return int16(x)
 }
 
-// calindi: hoparlöre yazılan 10 ms (iki kanal, 480 çerçeve); gecikmeMs: çıkışla girişin toplam gecikmesi.
-func (e *yankiEngeli) calindi(blok []float32, gecikmeMs int) {
+// calindi: hoparlöre yazılan 10 ms (iki kanal, 480 çerçeve); kuyruk: ses sunucusunda çalınmayı bekleyen
+// ses (çerçeve). Gecikmenin kesin bilinen kısmı yalnızca budur; çıkışın, havanın ve mikrofonunki süzgece
+// kalır. Sunucu istenen tamponun hepsini kuyrukta tutmaz (150 ms isteyince 85 ms): istenene göre
+// hizalamak, takılma yüzünden tampon büyüyünce çalınanı yankısından sonra veriyordu.
+func (e *yankiEngeli) calindi(blok []float32, kuyruk int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	h := e.halka[e.yazilan%len(e.halka)]
@@ -94,8 +107,37 @@ func (e *yankiEngeli) calindi(blok []float32, gecikmeMs int) {
 		h[i] = kirp16((blok[2*i] + blok[2*i+1]) / 2)
 	}
 	e.yazilan++
-	// Süzgeç yankıyı 0-200 ms arasında arar: verilen çalınan ses yankıdan biraz önce olsun (20 ms pay).
-	e.gecikme = max(0, min(len(e.halka)-2, (gecikmeMs-20)/10))
+	if g := min(max(0, kuyruk-yankiPay)/yankiCerceve, len(e.halka)/2); g != e.gecikme {
+		e.gecikme = g
+		e.farklar = e.farklar[:0]
+	}
+}
+
+// esle: mikrofonun sıradaki bloğuna çalınanın kaçıncı bloğu verilecek? İki akış da kesintisiz ve aynı
+// hızda akar: aralarındaki fark sabittir, her blokta bir sonrakine geçilir. Blokların bize varış anı ise
+// oynar (ses sunucusu birkaçını birden ister ya da getirir, işlemci meşgulken geç kalınır); bloğu varış
+// anına göre seçmek aynı bloğu iki kez verip sonrakini atlıyor, yankı her seferinde 10 ms yer
+// değiştirdiği için süzgeç oturmuyordu. Varış anları yalnızca farkı bulmaya yarar: son bir saniyenin
+// ortancası iki blok saparsa (çıkış yeniden açıldı, iki aygıtın saati ayrıştı) fark düzeltilir.
+func (e *yankiEngeli) esle() int {
+	const ilk, pencere = 20, 100
+	e.gelen++
+	f := e.yazilan - 1 - e.gecikme - e.gelen
+	if len(e.farklar) == 0 {
+		e.fark = f
+	}
+	if len(e.farklar) < pencere {
+		e.farklar = append(e.farklar, f)
+	} else {
+		e.farklar[e.gelen%pencere] = f
+	}
+	if n := len(e.farklar); n == ilk || n == pencere && e.gelen%10 == 0 {
+		sirali := slices.Sorted(slices.Values(e.farklar))
+		if s := sirali[n/2] - e.fark; n == ilk || s >= 2 || s <= -2 {
+			e.fark = sirali[n/2]
+		}
+	}
+	return e.gelen + e.fark
 }
 
 // isle: mikrofonun 10 ms'si (tek kanal, yerinde).
@@ -104,8 +146,7 @@ func (e *yankiEngeli) isle(mik []float32) {
 		return
 	}
 	e.mu.Lock()
-	i := e.yazilan - 1 - e.gecikme
-	if i >= 0 && e.yazilan-i < len(e.halka) {
+	if i := e.esle(); i >= 0 && i < e.yazilan && e.yazilan-i < len(e.halka) {
 		copy(e.uzak, e.halka[i%len(e.halka)])
 	} else {
 		clear(e.uzak)

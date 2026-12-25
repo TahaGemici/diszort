@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"os/exec"
+	"strconv"
 	"testing"
 	"time"
 
@@ -126,5 +127,44 @@ topla:
 	t.Logf("%d örnek; 440 Hz %.4f, 1000 Hz %.4f", len(x)/2, a440, a1000)
 	if a440 < 0.1 || a1000 > 0.01 {
 		t.Fatalf("uygulamanın sesi temiz değil: 440 %.4f, 1000 %.4f", a440, a1000)
+	}
+}
+
+// Çalma akışı başka bir çıkışa taşınınca (kullanıcı seçti, kulaklık çıktı) adı ve kuyruğu yenilenir:
+// yankı engelleme çalınanı kuyruğun boyuna göre hizalar.
+func TestTasinanCalma(t *testing.T) {
+	deneme.PulseAudio(t)
+	// norewinds: çıkışın tamponu en çok 50 ms; istenenin kalanı kuyrukta tutulur.
+	if c, err := exec.Command("pactl", "load-module", "module-null-sink", "sink_name=kisa", "norewinds=1").CombinedOutput(); err != nil {
+		t.Fatalf("pactl: %s", c)
+	}
+	b, err := Baglan("Diszort deneme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Kapat()
+	var kuyruk [2]int
+	for i, ad := range []string{"hoparlor", "kisa"} {
+		c, err := b.CalmaAc(ad, 2, 150, "Diszort deneme", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Kapat()
+		kuyruk[i] = c.HedefCerceve()
+		if i == 0 {
+			continue
+		}
+		if kuyruk[0] == kuyruk[1] {
+			t.Fatalf("iki çıkışın kuyruğu aynı (%d çerçeve): deneme bir şey göstermez", kuyruk[0])
+		}
+		if s, err := exec.Command("pactl", "move-sink-input", strconv.Itoa(int(c.Indeks)), "hoparlor").CombinedOutput(); err != nil {
+			t.Fatalf("pactl: %s", s)
+		}
+		for son := time.Now().Add(3 * time.Second); c.Aygit() != "hoparlor" || c.HedefCerceve() != kuyruk[0]; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(son) {
+				t.Fatalf("taşındı; aygıt %q, kuyruk %d çerçeve (olması gereken %d)", c.Aygit(), c.HedefCerceve(), kuyruk[0])
+			}
+		}
+		t.Logf("kuyruk: hoparlor %d, kisa %d çerçeve", kuyruk[0], kuyruk[1])
 	}
 }
