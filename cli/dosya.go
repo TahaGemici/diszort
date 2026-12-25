@@ -37,6 +37,9 @@ const (
 	onayAraligi = 4 * 1024 * 1024
 )
 
+// yanitSuresi: paylaşana bağlanıp ilk yanıtı almak için en çok bu kadar beklenir (denemeler kısaltır).
+var yanitSuresi = 25 * time.Second
+
 type dosyaKaydi struct {
 	DosyaBilgi
 	sahip string
@@ -547,9 +550,7 @@ func (u *Uygulama) dosyaTeklifiGeldi(ad, bagID string, sdp *webrtc.SessionDescri
 			u.dosyaSinyali(ad, map[string]any{"tur": "kapat", "bag": bagID})
 			return
 		}
-		bag.pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-			u.calistir(func() { u.gidenKanal(bag, dc) })
-		})
+		bag.pc.OnDataChannel(func(dc *webrtc.DataChannel) { u.gidenKanal(bag, dc) })
 	}
 	err := bag.pc.SetRemoteDescription(*sdp)
 	if err == nil {
@@ -579,8 +580,10 @@ func kanalaYaz(dc *webrtc.DataChannel, v any) {
 	dc.SendText(string(b))
 }
 
+// gidenKanal: OnDataChannel'ın içinde çağrılır (olay döngüsünde değil): mesaj işleyicisi o dönmeden
+// kurulmazsa kanal açılır açılmaz gelen istek sessizce atılır, isteyen boşuna bekler.
 func (u *Uygulama) gidenKanal(bag *dosyaBagi, dc *webrtc.DataChannel) {
-	bag.sonKullanim = time.Now()
+	u.calistir(func() { bag.sonKullanim = time.Now() })
 	var suren atomic.Pointer[gidenAktarim] // olay döngüsünde kurulur, veri kanalının goroutine'inde okunur
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
 		if !m.IsString {
@@ -828,17 +831,6 @@ func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
 	akt.durum = "baglaniyor"
 	bag.aktarimlar[akt] = true
 	bag.sonKullanim = time.Now()
-	dc.OnOpen(func() {
-		akt.mu.Lock()
-		bas := akt.alinan
-		akt.mu.Unlock()
-		kanalaYaz(dc, map[string]any{"istek": akt.id, "baslangic": bas})
-		u.calistir(func() {
-			if akt.acilis != nil {
-				akt.acilis.Stop()
-			}
-		})
-	})
 	dc.OnMessage(func(m webrtc.DataChannelMessage) { u.indirmeMesaji(akt, dc, m) })
 	dc.OnClose(func() {
 		u.calistir(func() {
@@ -847,8 +839,15 @@ func (u *Uygulama) indirmeKanaliAc(akt *gelenAktarim) {
 			}
 		})
 	})
-	akt.acilis = u.sonra(25*time.Second, func() {
-		if akt.kanal != dc || dc.ReadyState() == webrtc.DataChannelStateOpen {
+	dc.OnOpen(func() { // en son: bağlantı önceki indirmeden duruyorsa hemen çağrılır
+		akt.mu.Lock()
+		bas := akt.alinan
+		akt.mu.Unlock()
+		kanalaYaz(dc, map[string]any{"istek": akt.id, "baslangic": bas})
+	})
+	// Kanal açılmazsa ya da açılır da paylaşan yanıt vermezse (programı donmuş) yeniden istenir.
+	akt.acilis = u.sonra(yanitSuresi, func() {
+		if akt.kanal != dc || akt.durum != "baglaniyor" {
 			return
 		}
 		if bag.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {

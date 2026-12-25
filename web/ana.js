@@ -2149,18 +2149,16 @@ function indirmeKanaliAc(akt) {
 	bag.kanallar.add(kanal);
 	bag.sonKullanim = Date.now();
 	kanal.binaryType = 'arraybuffer';
-	kanal.onopen = () => {
-		clearTimeout(akt.acilisZamani);
-		kanalaYaz(kanal, { istek: akt.id, baslangic: akt.alinan });
-	};
+	kanal.onopen = () => kanalaYaz(kanal, { istek: akt.id, baslangic: akt.alinan });
 	kanal.onmessage = (e) => indirmeMesaji(akt, kanal, e.data);
 	kanal.onclose = () => {
 		bag.kanallar.delete(kanal);
 		if (akt.kanal === kanal) aktarimKoptu(akt, 'Bağlantı koptu');
 	};
+	// Kanal açılmazsa ya da açılır da paylaşan yanıt vermezse (sayfası donmuş) sonsuza dek beklenmez.
 	clearTimeout(akt.acilisZamani);
 	akt.acilisZamani = setTimeout(() => {
-		if (akt.kanal !== kanal || kanal.readyState === 'open') return;
+		if (akt.kanal !== kanal || akt.durum !== 'baglaniyor') return;
 		// Bağlantı hiç kurulamadıysa takılı kalmıştır: kapat, yeniden denemede yenisi kurulur.
 		if (bag.pc.connectionState !== 'connected') bagKapat(bag, `${akt.kisi} ile bağlantı kurulamadı`);
 		else aktarimKoptu(akt, `${akt.kisi} yanıt vermedi`);

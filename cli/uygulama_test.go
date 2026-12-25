@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pion/webrtc/v4"
 )
 
 // gidenleriTut: gerçek bağlantı olmadan, uygulamanın sunucuya yolladıkları.
@@ -583,6 +584,110 @@ func TestKopaKopaIndirme(t *testing.T) {
 	if !akt.bitti {
 		t.Fatal("ilerlemeyen indirme bırakılmadı")
 	}
+}
+
+// uzakEs: dosya bağlantısının öbür ucu (başka birinin programı). tasi: uygulamanın yolladığı sinyalleri
+// ona iletir (teklifse yanıtlar).
+func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *webrtc.PeerConnection, tasi func()) {
+	uzak, err := u.dosyaAPI().NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		uzak.Close()
+		u.dosyalar.hepsiniKapat()
+	})
+	return uzak, func() {
+		for _, m := range turleri(gidenler(), "dosya-sinyal") {
+			veri := m["veri"].(map[string]any)
+			switch veri["tur"] {
+			case "teklif", "yanit":
+				s := veri["sdp"].(map[string]string)
+				if err := uzak.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.NewSDPType(s["type"]), SDP: s["sdp"]}); err != nil {
+					t.Fatal(err)
+				}
+				if veri["tur"] == "teklif" {
+					yanit, err := uzak.CreateAnswer(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ham, _ := json.Marshal(map[string]any{"tur": "yanit", "bag": veri["bag"], "sdp": yerelTanim(t, uzak, yanit)})
+					u.dosyaSinyaliGeldi(m["to"].(string), ham)
+				}
+			case "aday":
+				uzak.AddICECandidate(veri["aday"].(webrtc.ICECandidateInit))
+			}
+		}
+	}
+}
+
+// yerelTanim: SDP, bütün adresler toplandıktan sonra.
+func yerelTanim(t *testing.T, pc *webrtc.PeerConnection, s webrtc.SessionDescription) *webrtc.SessionDescription {
+	t.Helper()
+	toplandi := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(s); err != nil {
+		t.Fatal(err)
+	}
+	<-toplandi
+	return pc.LocalDescription()
+}
+
+// Dosya isteyen, kanal açılır açılmaz ne istediğini yazar: olay döngüsü o sırada meşgulse istek
+// kaybolmaz (kaybolunca isteyen, ör. resim önizlemesi bekleyen tarayıcı, sonsuza dek bekliyordu).
+func TestDosyaIstegiKaybolmaz(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenler := gidenleriTut(u)
+	yol := filepath.Join(t.TempDir(), "a.txt")
+	os.WriteFile(yol, []byte("içerik"), 0o600)
+	u.dosyalariPaylas([]string{yol})
+	id := turleri(gidenler(), "dosya-paylas")[0]["id"].(string)
+	uzak, tasi := uzakEs(t, u, gidenler)
+	iste := func() chan string {
+		dc, err := uzak.CreateDataChannel("dosya", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gelen := make(chan string, 10)
+		dc.OnMessage(func(m webrtc.DataChannelMessage) { gelen <- string(m.Data) })
+		dc.OnOpen(func() { dc.SendText(fmt.Sprintf(`{"istek":%q,"baslangic":0}`, id)) })
+		return gelen
+	}
+	ilk := iste()
+	teklif, err := uzak.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.dosyaTeklifiGeldi("bora", "abcdefgh", yerelTanim(t, uzak, teklif), nil)
+	donene(t, u, "ilk istek yanıtlandı", func() bool {
+		tasi()
+		return len(ilk) > 0
+	})
+	ikinci := iste()
+	time.Sleep(300 * time.Millisecond) // olay döngüsü meşgul
+	donene(t, u, "olay döngüsü meşgulken gelen istek yanıtlandı", func() bool { return len(ikinci) > 0 })
+	if s := <-ikinci; !strings.Contains(s, `"tamam":true`) {
+		t.Fatalf("yanıt: %s", s)
+	}
+}
+
+// Veri kanalı açıldı ama paylaşan yanıt vermiyor (programı donmuş): sonsuza dek beklenmez, yeniden istenir.
+func TestYanitVermeyenPaylasan(t *testing.T) {
+	defer func(s time.Duration) { yanitSuresi = s }(yanitSuresi)
+	yanitSuresi = 3 * time.Second // kanal bu sürede açılmalı
+	u := denemeUygulamasi(t)
+	u.bagli = true
+	gidenler := gidenleriTut(u)
+	uzak, tasi := uzakEs(t, u, gidenler)
+	uzak.OnDataChannel(func(*webrtc.DataChannel) {}) // kabul eder, yanıtlamaz (yoksa pion kapatır)
+	akt := &gelenAktarim{id: "x", bilgi: &dosyaKaydi{}, kisi: "bora", hedef: filepath.Join(t.TempDir(), "x")}
+	u.dosyalar.indirmeler["x"] = akt
+	u.indirmeKanaliAc(akt)
+	dc := akt.kanal
+	donene(t, u, "kanal açıldı", func() bool {
+		tasi()
+		return dc.ReadyState() == webrtc.DataChannelStateOpen
+	})
+	donene(t, u, "yanıt gelmeyince yeniden denenir", func() bool { return akt.deneme == 1 && akt.durum == "bekliyor" })
 }
 
 // Kapanırken yarım kalan indirmenin dosyası İndirilenler'de bırakılmaz (kaldığı yerden sürmez).

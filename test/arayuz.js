@@ -1968,6 +1968,42 @@ function ayriSayfalar() {
 		denetle('ilerlemeyen indirme bırakılır', durdu);
 	});
 
+	// --- veri kanalı açıldı ama paylaşan yanıt vermiyor (sayfası donmuş): sonsuza dek beklenmez
+	yandan(async () => {
+		const s = await girisli();
+		const { w, d } = s;
+		const asil = w.setTimeout;
+		w.setTimeout = (f, ms, ...a) => asil.call(w, f, ms === 25000 ? 300 : ms, ...a);
+		w.localStorage.setItem('dosya-yazici', 'bellek');
+		const [resim, belge] = ['1'.repeat(24), '2'.repeat(24)];
+		const metin = (id) => (d.querySelector(`.p2p-dosya[data-dosya="${id}"]`) || {}).textContent || '';
+		const olana = async (kosul) => {
+			for (let i = 0; i < 100 && !kosul(); i++) await bekle(30);
+		};
+		s.gelsin({ type: 'dosya-durum', sunulan: [resim, belge] });
+		for (const [no, id, ad] of [[1, resim, 'kedi.png'], [2, belge, 'notlar.txt']]) s.gelsin({ type: 'yazi', kanal: 'genel', mesaj: yaziMesaji(no, '', { dosya: { id, ad, boyut: 4 } }) });
+		await bekle(60);
+		const pc = s.FakePC.hepsi.at(-1);
+		pc.connectionState = 'connected';
+		pc.kanallar[0].ac();
+		denetle('resim kendiliğinden isteniyor', /Önizleme alınıyor/.test(metin(resim)) && /istek/.test(pc.kanallar[0].gonderilen[0]), metin(resim));
+		await olana(() => !/Önizleme alınıyor/.test(metin(resim)));
+		denetle('yanıt gelmeyen önizleme bırakılır, İndir kalır', !/Önizleme alınıyor/.test(metin(resim)) && /İndir/.test(metin(resim)) && pc.kanallar[0].readyState === 'closed', metin(resim));
+		w.eval(`dosyaIndir('${belge}')`);
+		await bekle(20);
+		pc.kanallar[1].ac();
+		await olana(() => pc.kanallar.length > 2);
+		denetle('yanıt gelmeyen indirme aynı bağlantıda yeniden istenir', pc.kanallar.length === 3 && pc.kanallar[1].readyState === 'closed', pc.kanallar.length);
+		pc.kanallar[2].ac();
+		pc.kanallar[2].gelsin(JSON.stringify({ tamam: true, boyut: 4, baslangic: 0 }));
+		await bekle(400);
+		denetle('yanıt gelince süre dolsa da indirme sürer', pc.kanallar[2].readyState === 'open' && pc.kanallar.length === 3);
+		pc.kanallar[2].gelsin(new w.TextEncoder().encode('abcd').buffer);
+		pc.kanallar[2].gelsin(JSON.stringify({ bitti: true }));
+		await bekle(60);
+		denetle('yeniden istenen dosya alındı', /indirildi/.test(metin(belge)), metin(belge));
+	});
+
 	// --- okunmamışlar: yalnızca eskiler silindiyse durur, hepsi silindiyse sıfırlanır
 	yandan(async () => {
 		const s = await girisli();
