@@ -1,36 +1,25 @@
-// Çalışan bir Diszort sunucusunu dışarıdan dener: beyaz liste (anahtar, kapıyı çalma, kabul/red, atma,
-// giriş freni), web sayfası, sağlık, TURN şifresi (yalnızca oturumla), yazılı sohbet (gönderme, geçmiş,
-// hız sınırı), P2P dosya paylaşımı (kayıt, kimin sunduğu, sahiplik, tanışma mesajları; dosya sunucuya
-// gelmez), sesli kanal signaling'i (mesh mesajları, oturum/yenile iletimi, doluluk, aynı ad, kopunca
-// askıda kalma ve geri dönme), yayın (ekranlı/ekransız paylaşım durumu, izle), veritabanı boyutu ve sohbet
-// temizliği (yalnızca denemenin kendi kanalında), STUN ve TURN (geçici şifreyle aktarım; yanlış
-// şifreyle alamama).
-// Bağımlılık: Node 22+ yerleşik WebSocket'i kullanır; eski Node'da depodaki ws paketini (npm install).
+// Sunucunun protokolünü dışarıdan dener: beyaz liste (anahtar, kapıyı çalma, kabul/red, atma, giriş freni),
+// web sayfası, sağlık, TURN şifresi (yalnızca oturumla), yazılı sohbet (gönderme, geçmiş, hız sınırı), P2P
+// dosya paylaşımı (kayıt, kimin sunduğu, sahiplik, tanışma mesajları; dosya sunucuya gelmez), sesli kanal
+// signaling'i (mesh mesajları, oturum/yenile iletimi, doluluk, aynı ad, kopunca askıda kalma ve geri dönme),
+// ölçüm (debug paneli), yayın (ekranlı/ekransız paylaşım durumu, izle), veritabanı boyutu ve sohbet temizliği,
+// STUN ve TURN (geçici şifreyle aktarım; yanlış şifreyle alamama). Dosya sistemi ve süreçle ilgili olanlar:
+// test/sunucu.js.
 //
-//   node test/dene.js [http://127.0.0.1:8080]
-//
-// Not: yazılı sohbet denemeleri gerçek veritabanına birkaç "(deneme)" mesajı ve küçük bir dosya
-// bırakır; üretimde çalıştırmadan önce bunu bil.
+//   node test/dene.js                     sunucuyu kendisi derleyip geçici bir klasörde açar
+//   node test/dene.js https://adres       çalışan bir sunucu; GRUP=<adı> (yoksa ilk grup) ve içeriden birinin
+//                                         ANAHTAR'ı ya da DAVET kodu ile. Gruba birkaç "(deneme)" mesajı bırakır.
 'use strict';
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const dgram = require('node:dgram');
-const WebSocket = globalThis.WebSocket || require('ws');
-// Yoklamalara (ping) yanıt vermeyen istemci için ws paketi gerekir (yerleşik WebSocket kendiliğinden
-// yanıt verir). Yoksa o deneme atlanır.
-let WsPaketi = null;
-try {
-	WsPaketi = require('ws');
-} catch {}
+const { sunucuAc, istemci: baglan, MAKINE_IP } = require('./ortak');
 
-const ADRES = (process.argv[2] || process.env.ADRES || 'http://127.0.0.1:8080').replace(/\/$/, '');
-const WS_ADRES = ADRES.replace(/^http/, 'ws') + '/rtc';
-const TURN_HOST = process.env.TURN_HOST || '127.0.0.1';
-// Beyaz liste: testler yönetici anahtarıyla girer, diğer istemcileri o onaylar.
-const ANAHTAR = process.env.ILK_ANAHTAR || '';
+let ADRES = (process.argv[2] || '').replace(/\/$/, '');
 const YAZI_KANAL = process.env.YAZI_KANAL || 'genel';
 const SES_KANAL = process.env.SES_KANAL || 'sesli-sohbet';
+let grup; // {id, ad}
 
 let gecen = 0;
 async function dene(ad, fn) {
@@ -49,56 +38,14 @@ async function dene(ad, fn) {
 
 // ---------------------------------------------------------------- WebSocket yardımcıları
 
-// secenek verilirse ws paketiyle açılır (ör. { autoPong: false }: yoklamalara yanıt vermeyen istemci).
-function istemci(secenek) {
-	return new Promise((coz, red) => {
-		const ws = secenek ? new WsPaketi(WS_ADRES, secenek) : new WebSocket(WS_ADRES);
-		const gelen = [];
-		const bekleyen = [];
-		ws.onmessage = (e) => {
-			const m = JSON.parse(e.data);
-			const i = bekleyen.findIndex((b) => b.kosul(m));
-			if (i >= 0) bekleyen.splice(i, 1)[0].coz(m);
-			else gelen.push(m);
-		};
-		ws.bekle = (kosul, ms = 4000) => {
-			if (typeof kosul === 'string') {
-				const tur = kosul;
-				kosul = (m) => m.type === tur;
-			}
-			const i = gelen.findIndex(kosul);
-			if (i >= 0) return Promise.resolve(gelen.splice(i, 1)[0]);
-			return new Promise((c, r) => {
-				const b = { kosul, coz: (m) => (clearTimeout(t), c(m)) };
-				const t = setTimeout(() => {
-					bekleyen.splice(bekleyen.indexOf(b), 1);
-					r(new Error('mesaj gelmedi: ' + kosul));
-				}, ms);
-				bekleyen.push(b);
-			});
-		};
-		ws.topla = () => gelen.splice(0);
-		ws.yolla = (o) => ws.send(JSON.stringify(o));
-		// Düzgün istemci gibi kapat: sesli kanaldaysa önce 'ses-cik' (sekme kapanırken arayüz de
-		// böyle yapar). Ağ kopması gibi sessiz kapanış için ws.kopar().
-		const kapat = ws.close.bind(ws);
-		ws.kopar = kapat;
-		ws.close = () => {
-			try {
-				if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ses-cik' }));
-			} catch {}
-			kapat();
-		};
-		ws.onopen = () => coz(ws);
-		ws.onerror = () => red(new Error('WebSocket açılamadı: ' + WS_ADRES));
-	});
-}
+const istemci = () => baglan(ADRES, grup.id);
 
-// Beyaz liste testleri: yönetici istemcisi kapıyı çalanları onaylar.
+// Yönetici: gruptaki ilk kişi; kapıyı çalanları o onaylar. (Sunucuda böyle bir ayrım yoktur.)
 let yonetici = null;
+let anahtari = process.env.ANAHTAR || '';
 const onaylananlar = new Set(); // testte beyaz listeye eklenen adlar (sonunda atılır)
 
-// Sunucu TÜM giriş denemelerini tek bir global aralıkla sınırlar (üretimde 10 sn). Testler bu
+// Sunucu bir gruptaki TÜM giriş denemelerini tek bir aralıkla sınırlar (üretimde 10 sn). Testler bu
 // aralığa kendiliğinden uyar: aralığı /saglik'tan okur ve giriş mesajlarını ona göre seyreltir.
 let girisAralik = null;
 let sonGiris = 0;
@@ -122,18 +69,17 @@ async function girisGonder(ws, mesaj) {
 }
 
 async function yoneticiGir() {
-	if (!ANAHTAR) throw new Error('ILK_ANAHTAR verilmedi; beyaz liste testleri için gerekli');
 	const ws = await istemci();
-	await girisGonder(ws, { type: 'giris', ad: 'yonetici', id: 'adm', anahtar: ANAHTAR });
-	const h = await ws.bekle('hazir');
-	ws.hazir = h;
-	ws.anahtar = ANAHTAR;
+	await girisGonder(ws, { type: 'giris', ad: 'taha', id: 'adm', anahtar: anahtari, davet: anahtari ? '' : process.env.DAVET });
+	ws.hazir = await ws.bekle((m) => m.type === 'hazir' || m.type === 'giris-red');
+	if (ws.hazir.type !== 'hazir') throw new Error('girilemedi (ANAHTAR ya da DAVET gerekli): ' + ws.hazir.message);
+	anahtari = ws.anahtar = ws.hazir.anahtar;
 	return ws;
 }
 
 // Kapıyı çal → yönetici onaylasın → 'hazir' gelsin. anahtar verilirse doğrudan giriş denenir.
-async function gir(ad, id, anahtar, secenek) {
-	const ws = await istemci(secenek);
+async function gir(ad, id, anahtar) {
+	const ws = await istemci();
 	ws.anahtar = anahtar || '';
 	await girisGonder(ws, { type: 'giris', ad, id, anahtar: ws.anahtar });
 	const ilk = await ws.bekle((m) => m.type === 'hazir' || m.type === 'giris-red' || m.type === 'bekleniyor');
@@ -250,10 +196,12 @@ function udpSor(soket, port, mesaj, ms = 2000) {
 			}
 		};
 		soket.on('message', al);
-		soket.send(mesaj, port, TURN_HOST);
+		soket.send(mesaj, port, turnHost);
 	});
 }
 
+let turnHost;
+let turnPort;
 const REQUESTED_TRANSPORT = [0x0019, Buffer.from([17, 0, 0, 0])];
 
 async function turnAl(port, kullanici, sifre) {
@@ -285,18 +233,31 @@ async function turnAl(port, kullanici, sifre) {
 
 (async () => {
 	let ice;
-	let turnPort;
 	const kimlik = 'deneme-' + crypto.randomBytes(4).toString('hex');
+	if (!ADRES) {
+		// DIS_IP: aktarım adresi de denetlensin. Beyaz liste küçük: dolu deneme kısa sürsün.
+		const s = await sunucuAc('dene', { ortam: { GIRIS_ARALIK_MS: 100, SES_ASKI_MS: 2000, MAX_KISI: 4 } }).acildi();
+		ADRES = s.adres;
+		process.env.DAVET = s.davet();
+		process.env.DIS_IP = MAKINE_IP;
+	}
 
+	await dene('gruplar: listeyi herkes görür; olmayan gruba girilemez', async () => {
+		const liste = (await (await fetch(ADRES + '/gruplar')).json()).gruplar;
+		grup = liste.find((g) => !process.env.GRUP || g.ad === process.env.GRUP);
+		assert.ok(grup, 'grup yok: ' + JSON.stringify(liste));
+		assert.deepEqual(Object.keys(grup).sort(), ['ad', 'cevrimici', 'davet', 'id'], 'grubun içinden başka bir şey görünmemeli');
+		const ws = await baglan(ADRES, 'boyle-bir-grup-yok');
+		assert.equal((await ws.bekle('giris-red')).kod, 'grup-yok');
+		await ws.kapandi;
+	});
 
-	await dene('beyaz liste: yönetici anahtarıyla giriş', async () => {
-		if (!ANAHTAR) throw new Error('ILK_ANAHTAR yok (test ortamı: .env veya ortam değişkeni)');
+	await dene('ilk kişi davet koduyla (ya da anahtarıyla) girer', async () => {
 		yonetici = await yoneticiGir();
-		assert.equal(yonetici.hazir.ad, 'taha', 'ilk anahtarın sahibi YONETICI_ADI olmalı');
+		assert.deepEqual(yonetici.hazir.grup, { id: grup.id, ad: grup.ad });
 		// TURN şifresi yalnızca oturum açana: 'hazir' içinde gelir.
 		assert.ok(yonetici.hazir.ice && Array.isArray(yonetici.hazir.ice.iceServers), 'hazir.ice gelmeli');
 		await hepsiniAt(); // önceki çalıştırmalardan kalan kişileri temizle
-		assert.ok(yonetici.hazir.beyazListe >= 1);
 		assert.ok(Array.isArray(yonetici.hazir.beyazListeAdlari), 'hazir.beyazListeAdlari dizi olmalı');
 	});
 
@@ -315,7 +276,7 @@ async function turnAl(port, kullanici, sifre) {
 			{ type: 'sunucu-bilgi' },
 			{ type: 'ice-iste' },
 			{ type: 'tani', veri: {} },
-			{ type: 'at', ad: 'taha' },
+			{ type: 'at', ad: yonetici.hazir.ad },
 			{ type: 'kisi-limiti', deger: 50 },
 			{ type: 'giris-karari', id: 'x', kabul: true },
 			{ type: 'kanal-ekle', tur: 'yazi', ad: 'dışarıdan' },
@@ -323,16 +284,18 @@ async function turnAl(port, kullanici, sifre) {
 			{ type: 'sohbet-temizle', kanal: '', gun: 0 },
 			{ type: 'dosya-paylas', kanal: YAZI_KANAL, id: 'a'.repeat(24), ad: 'a.txt', boyut: 1 },
 			{ type: 'dosya-sun', idler: [] },
-			{ type: 'dosya-sinyal', to: 'taha', veri: { tur: 'teklif' } },
+			{ type: 'dosya-sinyal', to: yonetici.hazir.ad, veri: { tur: 'teklif' } },
 			{ type: 'ses-gir', kanal: SES_KANAL },
 			{ type: 'ses-cik' },
 			{ type: 'sessiz', sessiz: true },
 			{ type: 'yayin', yayin: { goruntu: true } },
-			{ type: 'sdp', to: 'taha', sdp: {} },
+			{ type: 'sdp', to: yonetici.hazir.ad, sdp: {} },
+			{ type: 'olcum', esler: {} },
+			{ type: 'olcumler' },
 		];
 		// Arka planda akanlar (yeniden bağlanırken 'hazir'den önce gidebilir) yanıtsız atlanır; kullanıcının
 		// isteklerine "önce giriş yap" denir.
-		const sessizce = ['yaziyor', 'ice-iste', 'tani', 'dosya-sun', 'dosya-sinyal', 'ses-cik', 'sessiz', 'yayin', 'sdp'];
+		const sessizce = ['yaziyor', 'ice-iste', 'tani', 'dosya-sun', 'dosya-sinyal', 'ses-cik', 'sessiz', 'yayin', 'sdp', 'olcum', 'olcumler'];
 		const ws = await istemci();
 		for (const m of iletiler) ws.yolla(m);
 		ws.yolla({ type: 'ping' }); // iletiler sırayla işlenir: pong geldiyse hepsine yanıt verilmiştir
@@ -358,7 +321,7 @@ async function turnAl(port, kullanici, sifre) {
 		// Çevrimdışı beyaz liste üyeleri arayüzde görünsün diye adlar da gelir.
 		assert.ok(Array.isArray(h.beyazListeAdlari), 'hazir.beyazListeAdlari dizi olmalı');
 		assert.ok(h.beyazListeAdlari.includes('ayse-' + kimlik), 'yeni onaylanan kişi beyaz liste adlarında olmalı');
-		assert.ok(h.beyazListeAdlari.includes('taha'), 'yönetici beyaz liste adlarında olmalı');
+		assert.ok(h.beyazListeAdlari.includes(yonetici.hazir.ad), 'yönetici beyaz liste adlarında olmalı');
 		ws.close();
 		onaylananlar.add('ayse-' + kimlik);
 
@@ -420,7 +383,7 @@ async function turnAl(port, kullanici, sifre) {
 
 	await dene('ad: görünmez karakterler ve fazla boşluk atılır, emoji ortadan bölünmez, verilen adla atılabilir', async () => {
 		// "ta<sıfır genişlikli boşluk>ha": içerideki taha'nın yerine geçilemez.
-		const taklit = await kapiCal('ta\u200bha', 'g1');
+		const taklit = await kapiCal(yonetici.hazir.ad.replace(/^../, '$&\u200b'), 'g1');
 		assert.equal(taklit.bekleniyor.kod, 'ad-kullaniliyor', JSON.stringify(taklit.bekleniyor));
 		taklit.close();
 		const bos = await kapiCal('\u200b\u2060 \u3164', 'g2');
@@ -480,7 +443,7 @@ async function turnAl(port, kullanici, sifre) {
 		ws2.close();
 	});
 
-	await dene('giriş freni: tüm denemeler tek kovadan (sunucu geneli), kova boşalınca bekleme süresi söylenir', async () => {
+	await dene('giriş freni: gruptaki tüm denemeler tek kovadan, kova boşalınca bekleme süresi söylenir', async () => {
 		const aralik = await girisAraligi();
 		assert.ok(aralik > 0, 'fren kapalı (GIRIS_ARALIK_MS=0); bu deneme freni doğrulayamaz');
 		const s = await (await fetch(ADRES + '/saglik')).json();
@@ -505,11 +468,20 @@ async function turnAl(port, kullanici, sifre) {
 		ws.close();
 	});
 
-	await dene('beyaz liste: eski biçim anahtar (48 hex) reddedilir', async () => {
+	await dene('davet kodu: yanlış kodla girilemez, kapı da çalınmaz', async () => {
+		yonetici.topla();
 		const ws = await istemci();
-		await girisGonder(ws, { type: 'giris', ad: 'eskianahtar-' + kimlik, id: 'e1', anahtar: 'a'.repeat(48) });
+		await girisGonder(ws, { type: 'giris', ad: 'davetsiz-' + kimlik, id: 'dv', davet: 'ABCD-EFGH-JKLM-NPQR' });
+		assert.equal((await ws.bekle('giris-red')).kod, 'davet');
+		ws.close();
+		assert.deepEqual(yonetici.topla().filter((m) => m.type === 'giris-istegi'), []);
+	});
+
+	await dene('beyaz liste: biçimi bozuk anahtar geçersizdir', async () => {
+		const ws = await istemci();
+		await girisGonder(ws, { type: 'giris', ad: 'bozukanahtar-' + kimlik, id: 'e1', anahtar: 'a'.repeat(48) });
 		const bekle = await ws.bekle((m) => m.type === 'bekleniyor' || m.type === 'giris-red');
-		assert.equal(bekle.anahtarGecersiz, true, 'yalnızca 512 bit anahtar kabul edilmeli');
+		assert.equal(bekle.anahtarGecersiz, true, 'yalnızca 128 hex anahtar kabul edilmeli');
 		ws.close();
 		await new Promise((r) => setTimeout(r, 200));
 	});
@@ -553,23 +525,8 @@ async function turnAl(port, kullanici, sifre) {
 		assert.equal(s.durum, 'tamam');
 		assert.ok(s.girisKova >= 1, 'girisKova');
 		assert.equal(typeof s.sesAskiMs, 'number');
-		assert.equal(s.turn, 'çalışıyor');
-		assert.equal(s.veritabani, 'açık');
-		assert.equal(typeof s.mesaj, 'number');
-		assert.equal(typeof s.dosya, 'number');
-		assert.ok(s.veritabaniBayt > 0, 'veritabanı boyutu (bayt) bildirilmeli');
-		console.log('     sürüm', s.surum, '· mesaj', s.mesaj, '· dosya', s.dosya, '· veritabanı', s.veritabaniBayt, 'bayt');
-	});
-
-	// Telefon arka planda ağı bir süre bekletince (yoklamalara yanıt yok) sunucu hemen düşürmemeli.
-	// Bu istemci yoklamalara yanıt vermez ve hiçbir şey göndermez; aradaki denemeler sürerken bekler,
-	// "sesli kanal dolunca" denemesinden önce denetlenir (süre eklemesin diye).
-	let uykucu = null;
-	await dene('nabız: yoklamalara yanıt vermeyen istemci girer (denetimi aşağıda)', async () => {
-		if (!WsPaketi) return console.log('     (ws paketi yok; nabız denemesi atlanacak)');
-		uykucu = await gir('uykucu-' + kimlik, 'u1', '', { autoPong: false });
-		uykucu.basla = Date.now();
-		onaylananlar.delete('uykucu-' + kimlik); // aradaki temizliklerde atılmasın
+		assert.ok(s.grup >= 1 && s.cevrimici >= 1, JSON.stringify(s));
+		console.log('     sürüm', s.surum, '· dış IP', s.disIp);
 	});
 
 	await dene('TURN şifresi yalnızca oturumu olana verilir (hazir içinde, ice-iste ile tazelenir)', async () => {
@@ -585,7 +542,7 @@ async function turnAl(port, kullanici, sifre) {
 		assert.ok(t.urls.some((u) => /\?transport=tcp$/.test(u)), 'UDP kapalı ağlar için TCP yedeği olmalı');
 		assert.match(t.username, /^\d+:[0-9a-f]+$/);
 		assert.ok(Number(t.username.split(':')[0]) > Date.now() / 1000 + 3600, 'şifre en az bir saat geçerli olmalı');
-		turnPort = Number(t.urls[0].match(/:(\d+)\?/)[1]);
+		[, turnHost, turnPort] = t.urls[0].match(/^turn:(.+):(\d+)\?/);
 		// Tazelenir (uzun açık kalan sekme / sunucu yeniden başladıktan sonra): her istekte yeni kullanıcı.
 		yonetici.yolla({ type: 'ice-iste' });
 		const ikinci = (await yonetici.bekle('ice-sunuculari')).ice;
@@ -794,7 +751,7 @@ async function turnAl(port, kullanici, sifre) {
 		const yk2 = await b.bekle((m) => m.type === 'yenile' && m.oturum === 'o4abc');
 		assert.equal(yk2.teklif, undefined, 'teklif yalnızca true olarak iletilir');
 		// Kanal dışındaki birine iletilmez.
-		a.yolla({ type: 'sdp', to: 'taha', sdp: { type: 'offer', sdp: 'v=0' } });
+		a.yolla({ type: 'sdp', to: yonetici.hazir.ad, sdp: { type: 'offer', sdp: 'v=0' } });
 		await new Promise((r) => setTimeout(r, 150));
 		assert.ok(!yonetici.topla().some((m) => m.type === 'sdp'), 'kanalda olmayana sdp gitmemeli');
 
@@ -803,6 +760,40 @@ async function turnAl(port, kullanici, sifre) {
 		b.close(); // ses-cik + kapanış: hemen çıkar
 		assert.equal((await a.bekle((m) => m.type === 'ses-kisi-cikti' && m.ad === 'bora-' + kimlik, 1500)).kanal, SES_KANAL);
 		a.close();
+	});
+
+	await dene('ölçüm: herkes kendi aldığını bildirir, sunucu bütün çiftleri birleştirir', async () => {
+		const [ayse, bora, candan] = ['ayse', 'bora', 'candan'].map((x) => `${x}-${kimlik}`);
+		const a = await gir(ayse, 'a1');
+		const b = await gir(bora, 'b1');
+		const c = await gir(candan, 'c1');
+		for (const w of [a, b, c]) {
+			w.yolla({ type: 'ses-gir', kanal: SES_KANAL });
+			await w.bekle('ses-girdi');
+		}
+		const oku = async (w) => {
+			w.yolla({ type: 'olcumler' });
+			return w.bekle('olcumler');
+		};
+		const bos = { ab: null, ba: null, ping: null };
+		assert.deepEqual(await oku(a), { type: 'olcumler', kanal: SES_KANAL, ciftler: [{ a: ayse, b: bora, ...bos }, { a: ayse, b: candan, ...bos }, { a: bora, b: candan, ...bos }] });
+		a.yolla({ type: 'olcum', esler: { [bora]: { alinan: 990, kayip: 10, ping: 20 }, [candan]: { alinan: 5, kayip: 0, ping: null }, yabanci: { alinan: 1, kayip: 1, ping: 1 } } });
+		b.yolla({ type: 'olcum', esler: { [ayse]: { alinan: 500, kayip: 3, ping: 30.26 }, [candan]: { alinan: -4, kayip: 'x', ping: 1e9 } } });
+		await a.islendi();
+		await b.islendi();
+		// ab: a'dan b'ye giden paketler, yani b'nin saydığı.
+		assert.deepEqual((await oku(c)).ciftler, [
+			{ a: ayse, b: bora, ab: { alinan: 500, kayip: 3 }, ba: { alinan: 990, kayip: 10 }, ping: 25.2 },
+			{ a: ayse, b: candan, ab: null, ba: { alinan: 5, kayip: 0 }, ping: null },
+			{ a: bora, b: candan, ab: null, ba: { alinan: 0, kayip: 0 }, ping: null },
+		]);
+		// Kanalda olmayan göremez; çıkıp yeniden girenin sayıları baştan başlar.
+		assert.deepEqual(await oku(yonetici), { type: 'olcumler', kanal: '', ciftler: [] });
+		b.yolla({ type: 'ses-cik' });
+		b.yolla({ type: 'ses-gir', kanal: SES_KANAL });
+		await b.bekle('ses-girdi');
+		assert.deepEqual((await oku(a)).ciftler[0], { a: ayse, b: bora, ...bos });
+		for (const w of [a, b, c]) w.close();
 	});
 
 	await dene('sesli kanal: bağlantısı kopan askıda kalır, geri dönünce ses kesilmeden devam eder', async () => {
@@ -929,21 +920,8 @@ async function turnAl(port, kullanici, sifre) {
 		taklit2.close();
 	});
 
-	await dene('nabız: ~30 sn yoklamalara yanıt vermeyen (arka plandaki telefon) düşürülmez', async () => {
-		if (!uykucu) return console.log('     (atlandı)');
-		// Eski sunucu ilk kaçırılan yoklamada (15-30 sn) düşürüyordu; şimdi art arda 3 yoklama (~45 sn).
-		const kalan = uykucu.basla + 32000 - Date.now();
-		if (kalan > 0) await new Promise((r) => setTimeout(r, kalan));
-		assert.equal(uykucu.readyState, 1, 'yanıtsız kalan bağlantı 32 sn içinde kapatılmamalı');
-		uykucu.yolla({ type: 'ping' });
-		await uykucu.bekle('pong');
-		uykucu.close();
-		yonetici.yolla({ type: 'at', ad: 'uykucu-' + kimlik });
-		await new Promise((r) => setTimeout(r, 100));
-	});
-
 	await dene('sesli kanal dolunca reddedilir', async () => {
-		const max = Number(process.env.MAX_KISI || 10);
+		const max = (await (await fetch(ADRES + '/saglik')).json()).maxKisi;
 		// Beyaz liste limiti bu testin kişi sayısına yetmiyorsa geçici olarak yükselt (sonunda geri alınır).
 		const kisiLimiti = yonetici.hazir.maxKullanici;
 		const gecici = Math.min(50, max + 3);
@@ -954,7 +932,7 @@ async function turnAl(port, kullanici, sifre) {
 		// Hayalet üye kalmasın: sesli kanallar boşalana kadar bekle.
 		for (let i = 0; i < 40; i++) {
 			const s = await (await fetch(ADRES + '/saglik')).json();
-			if (!s.kisi) break;
+			if (!s.seste) break;
 			await new Promise((r) => setTimeout(r, 50));
 		}
 		const acik = [];
@@ -1200,7 +1178,9 @@ async function turnAl(port, kullanici, sifre) {
 		assert.match((await a.bekle('hata')).message, /süre/);
 		// "1 günden eski": yeni mesajlara dokunulmaz.
 		a.yolla({ type: 'sohbet-temizle', kanal: kanal.id, gun: 1 });
-		assert.equal((await a.bekle('sohbet-temizlendi')).silinen, 0);
+		const birGun = await a.bekle('sohbet-temizlendi');
+		assert.equal(birGun.silinen, 0);
+		assert.ok(Math.abs(Date.now() - 86400000 - birGun.once) < 60000, 'once: bir gün öncesi');
 		await a.bekle('sunucu-bilgi');
 		// Hepsi: kanalın 6 mesajı (dosya kaydı dahil) silinir.
 		a.yolla({ type: 'sohbet-temizle', kanal: kanal.id, gun: 0 });
@@ -1208,6 +1188,7 @@ async function turnAl(port, kullanici, sifre) {
 		assert.equal(t.kanal, kanal.id);
 		assert.equal(t.silinen, 6);
 		assert.equal(t.ad, 'temizlik-' + kimlik);
+		assert.equal(t.once, 0, 'hepsi');
 		const b2 = await a.bekle('sunucu-bilgi');
 		assert.ok(b2.mesaj <= b1.mesaj - 6, `mesaj sayısı düşmeli: ${b1.mesaj} → ${b2.mesaj}`);
 		a.yolla({ type: 'gecmis', kanal: kanal.id });
@@ -1228,8 +1209,10 @@ async function turnAl(port, kullanici, sifre) {
 
 	await dene('beyaz liste: dolu iken yeni kişi alınmaz', async () => {
 		await hepsiniAt();
-		const saglik = await (await fetch(ADRES + '/saglik')).json();
-		const max = Number(saglik.maxKullanici || 10);
+		const onceki = yonetici.hazir.maxKullanici;
+		const max = 4;
+		yonetici.yolla({ type: 'kisi-limiti', deger: max });
+		await yonetici.bekle((m) => m.type === 'kimler' && m.maxKullanici === max);
 		const kapida = async (i) => {
 			const ad = `dolu${i}-` + kimlik;
 			const ws = await kapiCal(ad, 'd' + i);
@@ -1255,6 +1238,8 @@ async function turnAl(port, kullanici, sifre) {
 		assert.match((await ws.bekle('giris-red')).message, /dolu/);
 		ws.close();
 		await hepsiniAt();
+		yonetici.yolla({ type: 'kisi-limiti', deger: onceki });
+		await yonetici.bekle((m) => m.type === 'kimler' && m.maxKullanici === onceki);
 	});
 
 	await kisileriTemizle();

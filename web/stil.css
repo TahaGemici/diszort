@@ -55,6 +55,7 @@ button:disabled { cursor: not-allowed; }
 	position: fixed;
 	inset: 0;
 	display: grid;
+	grid-template-columns: minmax(0, 1fr); /* uzun bir ad kutuyu ekrandan taşırmasın */
 	place-items: center;
 	padding: 16px;
 	background:
@@ -83,7 +84,9 @@ button:disabled { cursor: not-allowed; }
 	box-shadow: 0 8px 20px rgba(88, 101, 242, 0.4);
 }
 .giris-logo .ikon { width: 56px; height: 56px; }
-.giris-kart h1 { font-size: 22px; margin: 0 0 18px; text-align: center; color: var(--parlak); letter-spacing: -0.01em; }
+.giris-kart h1 { font-size: 22px; margin: 0 0 18px; text-align: center; color: var(--parlak); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.kart-kose { position: absolute; top: 12px; left: 12px; }
+.kart-kose.sag { left: auto; right: 12px; }
 .alan-adi, .giris-kart label {
 	display: block;
 	font-size: 12px;
@@ -104,6 +107,8 @@ button:disabled { cursor: not-allowed; }
 	outline: none;
 	transition: border-color var(--gecis);
 }
+#davet-alani { margin-top: 14px; }
+.alan-notu { margin: 6px 0 0; font-size: 12px; color: var(--soluk); }
 .giris-kart input:focus { border-color: var(--vurgu); }
 .giris-kart input:disabled { opacity: 0.6; }
 .birincil, .ikincil {
@@ -121,6 +126,26 @@ button:disabled { cursor: not-allowed; }
 .ikincil { margin-top: 8px; border: 1px solid var(--cizgi); background: none; color: var(--yazi); font-weight: 500; }
 .ikincil:hover { background: var(--uzerinde); }
 .ikincil.kucuk { display: inline-block; width: auto; margin: 0; padding: 5px 10px; font-size: 13px; }
+
+/* Grup listesi: satırlar bağlantıdır (orta tıkla yeni sekmede açılır). */
+.grup-listesi { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; max-height: 50dvh; overflow-y: auto; margin: 0 -8px; }
+.grup-satir {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px;
+	border-radius: 10px;
+	color: var(--yazi);
+	text-decoration: none;
+	transition: background var(--gecis);
+}
+.grup-satir:hover { background: var(--uzerinde); }
+.grup-satir.aktif { background: var(--secili); }
+.grup-satir:focus-visible { outline-offset: -2px; }
+.grup-avatar { width: 42px; height: 42px; border-radius: 13px; font-size: 18px; }
+.grup-bilgi { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.grup-bilgi b { color: var(--parlak); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grup-bilgi small { color: var(--soluk); font-size: 13px; }
 
 .durum { margin: 12px 0 0; font-size: 13px; color: var(--soluk); min-height: 19px; text-align: center; }
 .durum.hata { color: #ff8a8d; }
@@ -160,7 +185,7 @@ button:disabled { cursor: not-allowed; }
 
 /* ---------------------------------------------------------------- iskelet */
 
-/* Tek sunucu: en solda sunucu şeridi yok. Kanal paneli · sohbet · üyeler. */
+/* Kanal paneli · sohbet · üyeler. */
 #uygulama {
 	display: grid;
 	grid-template-columns: 248px minmax(0, 1fr) 248px;
@@ -178,26 +203,36 @@ button:disabled { cursor: not-allowed; }
 	min-height: 0;
 	padding-top: var(--ust-bosluk);
 }
-.sunucu-baslik {
+.grup-ust {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 0 12px 0 14px;
+	gap: 6px;
+	padding: 0 12px 0 6px;
 	height: 48px;
 	flex: none;
-	font-size: 15px;
 	color: var(--parlak);
 	box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
 }
-.sunucu-logo {
-	width: 28px;
-	height: 28px;
-	flex: none;
+/* Grubun adı: dokununca grup listesi açılır. */
+.grup-degistir {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	padding: 5px 8px;
+	border: 0;
+	border-radius: var(--yuvarlak);
+	background: none;
+	font-size: 15px;
+	transition: background var(--gecis);
 }
-.sunucu-logo .ikon { width: 28px; height: 28px; }
-.sunucu-baslik b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sunucu-dugme { width: 30px; height: 30px; margin-left: -4px; }
-.sunucu-dugme .ikon { width: 18px; height: 18px; }
+.grup-degistir:hover { background: var(--uzerinde); }
+.grup-degistir b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grup-logo, .grup-logo .ikon { width: 28px; height: 28px; flex: none; }
+.grup-ok { color: var(--soluk); margin-left: -4px; }
+.grup-ok .ikon { width: 16px; height: 16px; }
+.grup-dugme { width: 30px; height: 30px; margin-left: -4px; }
+.grup-dugme .ikon { width: 18px; height: 18px; }
 .sayac {
 	margin-left: auto;
 	display: inline-flex;
@@ -400,6 +435,8 @@ button:disabled { cursor: not-allowed; }
 	background: var(--kart);
 	border-bottom: 1px solid var(--cizgi);
 }
+/* Bağlantı durumu: dokununca debug paneli açılır. */
+.ses-baglanti-ac { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; margin: -4px 0; padding: 4px 0; border: 0; background: none; text-align: left; }
 .ses-baglanti .sinyal { color: var(--yesil-acik); }
 .ses-baglanti .sinyal.orta { color: var(--sari); }
 .ses-baglanti .sinyal.kotu { color: var(--tehlike); }
@@ -1187,7 +1224,17 @@ audio.onizleme { width: min(400px, 100%); }
 .ayar-dugmeler { margin: 0; padding: 4px 20px 18px; }
 .pencere-dugmeler button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
-/* Sunucu penceresi: veritabanı bilgisi ve sohbeti temizleme. */
+/* Debug paneli: her kişi çifti bir satır. */
+.debug-kart { width: min(600px, 100%); }
+.debug-tablo { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.debug-tablo th { padding: 6px 0 6px 12px; font-size: 12px; font-weight: 600; text-align: right; color: var(--soluk); }
+.debug-tablo td { padding: 8px 0 8px 12px; border-top: 1px solid var(--cizgi); text-align: right; vertical-align: top; color: var(--parlak); white-space: nowrap; }
+.debug-tablo :is(th, td):first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.debug-tablo small { display: block; font-size: 12px; font-weight: 400; color: var(--soluk); }
+.debug-tablo td.orta { color: var(--sari); }
+.debug-tablo td.kotu { color: #ff8a8d; }
+
+/* Grup penceresi: veritabanı bilgisi ve sohbeti temizleme. */
 .bilgi-listesi { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 12px; font-size: 14px; }
 .bilgi-listesi dt { color: var(--soluk); }
 .bilgi-listesi dd { margin: 0; color: var(--parlak); font-variant-numeric: tabular-nums; }

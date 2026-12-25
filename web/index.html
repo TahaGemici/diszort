@@ -13,29 +13,47 @@
 </head>
 <body>
 
-<!-- Giriş: yalnızca ad. Anahtarı olan kendiliğinden girer. -->
+<!-- Giriş: grubu seç, adını yaz. Grupta anahtarı olan kendiliğinden girer. Grup listesi grubun içindeyken de
+     açılır (bağlantı ve ses sürer; başka grup seçilince geçilir). -->
 <div id="giris-ekrani" class="perde">
-	<form id="giris" class="giris-kart">
+	<section id="grup-secimi" class="giris-kart" aria-labelledby="gruplar-baslik" hidden>
+		<button id="gruplar-kapat" class="ikon-dugme kart-kose sag" type="button" aria-label="Gruba dön" title="Gruba dön" data-ikon="x" hidden></button>
 		<div class="giris-logo" aria-hidden="true"><span data-ikon="diszort"></span></div>
 		<h1>Diszort</h1>
+		<h2 id="gruplar-baslik" class="alan-adi">Gruplar</h2>
+		<div id="gruplar" class="grup-listesi"></div>
+		<p id="gruplar-durum" class="durum" role="status" aria-live="polite"></p>
+	</section>
+	<form id="giris" class="giris-kart" hidden>
+		<button id="gruplara-don" class="ikon-dugme kart-kose" type="button" aria-label="Gruplara dön" title="Gruplara dön" data-ikon="geri"></button>
+		<div class="giris-logo" aria-hidden="true"><span data-ikon="diszort"></span></div>
+		<h1 id="giris-grup">Diszort</h1>
 		<label for="ad">Adın</label>
 		<input id="ad" maxlength="32" autocomplete="nickname" spellcheck="false" required>
-		<button id="gir" class="birincil" type="submit">Sunucuya gir</button>
+		<div id="davet-alani" hidden>
+			<label for="davet">Davet kodu</label>
+			<input id="davet" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKLM-NPQR">
+			<p class="alan-notu">Sunucuda, grubun klasöründeki davet-kodu.txt dosyasında yazar.</p>
+		</div>
+		<button id="gir" class="birincil" type="submit">Gruba gir</button>
 		<button id="burada-devam" class="birincil" type="button" hidden>Bu sekmede devam et</button>
 		<button id="giris-iptal" class="ikincil" type="button" hidden>İsteği geri çek</button>
 		<p id="giris-durum" class="durum" role="status" aria-live="polite"></p>
-		<noscript><p>Bu sayfa JavaScript ister.</p></noscript>
 	</form>
+	<noscript><p>Bu sayfa JavaScript ister.</p></noscript>
 </div>
 
-<!-- Sunucu: kanal listesi · sohbet · üyeler -->
+<!-- Grup: kanal listesi · sohbet · üyeler -->
 <div id="uygulama" hidden>
 	<aside id="kanal-panosu" aria-label="Kanallar">
-		<header class="sunucu-baslik">
-			<span class="sunucu-logo" data-ikon="diszort" aria-hidden="true"></span>
-			<b>Diszort</b>
+		<header class="grup-ust">
+			<button id="grup-degistir" class="grup-degistir" type="button" title="Gruplar">
+				<span class="grup-logo" data-ikon="diszort" aria-hidden="true"></span>
+				<b id="grup-ad">Diszort</b>
+				<span class="grup-ok" data-ikon="asagi" aria-hidden="true"></span>
+			</button>
 			<span id="cevrimici-sayac" class="sayac" title="Çevrimiçi kişi">0</span>
-			<button id="sunucu-ac" class="ikon-dugme sunucu-dugme" type="button" title="Sunucu: veritabanı boyutu, sohbeti temizle" aria-label="Sunucu ayarları" data-ikon="veritabani"></button>
+			<button id="grup-ayar-ac" class="ikon-dugme grup-dugme" type="button" title="Grup: veritabanı boyutu, sohbeti temizle" aria-label="Grup ayarları" data-ikon="veritabani"></button>
 			<button id="kenar-kapat" class="ikon-dugme mobil" type="button" aria-label="Kanalları kapat" data-ikon="x"></button>
 		</header>
 		<div class="kanal-kaydir">
@@ -53,11 +71,13 @@
 
 		<!-- Sesli kanaldayken: bağlantı durumu + ayrıl -->
 		<div id="ses-baglanti" class="ses-baglanti" hidden>
-			<span id="ses-sinyal" class="sinyal" data-ikon="sinyal"></span>
-			<span class="ses-baglanti-bilgi">
-				<b id="ses-baglanti-durum">Ses bağlı</b>
-				<small id="ses-baglanti-kanal"></small>
-			</span>
+			<button id="ses-baglanti-ac" class="ses-baglanti-ac" type="button" title="Debug paneli: paket kaybı ve ping">
+				<span id="ses-sinyal" class="sinyal" data-ikon="sinyal"></span>
+				<span class="ses-baglanti-bilgi">
+					<b id="ses-baglanti-durum">Ses bağlı</b>
+					<small id="ses-baglanti-kanal"></small>
+				</span>
+			</button>
 			<button id="ben-kapat" class="ikon-dugme tehlike" type="button" title="Sesli kanaldan ayrıl" aria-label="Sesli kanaldan ayrıl" data-ikon="ayril"></button>
 		</div>
 
@@ -102,6 +122,7 @@
 						<button id="yayin-ac" class="ikon-dugme" type="button" title="Ekranını paylaş (ekranlı ya da ekransız, yalnızca ses)" aria-label="Paylaşım menüsü" aria-haspopup="menu" aria-expanded="false" data-ikon="yayin"></button>
 						<div id="yayin-menu" class="yayin-menu" role="menu" hidden></div>
 					</span>
+					<button id="kart-debug" class="ikon-dugme" type="button" title="Debug paneli: paket kaybı ve ping" aria-label="Debug paneli" data-ikon="olcum"></button>
 					<button id="kart-ayril" class="ikon-dugme tehlike" type="button" title="Sesli kanaldan ayrıl" aria-label="Sesli kanaldan ayrıl" data-ikon="ayril"></button>
 					<button id="ses-kucult" class="ikon-dugme" type="button" aria-expanded="true" aria-label="Sesli kanal kartını küçült" title="Küçült / büyüt" data-ikon="asagi"></button>
 				</span>
@@ -150,23 +171,23 @@
 	<div id="aktarimlar" class="aktarimlar" aria-label="Dosya aktarımları" hidden></div>
 </div>
 
-<!-- Sunucu: veritabanı boyutu ve sohbeti temizleme (beyaz liste, kanallar ve ayarlar kalır) -->
-<div id="sunucu-pencere" class="pencere" hidden>
-	<div class="pencere-kart ayar-kart" role="dialog" aria-modal="true" aria-labelledby="sunucu-baslik">
+<!-- Grup: veritabanı boyutu ve sohbeti temizleme (beyaz liste, kanallar ve ayarlar kalır) -->
+<div id="grup-ayar" class="pencere" hidden>
+	<div class="pencere-kart ayar-kart" role="dialog" aria-modal="true" aria-labelledby="grup-ayar-baslik">
 		<header class="ayar-ust">
-			<h2 id="sunucu-baslik">Sunucu</h2>
-			<button id="sunucu-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
+			<h2 id="grup-ayar-baslik">Grup</h2>
+			<button id="grup-ayar-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
 		</header>
 		<section class="ayar-bolum">
 			<h3>Veritabanı</h3>
-			<dl id="sunucu-bilgi" class="bilgi-listesi">
+			<dl id="grup-bilgi" class="bilgi-listesi">
 				<dt>Boyut</dt><dd id="vt-boyut">…</dd>
 				<dt>Mesaj</dt><dd id="vt-mesaj">…</dd>
 				<dt>Dosya kaydı</dt><dd id="vt-dosya">…</dd>
 				<dt>Diskte boş</dt><dd id="vt-bos">…</dd>
 				<dt>Sürüm</dt><dd id="vt-surum">…</dd>
 			</dl>
-			<p class="ayar-not-ic">Dosyaların kendisi sunucuda tutulmaz; veritabanında yalnızca yazılı mesajlar ve paylaşılan dosyaların adı/boyutu durur.</p>
+			<p class="ayar-not-ic">Mesajlar yalnızca sunucuda durur ve bir hafta sonra kendiliğinden silinir. Paylaşılan dosyaların kendisi sunucuya yüklenmez; adı ve boyutu durur.</p>
 		</section>
 		<section class="ayar-bolum">
 			<h3>Sohbeti temizle</h3>
@@ -177,12 +198,27 @@
 			<select id="temizle-gun">
 				<option value="0">Hepsi</option>
 				<option value="1">1 günden eski</option>
-				<option value="7">1 haftadan eski</option>
-				<option value="30">1 aydan eski</option>
-				<option value="90">3 aydan eski</option>
 			</select>
 			<button id="temizle" class="tehlike-dugme" type="button">Sohbeti temizle</button>
 		</section>
+	</div>
+</div>
+
+<!-- Debug paneli: sesli kanaldaki her kişi çifti için toplam paket kaybı ve ortalama ping -->
+<div id="debug" class="pencere" hidden>
+	<div class="pencere-kart ayar-kart debug-kart" role="dialog" aria-modal="true" aria-labelledby="debug-baslik">
+		<header class="ayar-ust">
+			<h2 id="debug-baslik">Debug paneli</h2>
+			<button id="debug-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
+		</header>
+		<div class="ayar-bolum">
+			<p id="debug-durum" class="ayar-not-ic"></p>
+			<table id="debug-tablo" class="debug-tablo" hidden>
+				<thead><tr><th scope="col">Kim ↔ kim</th><th scope="col">Kayıp paket</th><th scope="col">Kayıp</th><th scope="col">Ort. ping</th></tr></thead>
+				<tbody id="debug-ciftler"></tbody>
+			</table>
+		</div>
+		<p class="ayar-not">Sayılar iki kişinin sesli kanalda birlikte geçirdiği sürenin toplamıdır (ses ve ekran paylaşımı); biri kanaldan çıkınca sıfırlanır.</p>
 	</div>
 </div>
 

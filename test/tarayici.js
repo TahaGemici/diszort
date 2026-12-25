@@ -1,6 +1,6 @@
 // Gerçek tarayıcı denemesi: Playwright + Chromium, sahte mikrofon (konuşmaya benzeyen sentetik ses).
 // Arayüzün kendisiyle (tıklayarak) girer, sesli kanalda gerçek WebRTC bağlantılarını ölçer:
-//   - beyaz liste: anahtar bağlantısıyla giriş, kapıyı çalma + kabul
+//   - giriş: grup listesi, ilk kişide davet kodu, kapıyı çalma + kabul; başka gruba geçip dönmek
 //   - üç kişilik mesh: herkes herkesi duyuyor mu (gelen sesin ENERJİSİ artıyor mu, yalnızca bayt değil);
 //     mert ayrı bir tarayıcıda başka bir sesle konuşur
 //   - gönderilen bit hızı (Opus tavanı), kayıplara karşı yedek (RED: mikrofon ve paylaşım kanalında, iki
@@ -8,11 +8,12 @@
 //   - mikrofon izi biterse (aygıt çıkarıldı) kendiliğinden yeniden bağlanma
 //   - sohbette dipte kalma (ses kartı açıkken, ekran/klavye küçülünce) ve uzun resim büyüteci
 //   - ölü bağlantı: sunucu yanıt vermezken (dondurulmuş) sayfa öne gelince fark edilmesi, P2P sesin
-//     sürmesi, sunucu dönünce kendiliğinden bağlanma (DONDUR/COZ ile dış sunucuda da)
+//     sürmesi, sunucu dönünce kendiliğinden bağlanma
 //   - sunucu yeniden başlarken P2P sesin KESİLMEMESİ ve herkesin kendiliğinden geri dönmesi
-//   - yalnızca TURN (relay) ile bağlantı; sunucu (ve coturn) yeniden başlayınca taze şifreyle kurtarma
+//   - yalnızca TURN (relay) ile bağlantı; sunucu yeniden başlayınca taze şifreyle kurtarma
 //   - aynı anahtarla ikinci sekme: oturum devri
 //   - sorunsuz bağlantıda yanlış "Bağlantı zayıf" uyarısı çıkmaması
+//   - debug paneli: her çiftin paketleri, kaybı ve pingi herkeste aynı görünür
 //   - P2P dosya: resim önizlemesi doğrudan paylaşandan; 24 MB dosya ortada bağlantısı koparılsa da
 //     kaldığı yerden eksiksiz gelir (içerik özeti aynı), iki kişi aynı anda indirir
 //   - ekransız paylaşım (bilgisayarın sesi): yakalama sürer ama yalnızca ses gider (stereo, yüksek bit
@@ -24,21 +25,18 @@
 //     süzgeç yeni yere geçer, kimse konuşmuyorken ses olduğu gibi gider
 //   - ekran paylaşımı (bilgisayar sesiyle): izleyene görüntü gider, görüntüyü kapatana gitmez
 //
-//   node test/tarayici.js                    kendi sunucusunu (node sunucu/sunucu.js) geçici veriyle açar
-//   node test/tarayici.js http://adres:port  çalışan sunucuya bağlanır (ILK_ANAHTAR gerekir;
-//                                            YENIDEN_BASLAT='komut' verilirse yeniden başlatma denenir)
+//   node test/tarayici.js                                 sunucuyu derler, geçici veriyle açar
+//   SUNUCU=cikti/diszort-sunucu-linux-x64 node test/tarayici.js   derlenmiş sunucuyla
 //   DENEME='giriş|üç kişilik|...' node test/tarayici.js   yalnızca adı uyan denemeler
 //
-// Gerekenler: playwright (npm install --no-save playwright && npx playwright install chromium),
-// coturn (yoksa TURN denemeleri atlanır). Sunucu başlatırken TURN_ADRESI makinenin IP'si olmalı:
-// Chromium mikrofon izni varken 127.0.0.1'deki STUN/TURN'ü kullanmıyor (kendiliğinden bulunur).
+// Gerekenler: Go (SUNUCU verilmediyse), playwright (npm install --no-save playwright && npx playwright
+// install chromium).
 'use strict';
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawn, execSync } = require('node:child_process');
+const { GECICI, bekle, sunucuAc } = require('./ortak');
 
 let chromium;
 try {
@@ -48,109 +46,17 @@ try {
 	process.exit(process.env.TARAYICI_ZORUNLU === '1' ? 1 : 0);
 }
 
-const KOK = path.resolve(__dirname, '..');
-const ANAHTAR = process.env.ILK_ANAHTAR || 'a1b2c3d4'.repeat(16);
-const DIS_ADRES = process.argv[2] || process.env.ADRES || '';
-const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
+// ---------------------------------------------------------------- sunucu
 
-// ---------------------------------------------------------------- sunucu (kendi açtığımız)
+let sunucu;
+// Giriş kovası üretimdeki gibi 1; aralık denemeler hızlı geçsin diye 1 sn (yeniden başlatma denemesi
+// üretim aralığına, 10 sn'ye geçer).
+const sunucuOrtami = { GIRIS_ARALIK_MS: 1000, SES_ASKI_MS: 20000 };
 
-function icIp() {
-	for (const liste of Object.values(os.networkInterfaces())) {
-		for (const a of liste || []) if (a.family === 'IPv4' && !a.internal) return a.address;
-	}
-	return '127.0.0.1';
-}
-
-let sunucuSureci = null;
-let veriKlasoru = '';
-const PORT = 18000 + Math.floor(Math.random() * 1000);
-const TURN_PORT = 23000 + Math.floor(Math.random() * 1000);
-const ADRES = DIS_ADRES ? DIS_ADRES.replace(/\/$/, '') : `http://127.0.0.1:${PORT}`;
-let turnVar = true;
-// Kendi açtığımız sunucunun ayarları. Giriş kovası üretimdeki gibi 1; aralık denemeler hızlı geçsin
-// diye 1 sn (yeniden başlatma denemesi üretim aralığına, 10 sn'ye geçer). Ortam değişkeniyle
-// değiştirilebilir (ör. GIRIS_KOVA=10: testlerde kova arttırılabilir).
-const sunucuOrtami = {
-	GIRIS_ARALIK_MS: process.env.GIRIS_ARALIK_MS || '1000',
-	GIRIS_KOVA: process.env.GIRIS_KOVA || '1',
-	SES_ASKI_MS: process.env.SES_ASKI_MS || '20000',
-};
-
-async function sunucuBaslat() {
-	if (DIS_ADRES) return;
-	if (!veriKlasoru) veriKlasoru = fs.mkdtempSync(path.join(os.tmpdir(), 'diszort-tarayici-'));
-	const ip = icIp();
-	sunucuSureci = spawn(process.execPath, [path.join(KOK, 'sunucu/sunucu.js')], {
-		env: {
-			...process.env,
-			AYAR_DOSYASI: path.join(veriKlasoru, 'yok.env'),
-			VERI_KLASORU: veriKlasoru,
-			PORT: String(PORT),
-			TURN_PORT: String(TURN_PORT),
-			TURN_ADRESI: process.env.TURN_ADRESI || ip,
-			ILK_ANAHTAR: ANAHTAR,
-			...sunucuOrtami,
-			TANI: process.env.TANI || '0',
-		},
-		stdio: ['ignore', 'pipe', 'pipe'],
-	});
-	let gunluk = '';
-	sunucuSureci.stdout.on('data', (d) => {
-		gunluk += d;
-		if (process.env.SUNUCU_GUNLUK) process.stdout.write('  [sunucu] ' + d);
-	});
-	sunucuSureci.stderr.on('data', (d) => {
-		gunluk += d;
-		if (process.env.SUNUCU_GUNLUK) process.stdout.write('  [sunucu!] ' + d);
-	});
-	for (let i = 0; i < 80; i++) {
-		if (/Diszort çalışıyor/.test(gunluk)) break;
-		if (sunucuSureci.exitCode !== null) throw new Error('sunucu açılamadı:\n' + gunluk);
-		await bekle(100);
-	}
-	if (!/Diszort çalışıyor/.test(gunluk)) throw new Error('sunucu zamanında açılmadı:\n' + gunluk);
-	turnVar = !/STUN\/TURN kapalı/.test(gunluk);
-}
-
-async function sunucuDurdur() {
-	if (!sunucuSureci) return;
-	const p = sunucuSureci;
-	sunucuSureci = null;
-	const bitti = new Promise((r) => p.once('exit', r));
-	p.kill('SIGTERM');
-	await Promise.race([bitti, bekle(5000)]);
-}
-
-// ek: kendi açtığımız sunucuda bundan sonraki ayarlar (dış sunucuda yok sayılır).
-async function sunucuyuYenidenBaslat(ek = {}) {
-	if (DIS_ADRES) {
-		execSync(process.env.YENIDEN_BASLAT, { stdio: 'inherit' });
-		for (let i = 0; i < 60; i++) {
-			try {
-				if ((await fetch(ADRES + '/saglik')).ok) return;
-			} catch {}
-			await bekle(500);
-		}
-		throw new Error('sunucu yeniden başlamadı');
-	}
-	await sunucuDurdur();
+// Kapatılıp açılan sunucu aynı kapıda, aynı veriyle açılır.
+async function sunucuBaslat(ek = {}) {
 	Object.assign(sunucuOrtami, ek);
-	await sunucuBaslat();
-}
-const yenidenBaslatilabilir = () => !DIS_ADRES || !!process.env.YENIDEN_BASLAT;
-
-// Sunucuyu dondur / çöz: süreç durur ama bağlantılar açık kalır (yanıt vermeyen sunucu). Telefonun
-// uykudan uyanınca bulduğu "açık görünen ama ölü" bağlantının benzeri. Dış sunucuda DONDUR/COZ
-// komutları (ör. sudo systemctl kill -s STOP diszort / … -s CONT diszort) gerekir.
-const dondurulabilir = () => !DIS_ADRES || (!!process.env.DONDUR && !!process.env.COZ);
-function sunucuyuDondur() {
-	if (DIS_ADRES) execSync(process.env.DONDUR, { stdio: 'inherit' });
-	else process.kill(sunucuSureci.pid, 'SIGSTOP');
-}
-function sunucuyuCoz() {
-	if (DIS_ADRES) execSync(process.env.COZ, { stdio: 'inherit' });
-	else process.kill(sunucuSureci.pid, 'SIGCONT');
+	sunucu = await sunucuAc('tarayici', { gruplar: ['lise', 'aile'], ortam: sunucuOrtami, ...(sunucu && { port: sunucu.port }) }).acildi();
 }
 
 // ---------------------------------------------------------------- deneme düzeni
@@ -265,15 +171,17 @@ async function kisiKapat(k) {
 
 const goruneneKadar = (k, secici, ms = 20000) => k.sayfa.locator(secici).first().waitFor({ state: 'visible', timeout: ms });
 
-async function yoneticiGir(k) {
-	await k.sayfa.goto(ADRES + '/#anahtar=' + ANAHTAR);
-	await goruneneKadar(k, '#uygulama');
+// Listeden gruba girer: boş grubun ilk kişisi davet koduyla, sonrakiler kabul edilerek.
+async function gruptanGir(k, grup) {
+	await k.sayfa.locator('#gruplar .grup-satir', { hasText: grup }).click();
+	await k.sayfa.fill('#ad', k.ad);
+	if (await k.sayfa.isVisible('#davet')) await k.sayfa.fill('#davet', sunucu.davet(grup));
+	await k.sayfa.click('#gir');
 }
 
 async function kapidanGir(k, yonetici) {
-	await k.sayfa.goto(ADRES + '/');
-	await k.sayfa.fill('#ad', k.ad);
-	await k.sayfa.click('#gir');
+	await k.sayfa.goto(sunucu.adres);
+	await gruptanGir(k, 'lise');
 	const kart = yonetici.sayfa.locator('#istekler .istek', { hasText: k.ad });
 	await kart.waitFor({ timeout: 30000 });
 	await kart.getByRole('button', { name: 'Kabul et' }).click();
@@ -397,11 +305,11 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 // ---------------------------------------------------------------- denemeler
 
 (async () => {
-	const wav = path.join(os.tmpdir(), `diszort-konusma-${process.pid}.wav`);
+	const wav = path.join(GECICI, 'konusma.wav');
 	konusmaWav(wav);
 	// İkinci ses (mert): başka perde ve hece hızı. Herkes aynı kaydı çalınca kanaldakilerin sesini
 	// çıkarma denemesinde bir kişinin referansı ötekinin yankısıyla da ilintili olurdu (gerçekte olmaz).
-	const wav2 = path.join(os.tmpdir(), `diszort-konusma2-${process.pid}.wav`);
+	const wav2 = path.join(GECICI, 'konusma2.wav');
 	konusmaWav(wav2, 12, { perde: 205, hece: 4.3, tohum: 99 });
 	await sunucuBaslat();
 	const ac = (dosya) =>
@@ -418,19 +326,22 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		});
 	tarayici = await ac(wav);
 	tarayici2 = await ac(wav2);
-	console.log(`tarayıcı denemesi: ${ADRES} (${tarayici.version()})`);
+	console.log(`tarayıcı denemesi: ${sunucu.adres} (${tarayici.version()})`);
 
 	const taha = await kisiAc('taha');
 	const zeynep = await kisiAc('zeynep');
 	const mert = await kisiAc('mert', { ikinci: true });
 
-	await dene('giriş: anahtar bağlantısı ve kapıyı çalma (arayüzden)', async () => {
-		await yoneticiGir(taha);
+	await dene('giriş: grup listesi, davet kodu ve kapıyı çalma (arayüzden)', async () => {
+		await taha.sayfa.goto(sunucu.adres);
+		await gruptanGir(taha, 'lise');
+		await goruneneKadar(taha, '#uygulama');
 		assert.equal(await taha.sayfa.textContent('#ben-ad'), 'taha');
-		assert.equal(await taha.sayfa.evaluate(() => location.hash.includes('anahtar')), false, 'anahtar adres çubuğundan silinmeli');
+		assert.equal(await taha.sayfa.textContent('#grup-ad'), 'lise');
 		await kapidanGir(zeynep, taha);
 		await kapidanGir(mert, taha);
-		assert.match(await zeynep.sayfa.evaluate(() => localStorage.getItem('anahtar')), /^[0-9a-f]{128}$/);
+		const { id } = await sunucu.grup('lise');
+		assert.match(await zeynep.sayfa.evaluate((id) => localStorage.getItem('anahtar-' + id), id), /^[0-9a-f]{128}$/);
 		await bekleKosul('üye listesi 3 çevrimiçi', async () => (await taha.sayfa.locator('#uye-listesi .uye:not(.cevrimdisi)').count()) === 3);
 	});
 
@@ -449,6 +360,56 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		// Bağlantı türü ortadaki kartta: doğrudan (P2P) yeşil, turuncu değil.
 		await bekleKosul('P2P bilgisi göründü', () => taha.sayfa.evaluate(() => /P2P/.test(document.querySelector('#ses-kisiler .ses-kisi[data-ad="zeynep"] .ses-istatistik').textContent)));
 		assert.equal(await taha.sayfa.evaluate(() => document.querySelectorAll('#ses-kisiler .ses-istatistik.turn').length), 0, 'P2P bağlantı turuncu görünmemeli');
+	});
+
+	await dene('debug paneli: her çiftin paketleri, kaybı ve pingi herkeste aynı görünür', async () => {
+		const oku = (k) =>
+			k.sayfa.evaluate(() =>
+				Object.fromEntries(
+					[...document.querySelectorAll('#debug-ciftler tr')].map((tr) => {
+						const [, kayip, yuzde, ping] = [...tr.children].map((x) => x.textContent);
+						return [tr.querySelector('b').textContent.split(' ↔ ').sort().join('-'), { kayip, yuzde, ping }];
+					}),
+				),
+			);
+		for (const k of [taha, mert]) await k.sayfa.click('#kart-debug');
+		const CIFTLER = ['mert-taha', 'mert-zeynep', 'taha-zeynep'];
+		const olculdu = async (k) => {
+			const o = await oku(k);
+			return Object.keys(o).sort().join() === CIFTLER.join() && Object.values(o).every((c) => /^\d+ ms$/.test(c.ping) && /\d/.test(c.kayip)) && o;
+		};
+		const [t, m] = await Promise.all([taha, mert].map((k) => bekleKosul(`${k.ad} üç çiftin ölçümünü gördü`, () => olculdu(k))));
+		console.log('     ' + Object.entries(t).map(([cift, c]) => `${cift}: ${c.kayip}, ${c.yuzde}, ${c.ping}`).join(' | '));
+		// Aynı makinede kayıp ve gecikme yok denecek kadar az olmalı; paketler sayfanın saydığıyla uyuşmalı.
+		for (const o of [t, m]) for (const c of Object.values(o)) assert.ok(parseInt(c.ping, 10) < 100 && parseFloat(c.yuzde.slice(1).replace(',', '.')) < 2, JSON.stringify(c));
+		const sayilan = await taha.sayfa.evaluate(() => esler.get('zeynep').toplam.alinan);
+		const { ciftler } = await taha.sayfa.evaluate(() => new Promise((r) => {
+			const asil = olcumlerGeldi;
+			olcumlerGeldi = (m) => (asil(m), r(m));
+		}));
+		const c = ciftler.find((x) => [x.a, x.b].sort().join() === 'taha,zeynep');
+		const zeyneptenTahaya = (c.a === 'zeynep' ? c.ab : c.ba).alinan;
+		assert.ok(sayilan > 100 && Math.abs(zeyneptenTahaya - sayilan) < 400, `sunucudaki ${zeyneptenTahaya}, sayfadaki ${sayilan}`);
+		for (const k of [taha, mert]) await k.sayfa.keyboard.press('Escape');
+		assert.equal(await taha.sayfa.isVisible('#debug'), false);
+	});
+
+	await dene('gruplar: başka gruba geçince hiçbir şey taşınmaz; dönünce ad sorulmaz', async () => {
+		const deniz = await kisiAc('deniz');
+		await kapidanGir(deniz, taha);
+		await mesajYaz(deniz, 'yalnızca lisede');
+		await bekleKosul('mesaj lisede görüldü', async () => /yalnızca lisede/.test(await deniz.sayfa.textContent('#mesajlar')));
+		await deniz.sayfa.click('#grup-degistir');
+		await gruptanGir(deniz, 'aile');
+		await bekleKosul('aileye girdi', () => deniz.sayfa.evaluate(() => bagliyim && grup.ad === 'aile'));
+		await bekleKosul('ailede geçmiş geldi ve boş', async () => /Henüz mesaj yok/.test(await deniz.sayfa.textContent('#mesajlar')));
+		assert.equal(await deniz.sayfa.locator('#uye-listesi .uye').count(), 1, 'ailede yalnızca kendisi');
+		await deniz.sayfa.click('#grup-degistir');
+		await deniz.sayfa.locator('#gruplar .grup-satir', { hasText: 'lise' }).click();
+		await bekleKosul('liseye ad sorulmadan döndü', () => deniz.sayfa.evaluate(() => bagliyim && grup.ad === 'lise'));
+		await bekleKosul('mesajı duruyor', async () => /yalnızca lisede/.test(await deniz.sayfa.textContent('#mesajlar')));
+		assert.deepEqual(deniz.hatalar, []);
+		await kisiKapat(deniz);
 	});
 
 	await dene('sohbet: ses kartı açıkken ve ekran küçülünce (telefon klavyesi) yeni mesajda dipte kalınır; yukarı bakan bölünmez', async () => {
@@ -1120,74 +1081,61 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		await duyuyor(mert, 'zeynep');
 	});
 
-	if (dondurulabilir()) {
-		await dene('ölü bağlantı: sunucu yanıt vermezken sayfa öne gelince fark edilir, P2P ses sürer, sunucu dönünce kendiliğinden bağlanılır', async () => {
-			const once = await durumu(taha);
-			sunucuyuDondur();
-			try {
-				// Telefon uyandı: sayfa öne geldi. Bağlantı açık görünür ama sunucu yanıt vermez.
-				await taha.sayfa.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-				await bekleKosul('taha ölü bağlantıyı fark etti', async () => !(await durumu(taha)).bagliyim, 12000);
-				await duyuyor(taha, 'zeynep', 'sunucu yanıt vermezken P2P ses');
-			} finally {
-				sunucuyuCoz();
-			}
-			await bekleKosul('taha kendiliğinden geri bağlandı', async () => (await durumu(taha)).bagliyim, 30000);
-			await bekleKosul('kanalda yine 3 kişi', async () => (await sidebarKisileri(zeynep)).length === 3, 20000);
-			await baglantilarHazir(taha, ['zeynep', 'mert']);
-			const sonra = await durumu(taha);
-			for (const ad of ['zeynep', 'mert']) {
-				if (once.esler[ad].tip === 'P2P') assert.equal(sonra.esler[ad].oturum, once.esler[ad].oturum, `taha↔${ad} bağlantısı baştan kurulmamalı`);
-			}
-			await duyuyor(taha, 'mert');
-			await duyuyor(zeynep, 'taha');
-		});
-	} else atla('ölü bağlantı', 'DONDUR/COZ verilmedi');
+	await dene('ölü bağlantı: sunucu yanıt vermezken sayfa öne gelince fark edilir, P2P ses sürer, sunucu dönünce kendiliğinden bağlanılır', async () => {
+		const once = await durumu(taha);
+		// Süreç durur ama bağlantılar açık kalır: telefonun uykudan uyanınca bulduğu "açık görünen ama ölü"
+		// bağlantının benzeri.
+		sunucu.surec.kill('SIGSTOP');
+		try {
+			await taha.sayfa.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // telefon uyandı
+			await bekleKosul('taha ölü bağlantıyı fark etti', async () => !(await durumu(taha)).bagliyim, 12000);
+			await duyuyor(taha, 'zeynep', 'sunucu yanıt vermezken P2P ses');
+		} finally {
+			sunucu.surec.kill('SIGCONT');
+		}
+		await bekleKosul('taha kendiliğinden geri bağlandı', async () => (await durumu(taha)).bagliyim, 30000);
+		await bekleKosul('kanalda yine 3 kişi', async () => (await sidebarKisileri(zeynep)).length === 3, 20000);
+		await baglantilarHazir(taha, ['zeynep', 'mert']);
+		const sonra = await durumu(taha);
+		for (const ad of ['zeynep', 'mert']) {
+			if (once.esler[ad].tip === 'P2P') assert.equal(sonra.esler[ad].oturum, once.esler[ad].oturum, `taha↔${ad} bağlantısı baştan kurulmamalı`);
+		}
+		await duyuyor(taha, 'mert');
+		await duyuyor(zeynep, 'taha');
+	});
 
-	if (yenidenBaslatilabilir()) {
-		await dene('sunucu yeniden başlarken P2P ses kesilmez, herkes kendiliğinden geri döner (üretim freni: 10 sn\'de 1)', async () => {
-			const once = {};
-			for (const k of [taha, zeynep, mert]) once[k.ad] = await durumu(k);
-			// Sunucu kapalıyken (3 sn) ses akmaya devam etmeli.
-			const durdur = DIS_ADRES ? null : sunucuDurdur();
-			if (durdur) {
-				await durdur;
-				await bekleKosul('istemciler kopuşu fark etti', async () => !(await durumu(taha)).bagliyim, 8000);
-				const arada = await sesOlc(taha, 'zeynep', 3000);
-				assert.ok(arada.enerji > SES_VAR, 'sunucu kapalıyken P2P ses sürmeli: ' + arada.enerji.toFixed(4));
-				// Üretimdeki fren: 10 saniyede 1 giriş, kova 1 → üç kişi 10'ar saniye arayla döner.
-				Object.assign(sunucuOrtami, { GIRIS_ARALIK_MS: '10000', GIRIS_KOVA: '1' });
-				await sunucuBaslat();
-			} else {
-				await sunucuyuYenidenBaslat();
-			}
-			const t0 = Date.now();
-			for (const k of [taha, zeynep, mert]) {
-				await bekleKosul(`${k.ad} sunucuya geri döndü`, async () => (await durumu(k)).bagliyim, 45000);
-			}
-			await bekleKosul('kanalda yine 3 kişi', async () => (await sidebarKisileri(taha)).length === 3, 30000);
-			console.log(`     üçü de ${((Date.now() - t0) / 1000).toFixed(1)} sn içinde döndü`);
-			// Sırasını bekleyenin sesi bu arada kesilmemeli (P2P).
-			await duyuyor(zeynep, 'mert', 'sırasını beklerken P2P ses');
-			for (const k of [taha, zeynep, mert]) assert.equal(await k.sayfa.isVisible('#giris-ekrani'), false, `${k.ad} giriş ekranına atılmamalı`);
-			await baglantilarHazir(taha, ['zeynep', 'mert']);
-			await baglantilarHazir(zeynep, ['taha', 'mert']);
-			const sonra = await durumu(taha);
-			if (!DIS_ADRES) {
-				// Doğrudan (P2P) bağlantılar yeniden kurulmadan sürmeli: oturum kimliği aynı kalır.
-				for (const ad of ['zeynep', 'mert']) {
-					if (once.taha.esler[ad].tip === 'P2P') assert.equal(sonra.esler[ad].oturum, once.taha.esler[ad].oturum, `taha↔${ad} bağlantısı baştan kurulmamalı`);
-				}
-			}
-			await duyuyor(taha, 'zeynep');
-			await duyuyor(mert, 'taha');
-		});
-	} else atla('sunucu yeniden başlatma', 'YENIDEN_BASLAT verilmedi');
+	await dene('sunucu yeniden başlarken P2P ses kesilmez, herkes kendiliğinden geri döner (üretim freni: 10 sn\'de 1)', async () => {
+		const once = await durumu(taha);
+		// Sunucu kapalıyken (3 sn) ses akmaya devam etmeli.
+		await sunucu.kapat();
+		await bekleKosul('istemciler kopuşu fark etti', async () => !(await durumu(taha)).bagliyim, 8000);
+		const arada = await sesOlc(taha, 'zeynep', 3000);
+		assert.ok(arada.enerji > SES_VAR, 'sunucu kapalıyken P2P ses sürmeli: ' + arada.enerji.toFixed(4));
+		await sunucuBaslat({ GIRIS_ARALIK_MS: 10000 }); // üç kişi 10'ar saniye arayla döner
+		const t0 = Date.now();
+		for (const k of [taha, zeynep, mert]) {
+			await bekleKosul(`${k.ad} sunucuya geri döndü`, async () => (await durumu(k)).bagliyim, 45000);
+		}
+		await bekleKosul('kanalda yine 3 kişi', async () => (await sidebarKisileri(taha)).length === 3, 30000);
+		console.log(`     üçü de ${((Date.now() - t0) / 1000).toFixed(1)} sn içinde döndü`);
+		// Sırasını bekleyenin sesi bu arada kesilmemeli (P2P).
+		await duyuyor(zeynep, 'mert', 'sırasını beklerken P2P ses');
+		for (const k of [taha, zeynep, mert]) assert.equal(await k.sayfa.isVisible('#giris-ekrani'), false, `${k.ad} giriş ekranına atılmamalı`);
+		await baglantilarHazir(taha, ['zeynep', 'mert']);
+		await baglantilarHazir(zeynep, ['taha', 'mert']);
+		// Doğrudan (P2P) bağlantılar yeniden kurulmadan sürmeli: oturum kimliği aynı kalır.
+		const sonra = await durumu(taha);
+		for (const ad of ['zeynep', 'mert']) {
+			if (once.esler[ad].tip === 'P2P') assert.equal(sonra.esler[ad].oturum, once.esler[ad].oturum, `taha↔${ad} bağlantısı baştan kurulmamalı`);
+		}
+		await duyuyor(taha, 'zeynep');
+		await duyuyor(mert, 'taha');
+	});
 
 	await dene('aynı anahtarla ikinci sekme oturumu devralır; ilk sekme "bu sekmede devam et" der', async () => {
 		const ikinci = await zeynep.ctx.newPage();
 		try {
-			await ikinci.goto(ADRES + '/');
+			await ikinci.goto(sunucu.adres);
 			await ikinci.locator('#uygulama').waitFor({ state: 'visible', timeout: 30000 });
 			await goruneneKadar(zeynep, '#burada-devam', 10000);
 			assert.match(await zeynep.sayfa.textContent('#giris-durum'), /başka bir sekmede/);
@@ -1202,42 +1150,39 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		}
 	});
 
-	if (turnVar) {
-		await dene('yalnızca TURN (relay): bağlanır, ses iki yönde akar', async () => {
-			for (const k of [zeynep, mert]) await k.sayfa.click('#ben-kapat');
-			const ayse = await kisiAc('ayse', { zorlaTurn: true });
-			const bora = await kisiAc('bora', { zorlaTurn: true });
-			await kapidanGir(ayse, taha);
-			await kapidanGir(bora, taha);
-			await taha.sayfa.click('#ben-kapat');
-			await sesliyeGir(ayse, 'Müzik');
-			await sesliyeGir(bora, 'Müzik');
-			await baglantilarHazir(ayse, ['bora'], 40000);
-			const o = await duyuyor(ayse, 'bora');
-			assert.equal(o.tip, 'TURN', 'zorla TURN: bağlantı relay üzerinden olmalı');
-			await duyuyor(bora, 'ayse');
-			await bekleKosul('relay bağlantısı ortadaki kartta turuncu', () =>
-				ayse.sayfa.evaluate(() => {
-					const e = document.querySelector('#ses-kisiler .ses-kisi[data-ad="bora"] .ses-istatistik');
-					return !!e && /TURN/.test(e.textContent) && e.classList.contains('turn') && getComputedStyle(e).color === 'rgb(245, 151, 59)';
-				}),
-			);
-			if (yenidenBaslatilabilir()) {
-				// coturn da yeniden başlar (yeni sır): eski aktarım ölür, taze şifreyle kurtarılmalı.
-				const oncekiOturum = (await durumu(ayse)).esler.bora.oturum;
-				const t0 = Date.now();
-				// Hızlı frene dön: burada ölçülen istemcinin kurtarma hızı (beş kişinin sırayla girmesi değil).
-				await sunucuyuYenidenBaslat({ GIRIS_ARALIK_MS: '1000' });
-				await bekleKosul('ayse geri döndü', async () => (await durumu(ayse)).bagliyim, 40000);
-				const o2 = await sesGelenekadar(ayse, 'bora');
-				console.log(`     TURN yeniden başladıktan ${((Date.now() - t0) / 1000).toFixed(1)} sn sonra ses yeniden akıyor (oturum ${o2.oturum === oncekiOturum ? 'aynı: ICE yenilendi' : 'yeni'})`);
-				assert.equal(o2.tip, 'TURN');
-				await sesGelenekadar(bora, 'ayse', 20000);
-			}
-			await kisiKapat(ayse);
-			await kisiKapat(bora);
-		});
-	} else atla('yalnızca TURN', 'coturn yok');
+	await dene('yalnızca TURN (relay): bağlanır, ses iki yönde akar; sunucu yeniden başlayınca kurtarılır', async () => {
+		for (const k of [zeynep, mert]) await k.sayfa.click('#ben-kapat');
+		const ayse = await kisiAc('ayse', { zorlaTurn: true });
+		const bora = await kisiAc('bora', { zorlaTurn: true });
+		await kapidanGir(ayse, taha);
+		await kapidanGir(bora, taha);
+		await taha.sayfa.click('#ben-kapat');
+		await sesliyeGir(ayse, 'Müzik');
+		await sesliyeGir(bora, 'Müzik');
+		await baglantilarHazir(ayse, ['bora'], 40000);
+		const o = await duyuyor(ayse, 'bora');
+		assert.equal(o.tip, 'TURN', 'zorla TURN: bağlantı relay üzerinden olmalı');
+		await duyuyor(bora, 'ayse');
+		await bekleKosul('relay bağlantısı ortadaki kartta turuncu', () =>
+			ayse.sayfa.evaluate(() => {
+				const e = document.querySelector('#ses-kisiler .ses-kisi[data-ad="bora"] .ses-istatistik');
+				return !!e && /TURN/.test(e.textContent) && e.classList.contains('turn') && getComputedStyle(e).color === 'rgb(245, 151, 59)';
+			}),
+		);
+		// TURN sunucunun içinde: o da yeniden başlar (yeni sır). Eski aktarım ölür, taze şifreyle kurtarılmalı.
+		const oncekiOturum = (await durumu(ayse)).esler.bora.oturum;
+		const t0 = Date.now();
+		// Hızlı frene dön: burada ölçülen istemcinin kurtarma hızı (beş kişinin sırayla girmesi değil).
+		await sunucu.kapat();
+		await sunucuBaslat({ GIRIS_ARALIK_MS: 1000 });
+		await bekleKosul('ayse geri döndü', async () => (await durumu(ayse)).bagliyim, 40000);
+		const o2 = await sesGelenekadar(ayse, 'bora');
+		console.log(`     TURN yeniden başladıktan ${((Date.now() - t0) / 1000).toFixed(1)} sn sonra ses yeniden akıyor (oturum ${o2.oturum === oncekiOturum ? 'aynı: ICE yenilendi' : 'yeni'})`);
+		assert.equal(o2.tip, 'TURN');
+		await sesGelenekadar(bora, 'ayse', 20000);
+		await kisiKapat(ayse);
+		await kisiKapat(bora);
+	});
 
 	await dene('sayfada beklenmedik JavaScript hatası yok', async () => {
 		for (const k of kisiler) assert.deepEqual(k.hatalar, [], `${k.ad} sayfasında hata`);
@@ -1245,14 +1190,9 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 
 	await tarayici.close();
 	await tarayici2.close();
-	await sunucuDurdur();
-	fs.rmSync(wav, { force: true });
-	fs.rmSync(wav2, { force: true });
-	if (veriKlasoru) fs.rmSync(veriKlasoru, { recursive: true, force: true });
 	console.log(process.exitCode ? 'BAŞARISIZ' : `Tarayıcı denemeleri geçti (${gecen}${atlanan ? `, ${atlanan} atlandı` : ''}).`);
 	process.exit(process.exitCode || 0);
-})().catch(async (e) => {
+})().catch((e) => {
 	console.error(e);
-	await sunucuDurdur().catch(() => {});
 	process.exit(1);
 });

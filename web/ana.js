@@ -1,6 +1,7 @@
 // Diszort — tarayıcı tarafı.
-// Discord'umsu tek sunucu: solda yazılı/sesli kanallar, ortada sohbet, sağda üyeler.
-// Yazılı mesajlar sunucudan geçer ve SQLite'ta saklanır; sesli kanallarda ses ve ekran paylaşımı
+// Discord'umsu: önce grup seçilir, sonra solda yazılı/sesli kanallar, ortada sohbet, sağda üyeler. Açık sayfa
+// tek bir gruba aittir; başka gruba geçince sayfa yenilenir, öncekinden bir şey kalmaz.
+// Yazılı mesajlar yalnızca sunucuda saklanır (bir hafta), tarayıcıya yazılmaz; sesli kanallarda ses ve ekran paylaşımı
 // (ekranlı ya da ekransız, yalnızca ses) P2P akar (mesh WebRTC, doğrudan bağlanamayanlar TURN
 // üzerinden). Dosyalar da P2P'dir: sunucuya yüklenmez, paylaşanın tarayıcısından doğrudan alınır.
 //
@@ -125,6 +126,8 @@ const SIMGELER = {
 	veritabani:
 		'<ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>',
 	yukari: '<path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/>',
+	geri: '<path d="M20 12H5M11 5.5 4.5 12l6.5 6.5"/>',
+	olcum: '<path d="M4 4v16h16"/><path d="m7.5 14 3.5-4.5 3 3 5-6.5"/>',
 };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function ikon(ad, sinif) {
@@ -163,9 +166,15 @@ function girisDurum(metin, hata = false, bekliyor = false) {
 	e.classList.toggle('hata', !!hata);
 	e.classList.toggle('bekliyor', !!bekliyor && !!metin);
 }
+// 'gruplar' (grup listesi; grubun içindeyken uygulamanın üstünde açılır), 'giris' (ad), 'uygulama'.
+let acikEkran = '';
 function ekran(hangi) {
-	$('giris-ekrani').hidden = hangi !== 'giris';
-	$('uygulama').hidden = hangi !== 'uygulama';
+	acikEkran = hangi;
+	$('giris-ekrani').hidden = hangi === 'uygulama';
+	$('grup-secimi').hidden = hangi !== 'gruplar';
+	$('giris').hidden = hangi !== 'giris';
+	$('gruplar-kapat').hidden = !oturumVardi;
+	$('uygulama').hidden = !oturumVardi || hangi === 'giris';
 }
 
 // ---------------------------------------------------------------- kalıcı ses ayarları
@@ -230,11 +239,12 @@ let bekleyenIstek = false; // kapıyı çaldık, içeridekilerin kararı bekleni
 let yenidenZamanlayici = null;
 let yenidenDene = 0;
 let frenDenemesi = 0;
+let grup = { id: '', ad: '' }; // girilen (ya da girilmek istenen) grup
 let girisAdi = ''; // girişte gönderilen ad (anahtarla girerken boş: ad anahtardan gelir)
+let girisDaveti = ''; // girişte gönderilen davet kodu (bir kez kullanılır)
 let benimAdim = '';
-let anahtar = '';
+let anahtar = ''; // bu grubun anahtarı
 let sunucu = { max: 10 };
-let beyazListe = 0;
 let beyazListeAdlari = [];
 let maxKullanici = 10;
 let kanallar = [];
@@ -253,6 +263,7 @@ const istekler = new Map(); // giriş isteği id -> { ad, kart }
 
 // Ses
 let sesKanal = ''; // içinde olduğum sesli kanal
+let sesGirisZamani = 0; // ona girdiğim an
 let sesHedef = ''; // girmeye çalıştığım kanal ('ses-girdi' bekleniyor)
 let sesVazgecilen = ''; // yanıtı beklenirken vazgeçilen giriş: 'ses-girdi' geç gelse de girilmez
 let sesGiriliyor = false;
@@ -300,7 +311,7 @@ function baglan() {
 	if (ws) soketBirak(ws);
 	durduruldu = false;
 	if (oturumVardi) baglantiRozeti('bağlanılıyor…');
-	const sok = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/rtc');
+	const sok = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/rtc?grup=' + encodeURIComponent(grup.id));
 	ws = sok;
 	baglanmayiBekle(sok);
 	// Her işleyici yalnızca kendi soketine bakar: eski bir soketin geç gelen olayı (kapanış, mesaj)
@@ -308,7 +319,7 @@ function baglan() {
 	sok.onopen = () => {
 		if (ws !== sok) return;
 		girisSes = sesKanal || '';
-		sok.send(JSON.stringify({ type: 'giris', ad: girisAdi, id: SEKME, anahtar, ses: girisSes }));
+		sok.send(JSON.stringify({ type: 'giris', ad: girisAdi, id: SEKME, anahtar, davet: girisDaveti, ses: girisSes }));
 	};
 	sok.onmessage = (olay) => {
 		if (ws !== sok) return;
@@ -452,11 +463,11 @@ navigator.connection?.addEventListener?.('change', uyandi);
 // sık olur) geri dönülünce sesli kanala kendiliğinden girilir. Sayfa arka plana geçerken kanal not
 // edilir; öne gelince, kanaldan çıkınca ya da sayfa normal kapanınca not silinir.
 function sesDevamKaydet() {
-	oturumYaz('ses-devam', document.visibilityState === 'hidden' && sesKanal ? { kanal: sesKanal, zaman: Date.now() } : null);
+	oturumYaz('ses-devam', document.visibilityState === 'hidden' && sesKanal ? { grup: grup.id, kanal: sesKanal, zaman: Date.now() } : null);
 }
 function kapatildiysaSeseDon() {
 	const kayit = oturumAl('ses-devam');
-	if (!kayit || !kayit.kanal || !(Date.now() - kayit.zaman < 10 * 60000) || sesKanal || sesGiriliyor) return;
+	if (!kayit || kayit.grup !== grup.id || !(Date.now() - kayit.zaman < 10 * 60000) || sesKanal || sesGiriliyor) return;
 	if (!kanalBilgi(kayit.kanal)) return;
 	durum('Sesli kanala geri dönülüyor…');
 	setTimeout(() => sesAc(kayit.kanal), 300);
@@ -479,16 +490,17 @@ function oturumuBitir(metin) {
 	istekleriTemizle();
 	pencereKapat();
 	ayarlarKapat();
-	sunucuPenceresiKapat();
+	grupAyariKapat();
+	debugKapat();
 	yayinMenuKapat();
-	ekran('giris');
+	girisEkraniAc();
 	girisBekliyor(false);
 	girisDurum(metin, true);
 }
 
 function anahtarSil() {
 	anahtar = '';
-	depoYaz('anahtar', null);
+	depoYaz('anahtar-' + grup.id, null);
 }
 
 function mesaj(m) {
@@ -516,14 +528,13 @@ function mesaj(m) {
 		case 'atildi':
 			durduruldu = true;
 			anahtarSil();
-			oturumuBitir(m.message || 'Sunucudan atıldın; tekrar izin iste.');
+			oturumuBitir(m.message || 'Gruptan atıldın; tekrar izin iste.');
 			break;
 		case 'kanallar':
 			kanallarGeldi(m.kanallar || []);
 			break;
 		case 'kimler':
 			kimlerListesi = m.kimler || [];
-			if (m.beyazListe != null) beyazListe = m.beyazListe;
 			if (m.beyazListeAdlari) beyazListeAdlari = m.beyazListeAdlari;
 			if (m.maxKullanici) maxKullanici = m.maxKullanici;
 			uyeleriCiz();
@@ -582,10 +593,13 @@ function mesaj(m) {
 			dosyaSinyaliGeldi(m.from, m.veri);
 			break;
 		case 'sunucu-bilgi':
-			sunucuBilgisiGeldi(m);
+			grupBilgisiGeldi(m);
 			break;
 		case 'sohbet-temizlendi':
 			sohbetTemizlendi(m);
+			break;
+		case 'olcumler':
+			olcumlerGeldi(m);
 			break;
 		case 'ice-sunuculari':
 			iceAyarla(m.ice);
@@ -610,35 +624,35 @@ let turnNesli = '';
 let girisAraligi = 10000; // sunucunun giriş freni (hazir'den)
 let girisKovasi = 1;
 // Sunucu yeni sürüme geçti (yeniden bağlanınca 'hazir.surum' değişti): eski arayüz yeni sunucuyla
-// konuşmasın diye sayfayı yenile. Sesli kanal ve yazılmakta olan mesaj yenilemeden sonra geri gelir.
-function surumYenile() {
-	oturumYaz('surum-yenile', { ses: sesKanal || '', taslak: $('metin').value || '', giden: gidenYazilar });
+// konuşmasın diye sayfa yenilenir, sesli kanala yenilemeden sonra dönülür. Mesaj tarayıcıya yazılmaz:
+// yazılmakta olan ya da sunucuya ulaştığı bilinmeyen bir mesaj varsa yenileme onu bekler.
+let yenilenecek = false;
+function yenilemeyeBak() {
+	if (!yenilenecek || durduruldu || gidenYazilar.length || $('metin').value.trim()) return false;
+	oturumYaz('surum-yenile', { ses: sesKanal });
 	durum('Sunucu güncellendi; sayfa yenileniyor…');
 	if (sesKanal) gonder({ type: 'ses-cik' });
 	durduruldu = true;
-	setTimeout(() => location.reload(), 600);
+	setTimeout(sayfayiYenile, 600);
+	return true;
+}
+function sayfayiYenile() {
+	location.reload();
 }
 function surumYenilemesindenDon() {
 	const kayit = oturumAl('surum-yenile');
-	if (!kayit) return;
-	if (kayit.taslak && !$('metin').value) {
-		$('metin').value = kayit.taslak;
-		yaziKutusuBoyu();
-	}
-	if (Array.isArray(kayit.giden)) gidenYazilar = kayit.giden.map((g) => ({ ...g, kopuk: true }));
-	if (kayit.ses && kanalBilgi(kayit.ses)) setTimeout(() => sesAc(kayit.ses), 300);
+	if (kayit && kayit.ses && kanalBilgi(kayit.ses)) setTimeout(() => sesAc(kayit.ses), 300);
 }
 
 function oturumHazir(m) {
-	if (m.surum) {
-		if (sunucuSurumu && m.surum !== sunucuSurumu) return surumYenile();
-		sunucuSurumu = m.surum;
-	}
+	yenilenecek = !!sunucuSurumu && m.surum !== sunucuSurumu;
+	sunucuSurumu = sunucuSurumu || m.surum;
+	if (yenilemeyeBak()) return;
 	const ilk = !oturumVardi;
-	// coturn yeniden başladıysa (yeni sır) TURN üzerinden akan bağlantılar birkaç saniye içinde ölür:
-	// beklemeden taze şifreyle yenile. Doğrudan (P2P) bağlantılara dokunulmaz.
-	const turnYenilendi = !!turnNesli && !!m.turnNesli && m.turnNesli !== turnNesli;
-	if (m.turnNesli) turnNesli = m.turnNesli;
+	// TURN sunucusu yeniden başladıysa üzerinden akan bağlantılar birkaç saniye içinde ölür: beklemeden
+	// taze şifreyle yenile. Doğrudan (P2P) bağlantılara dokunulmaz.
+	const turnYenilendi = !!turnNesli && m.turnNesli !== turnNesli;
+	turnNesli = m.turnNesli;
 	if (Number(m.girisAralikMs) >= 0) girisAraligi = Number(m.girisAralikMs);
 	if (Number(m.girisKova) >= 1) girisKovasi = Number(m.girisKova);
 	bagliyim = true;
@@ -649,18 +663,16 @@ function oturumHazir(m) {
 	yenidenDene = 0;
 	frenDenemesi = 0;
 	if (m.ice) iceAyarla(m.ice);
-	// Yeni anahtar verildiyse sakla; bir daha izin sorulmaz.
-	if (m.anahtar) {
-		anahtar = m.anahtar;
-		depoYaz('anahtar', anahtar);
-	}
-	if (m.ad) {
-		benimAdim = m.ad;
-		girisAdi = m.ad;
-		$('ad').value = m.ad;
-		depoYaz('ad', m.ad);
-	}
-	beyazListe = m.beyazListe != null ? m.beyazListe : beyazListe;
+	grup = m.grup;
+	sayfaninGrubu = grup.id;
+	depoYaz('grup', grup.id); // sonraki açılışta doğrudan bu gruba
+	$('grup-ad').textContent = grup.ad;
+	// Anahtar bu grubundur: bir daha izin sorulmaz.
+	anahtar = m.anahtar;
+	depoYaz('anahtar-' + grup.id, anahtar);
+	benimAdim = girisAdi = $('ad').value = m.ad;
+	depoYaz('ad', m.ad);
+	girisDaveti = $('davet').value = '';
 	beyazListeAdlari = m.beyazListeAdlari || [];
 	maxKullanici = m.maxKullanici || maxKullanici;
 	sunucu = { max: m.max || 10 };
@@ -674,7 +686,7 @@ function oturumHazir(m) {
 	$('burada-devam').hidden = true;
 	baglantiRozeti('');
 	istekleriTemizle(); // sunucu bekleyen istekleri hemen yeniden gönderir
-	ekran('uygulama');
+	if (acikEkran !== 'gruplar') ekran('uygulama'); // liste, grubun içindeyken açılmış olabilir
 	$('ben-ad').textContent = m.ad;
 	$('ben-avatar').textContent = basHarf(m.ad);
 	$('ben-avatar').style.setProperty('--renk', renkBul(m.ad));
@@ -701,7 +713,7 @@ function oturumHazir(m) {
 	gidenleriSor();
 	sesPaneliCiz();
 	dosyaKartlariniGuncelle();
-	if (!$('sunucu-pencere').hidden) gonder({ type: 'sunucu-bilgi' }); // kopukken istenen yanıt gelmemiştir
+	if (!$('grup-ayar').hidden) gonder({ type: 'sunucu-bilgi' }); // kopukken istenen yanıt gelmemiştir
 }
 
 function girisReddi(m) {
@@ -719,12 +731,17 @@ function girisReddi(m) {
 	durduruldu = true;
 	if (kod === 'anahtar') anahtarSil();
 	oturumuBitir(metin);
-	$('ad').focus();
+	if (kod === 'grup-yok') {
+		grup = { id: '', ad: '' };
+		return gruplariAc(metin);
+	}
+	if (kod === 'davet') $('davet-alani').hidden = false;
+	$(kod === 'davet' ? 'davet' : 'ad').focus();
 }
 
-// Giriş ekranı: beklerken ad alanı kilitli, "İsteği geri çek" görünür.
+// Giriş ekranı: beklerken alanlar kilitli, "İsteği geri çek" görünür.
 function girisBekliyor(bekle) {
-	$('ad').disabled = bekle;
+	$('ad').disabled = $('davet').disabled = bekle;
 	$('gir').disabled = bekle;
 	$('giris-iptal').hidden = !bekle;
 }
@@ -735,22 +752,26 @@ $('giris').addEventListener('submit', (e) => {
 	const ad = $('ad').value.trim().slice(0, 32);
 	if (!ad) return;
 	girisAdi = ad;
+	girisDaveti = $('davet-alani').hidden ? '' : $('davet').value.trim();
 	depoYaz('ad', ad);
 	frenDenemesi = 0;
-	girisDurum('İçeridekilere soruluyor…', false, true);
-	$('ad').disabled = true;
-	$('gir').disabled = true;
+	girisDurum(girisDaveti ? 'Giriliyor…' : 'İçeridekilere soruluyor…', false, true);
+	$('ad').disabled = $('davet').disabled = $('gir').disabled = true;
 	baglan();
 });
 
-// Kapıyı çaldıktan sonra vazgeç.
-$('giris-iptal').addEventListener('click', () => {
+// Kapıyı çaldıktan (ya da bağlanmayı beklerken) vazgeç.
+function giristenVazgec() {
 	gonder({ type: 'giris-iptal' });
 	durduruldu = true;
 	bekleyenIstek = false;
 	clearTimeout(yenidenZamanlayici);
+	yenidenZamanlayici = null;
 	if (ws) soketBirak(ws);
 	girisBekliyor(false);
+}
+$('giris-iptal').addEventListener('click', () => {
+	giristenVazgec();
 	girisDurum('İstek geri çekildi.');
 	$('ad').focus();
 });
@@ -764,24 +785,151 @@ $('burada-devam').addEventListener('click', () => {
 	baglan();
 });
 
-let iceTekrarZamanlayici = null;
 function iceAyarla(yeni) {
 	if (!yeni || !Array.isArray(yeni.iceServers)) return;
 	ice = { iceServers: yeni.iceServers };
 	iceZamani = Date.now();
 	// Açık bağlantılar da taze şifreyi alsın: ICE yenilemesinde İKİ taraf da yeniden aday toplar.
-	// Yalnızca teklif eden tazelenirse, yanıtlayan eski (coturn yeniden başlayınca geçersizleşen)
+	// Yalnızca teklif eden tazelenirse, yanıtlayan eski (TURN sunucusu yeniden başlayınca geçersizleşen)
 	// şifreyle relay adayı alamıyor, TURN bağlantısı ICE yenilemesiyle kurtarılamıyordu.
-	if (ice.iceServers.length) for (const es of esler.values()) pcSunuculariniTazele(es.pc);
-	clearTimeout(iceTekrarZamanlayici);
-	// Boş liste: sunucunun TURN'ü henüz hazır değil (ya da kapalı). Biraz sonra yeniden sor; yoksa
-	// TURN'e muhtaç bağlantılar hiç kurulamaz.
-	if (!ice.iceServers.length) iceTekrarZamanlayici = setTimeout(() => gonder({ type: 'ice-iste' }), 3000);
+	for (const es of esler.values()) pcSunuculariniTazele(es.pc);
 }
 
 // TURN şifresi bir günlük: uzun süre açık kalan sekmede yeni bağlantı kurmadan önce tazele.
 function iceTazeMi() {
 	if (Date.now() - iceZamani > 6 * 3600 * 1000) gonder({ type: 'ice-iste' });
+}
+
+// ---------------------------------------------------------------- gruplar
+//
+// Grupların listesi herkese açıktır; girmek için ad ve içeridekilerin izni (ya da davet kodu) gerekir.
+// Adresin sonu grubu ve kanalı taşır: #<grup>/<kanal>. Her grubun anahtarı ayrıdır.
+
+function adresOku() {
+	const [g = '', k = ''] = location.hash.slice(1).split('/').map((x) => dene(() => decodeURIComponent(x)) || '');
+	return { grup: g, kanal: k };
+}
+function adresYaz(kanal = '') {
+	const yeni = '#' + grup.id + (kanal ? '/' + kanal : '');
+	if (location.hash !== yeni) history.replaceState(null, '', yeni);
+}
+
+let gruplar = null; // son alınan liste (null: henüz alınmadı)
+async function gruplariYukle() {
+	let yeni = null;
+	try {
+		const y = await fetch('/gruplar', { cache: 'no-store' });
+		if (y.ok) yeni = (await y.json()).gruplar;
+	} catch {}
+	if (Array.isArray(yeni)) gruplar = yeni;
+	if (acikEkran === 'gruplar') gruplariCiz(!Array.isArray(yeni));
+	if (acikEkran === 'giris') girisGrubunuCiz();
+}
+// Liste açık durdukça tazelenir (yeni açılan grup, içeridekilerin sayısı).
+setInterval(() => {
+	if (acikEkran === 'gruplar' && document.visibilityState === 'visible') gruplariYukle();
+}, 4000);
+
+function gruplariCiz(ulasilamadi) {
+	const kap = $('gruplar');
+	const odak = kap.contains(document.activeElement) ? document.activeElement.dataset.grup : '';
+	kap.replaceChildren(
+		...(gruplar || []).map((g) => {
+			const burada = oturumVardi && g.id === grup.id;
+			const satir = el('a', 'grup-satir' + (burada ? ' aktif' : ''));
+			satir.href = '#' + g.id; // yeni sekmede de açılabilsin (orta tık): her sekme ayrı bir grupta olabilir
+			satir.dataset.grup = g.id;
+			const bilgi = el('span', 'grup-bilgi');
+			const parcalar = [burada ? 'buradasın' : depoOku('anahtar-' + g.id) ? 'üyesin' : '', g.cevrimici ? `${g.cevrimici} çevrimiçi` : g.davet ? 'davet koduyla girilir' : 'çevrimiçi kimse yok'];
+			bilgi.append(el('b', null, g.ad), el('small', null, parcalar.filter(Boolean).join(' · ')));
+			satir.append(avatarYap(g.ad, 'avatar grup-avatar'), bilgi);
+			return satir;
+		}),
+	);
+	if (odak) [...kap.children].find((s) => s.dataset.grup === odak)?.focus();
+	if (ulasilamadi) gruplarDurumu('Sunucuya ulaşılamadı; yeniden deneniyor…', true);
+	else if (!gruplar.length) gruplarDurumu("Henüz grup yok. Sunucudaki gruplar klasörünün içinde açılan her klasör bir grup olur.");
+	else if (!gruplarNotu) gruplarDurumu('');
+}
+let gruplarNotu = false; // listenin altında, listeye neden dönüldüğü yazıyor (ör. grup silindi)
+function gruplarDurumu(metin, hata = false) {
+	$('gruplar-durum').textContent = metin;
+	$('gruplar-durum').classList.toggle('hata', hata);
+	gruplarNotu = false;
+}
+
+function gruplariAc(not = '') {
+	cekmeceleriKapat();
+	ekran('gruplar');
+	if (gruplar) gruplariCiz();
+	gruplarDurumu(not || (gruplar ? '' : 'Gruplar alınıyor…'), !!not);
+	gruplarNotu = !!not;
+	return gruplariYukle();
+}
+$('grup-degistir').addEventListener('click', () => gruplariAc());
+$('gruplar-kapat').addEventListener('click', () => ekran('uygulama'));
+$('gruplara-don').addEventListener('click', () => {
+	giristenVazgec();
+	if (oturumVardi) oturumuBitir('');
+	gruplariAc();
+});
+$('gruplar').addEventListener('click', (e) => {
+	const satir = e.target.closest('.grup-satir');
+	if (!satir || e.ctrlKey || e.metaKey || e.shiftKey) return; // yeni sekmede/pencerede açılıyor
+	e.preventDefault();
+	const id = satir.dataset.grup;
+	if (!oturumVardi) return grubaGir(id);
+	if (id === grup.id) return ekran('uygulama');
+	const sonuclar = [sesKanal && 'sesli kanaldan çıkarsın', paylasimlarim.size && 'bu sekmede paylaştığın dosyalar indirilemez olur'].filter(Boolean);
+	if (!sonuclar.length) return grubaGec(id);
+	pencereAc({
+		baslik: 'Grup değiştir',
+		metin: `Başka gruba geçince ${sonuclar.join(' ve ')}. İkisinde birden kalmak için grubu yeni sekmede aç.`,
+		girdi: false,
+		tamam: 'Geç',
+		onay: () => grubaGec(id),
+	});
+});
+// Bu sayfada başka bir gruba girilmişti: sayfa yeni grupla baştan açılır.
+let sayfaninGrubu = '';
+function grubaGec(id) {
+	history.replaceState(null, '', '#' + id);
+	sayfayiYenile();
+}
+// Adres çubuğundan başka bir grup ya da kanal yazıldı.
+window.addEventListener('hashchange', () => {
+	const a = adresOku();
+	if (a.grup !== grup.id) sayfayiYenile();
+	else if (oturumVardi) kanalSec(a.kanal);
+});
+
+// Grubu seç: anahtarı varsa doğrudan girilir, yoksa ad sorulur.
+function grubaGir(id) {
+	if (sayfaninGrubu && sayfaninGrubu !== id) return grubaGec(id);
+	grup = { id, ad: '' };
+	anahtar = depoOku('anahtar-' + id, '');
+	girisAdi = girisDaveti = '';
+	if (adresOku().grup !== id) adresYaz();
+	girisEkraniAc();
+	girisBekliyor(false);
+	girisDurum('');
+	$('gir').hidden = false;
+	$('burada-devam').hidden = true;
+	if (anahtar) {
+		$('gir').disabled = true;
+		girisDurum('Giriliyor…', false, true);
+		baglan();
+	} else ($('ad').value && !$('davet-alani').hidden ? $('davet') : $('ad')).focus();
+}
+function girisEkraniAc() {
+	ekran('giris');
+	girisGrubunuCiz();
+	if (!gruplar) gruplariYukle(); // adı ve davet koduyla girilip girilmediği listeden öğrenilir
+}
+function girisGrubunuCiz() {
+	const g = (gruplar || []).find((x) => x.id === grup.id);
+	$('giris-grup').textContent = g?.ad || grup.ad || 'Diszort';
+	if (g) $('davet-alani').hidden = !g.davet;
 }
 
 // ---------------------------------------------------------------- avatar / renk
@@ -833,13 +981,7 @@ function kanallarGeldi(liste) {
 }
 
 function ilkKanal() {
-	let istenen = '';
-	try {
-		istenen = decodeURIComponent(location.hash.slice(1));
-	} catch {
-		istenen = location.hash.slice(1);
-	}
-	for (const a of [istenen, depoOku('kanal', '')]) {
+	for (const a of [adresOku().kanal, depoOku('kanal-' + grup.id)]) {
 		const k = kanalBilgi(a);
 		if (k && k.tur === 'yazi') return a;
 	}
@@ -940,8 +1082,8 @@ function uyeSatiri(ad, k, cevrimdisi) {
 	bilgi.append(alt);
 	d.append(av, bilgi);
 	if (!ben) {
-		const at = dugme('uye-at', null, () => kisiAtIste(ad), cevrimdisi ? 'Beyaz listeden çıkar (anahtarı iptal edilir)' : 'Sunucudan at (anahtarı iptal edilir)');
-		at.setAttribute('aria-label', ad + ' kişisini sunucudan at');
+		const at = dugme('uye-at', null, () => kisiAtIste(ad), cevrimdisi ? 'Beyaz listeden çıkar (anahtarı iptal edilir)' : 'Gruptan at (anahtarı iptal edilir)');
+		at.setAttribute('aria-label', ad + ' kişisini gruptan at');
 		at.append(ikon('x'));
 		d.append(at);
 	}
@@ -960,7 +1102,7 @@ function uyeleriCiz() {
 		kap.append(b);
 		for (const ad of disarida) kap.append(uyeSatiri(ad, null, true));
 	}
-	$('beyaz-liste').textContent = beyazListe ? `Beyaz liste ${beyazListe}/${maxKullanici}` : '';
+	$('beyaz-liste').textContent = `Beyaz liste ${beyazListeAdlari.length}/${maxKullanici}`;
 	$('limit-az').disabled = !bagliyim || maxKullanici <= 2;
 	$('limit-cok').disabled = !bagliyim || maxKullanici >= 50;
 	cevrimiciSayaci();
@@ -969,7 +1111,7 @@ function uyeleriCiz() {
 function baslikGuncelle() {
 	let toplam = 0;
 	for (const n of okunmamis.values()) toplam += n;
-	document.title = (toplam ? `(${toplam}) ` : '') + 'Diszort';
+	document.title = (toplam ? `(${toplam}) ` : '') + `${grup.ad} · Diszort`;
 }
 
 // ---------------------------------------------------------------- giriş istekleri (kapıyı çalanlar)
@@ -1013,7 +1155,7 @@ function istekleriTemizle() {
 
 function kisiAtIste(ad) {
 	pencereAc({
-		baslik: 'Sunucudan at',
+		baslik: 'Gruptan at',
 		metin: `"${ad}" beyaz listeden çıkarılacak ve anahtarı iptal edilecek. Tekrar girmek için izin istemesi gerekir.`,
 		girdi: false,
 		tamam: 'At',
@@ -1131,8 +1273,8 @@ function kanalSec(id, odakla = true) {
 	gecmisIstegi = { kanal: '', zaman: 0 };
 	gecmisYukle();
 	kanalListesiCiz();
-	depoYaz('kanal', id);
-	if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id);
+	depoYaz('kanal-' + grup.id, id);
+	adresYaz(id);
 	cekmeceleriKapat();
 	// Telefonda kanala dokununca klavye açılmasın.
 	if (odakla && !dokunmatik()) $('metin').focus();
@@ -1441,6 +1583,7 @@ function mesajGeldi(kanal, m) {
 		const i = gidenYazilar.findIndex((g) => !g.kopuk && g.kanal === kanal && g.metin === m.metin);
 		gidenYazilar = gidenYazilar.filter((g, j) => g.kopuk || j > i);
 		if (m.dosya) yoldakiPaylasimlar.delete(m.dosya.id);
+		yenilemeyeBak();
 	}
 	if (kanal === aktifKanal) {
 		if (mesajVerisi.some((x) => x.id === m.id)) return;
@@ -1476,6 +1619,7 @@ function yaziKutusuBoyu() {
 $('metin').addEventListener('input', () => {
 	yaziKutusuBoyu();
 	yaziyorBildir();
+	yenilemeyeBak();
 });
 $('metin').addEventListener('keydown', (e) => {
 	// IME ile yazarken (ör. Japonca) Enter seçimi onaylar; mesajı göndermesin.
@@ -1549,7 +1693,7 @@ function gidenleriDenetle(m) {
 		(g) => g.kopuk && g.kanal === m.kanal && !(m.mesajlar || []).some((x) => x.ad === benimAdim && x.metin === g.metin && x.id > g.sinir),
 	);
 	gidenYazilar = gidenYazilar.filter((g) => !(g.kopuk && g.kanal === m.kanal));
-	if (!ulasmayan.length) return;
+	if (!ulasmayan.length) return yenilemeyeBak();
 	for (const g of ulasmayan) yaziGeriKoy(g.metin);
 	durum('Bağlantı kopunca gitmeyen mesaj yazı kutusuna geri kondu.', true);
 }
@@ -3213,6 +3357,7 @@ function sesKatil(m) {
 	bitHizlariniAyarla();
 	yayinlarCiz();
 	if (yeniGiris) {
+		sesGirisZamani = Date.now();
 		durum(`${kanalAdi(kanal)} kanalına girdin.` + (mikHatasi ? ` (${mikHatasi}; yalnızca dinliyorsun)` : '') + (kulaklikNotuBekliyor ? ' ' + KULAKLIK_NOTU : ''));
 		kulaklikNotuBekliyor = false;
 		sesCal('giris');
@@ -3324,6 +3469,10 @@ function esYap(ad) {
 		sonKurtarma: 0,
 		sonYenile: 0,
 		bekleniyor: 0, // listede yok ama geri dönmesi bekleniyor (zaman)
+		// Debug paneli: ikimiz de kanaldayken ondan gelen ve kaybolan paketler, ping örnekleri. sayaclar:
+		// tarayıcının bu bağlantıdaki son sayaçları (bağlantı yeniden kurulunca sıfırdan başlar).
+		toplam: { alinan: 0, kayip: 0, ping: 0, pingSayisi: 0 },
+		sayaclar: new Map(),
 		seviye: kayitliSeviye('ses-seviye-' + ad),
 		susturuldu: depoOku('ses-sustur-' + ad) === '1',
 		konusuyor: false,
@@ -3420,6 +3569,7 @@ function pcKapat(es) {
 	if (es.goruntuOgesi) es.goruntuOgesi.srcObject = null;
 	es.uzakGoruntu = null;
 	es.olcum = es.gidenOlcum = es.yayinOlcum = null;
+	es.sayaclar.clear();
 	es.alici = es.yayinAlici = null;
 	es.yayinGidenOlcum = es.yayinGiden = null;
 	es.goruntuGidenOlcum = es.goruntuGiden = null;
@@ -5912,19 +6062,17 @@ function birikmeGozcusu(es, kanal, d) {
 let oynatmaOlcumu = null;
 let oynatmaGecikmesiMs = null;
 let oynatmaOkundu = 0;
-async function oynatmaOlc(pc, simdi) {
+function oynatmaOlc(rapor, simdi) {
 	if (simdi - oynatmaOkundu < 1800) return;
 	oynatmaOkundu = simdi;
-	try {
-		let o = null;
-		(await pc.getStats()).forEach((x) => {
-			if (x.type === 'media-playout' && (x.kind || 'audio') === 'audio') o = x;
-		});
-		if (!o || o.totalSamplesCount == null || o.totalPlayoutDelay == null) return;
-		const a = oynatmaOlcumu;
-		oynatmaOlcumu = { zaman: simdi, ornek: o.totalSamplesCount, gecikme: o.totalPlayoutDelay };
-		if (a && simdi - a.zaman > 400 && o.totalSamplesCount > a.ornek) oynatmaGecikmesiMs = Math.round(((o.totalPlayoutDelay - a.gecikme) / (o.totalSamplesCount - a.ornek)) * 1000);
-	} catch {}
+	let o = null;
+	rapor.forEach((x) => {
+		if (x.type === 'media-playout' && (x.kind || 'audio') === 'audio') o = x;
+	});
+	if (!o || o.totalSamplesCount == null || o.totalPlayoutDelay == null) return;
+	const a = oynatmaOlcumu;
+	oynatmaOlcumu = { zaman: simdi, ornek: o.totalSamplesCount, gecikme: o.totalPlayoutDelay };
+	if (a && simdi - a.zaman > 400 && o.totalSamplesCount > a.ornek) oynatmaGecikmesiMs = Math.round(((o.totalPlayoutDelay - a.gecikme) / (o.totalSamplesCount - a.ornek)) * 1000);
 }
 
 // Teşhis (günlük): bir gelen sesin son ölçümü: alıcı tamponu (ms), hedefi, titreşim, saniyedeki
@@ -5971,8 +6119,10 @@ async function istatistikTuru() {
 		const goruntuGidiyor = !!es.trGoruntu && !!es.trGoruntu.sender && !!es.trGoruntu.sender.track;
 		let yayinGidenRapor = null;
 		let goruntuGidenRapor = null;
+		let genelRapor;
 		try {
-			[gelenRapor, gidenRapor, yayinRapor, yayinGidenRapor, goruntuGidenRapor] = await Promise.all([
+			[genelRapor, gelenRapor, gidenRapor, yayinRapor, yayinGidenRapor, goruntuGidenRapor] = await Promise.all([
+				pc.getStats(),
 				kanalRaporu(es.tr && es.tr.receiver, pc),
 				kanalRaporu(es.tr && es.tr.sender, pc),
 				yayinSesVar ? kanalRaporu(es.trSes.receiver, pc) : null,
@@ -6009,7 +6159,8 @@ async function istatistikTuru() {
 			es.goruntuGidenOlcum = o;
 		} else es.goruntuGidenOlcum = es.goruntuGiden = null;
 		const gelen = sesKaydi(gelenRapor, 'inbound-rtp', es.tr && es.tr.receiver && es.tr.receiver.track);
-		oynatmaOlc(pc, simdi);
+		oynatmaOlc(genelRapor, simdi);
+		toplamBiriktir(es, genelRapor);
 		const giden = sesKaydi(gidenRapor, 'outbound-rtp', es.tr && es.tr.sender && es.tr.sender.track);
 		// Paylaşımın sesi: kendi penceresinde kayıp ve uydurulan ses (teşhis ve ipucu için).
 		const yayinGelen = yayinRapor ? sesKaydi(yayinRapor, 'inbound-rtp', es.trSes.receiver.track) : null;
@@ -6124,7 +6275,98 @@ async function istatistikTuru() {
 	}
 	if (enIyiRtt !== null) ozet.metin = (turnVar ? 'TURN' : 'P2P') + ' · ' + enIyiRtt + ' ms';
 	sesPaneliCiz(ozet);
+	olcumBildir();
 }
+
+// ---------------------------------------------------------------- debug paneli
+//
+// Sesli kanaldaki her kişi çifti için, ikisinin birlikte kanalda olduğu sürede toplam paket kaybı, oranı ve
+// ortalama ping. Paketler kişiler arasında doğrudan aktığı için sunucu bunları göremez: herkes kendine gelenleri
+// sayıp bildirir (olcum), sunucu birleştirip bütün çiftleri verir (olcumler).
+
+// Eşten gelen bütün kanallar (konuşması, paylaştığı ses ve ekran). Kayıp sayacı azalabilir: geç gelen paket
+// önce kayıp sayılmıştır.
+function toplamBiriktir(es, rapor) {
+	const t = es.toplam;
+	let gecikme = seciliCift(rapor)?.cift.currentRoundTripTime;
+	rapor.forEach((r, id) => {
+		if (r.type === 'inbound-rtp') {
+			const onceki = es.sayaclar.get(id) || { alinan: 0, kayip: 0 };
+			const simdiki = { alinan: r.packetsReceived || 0, kayip: r.packetsLost || 0 };
+			t.alinan += simdiki.alinan - onceki.alinan;
+			t.kayip += simdiki.kayip - onceki.kayip;
+			es.sayaclar.set(id, simdiki);
+		} else if (r.type === 'remote-inbound-rtp') gecikme ??= r.roundTripTime; // eski Firefox adres çiftinde vermiyor
+	});
+	if (gecikme != null) {
+		t.ping += gecikme * 1000;
+		t.pingSayisi++;
+	}
+}
+function olcumBildir() {
+	const liste = {};
+	for (const { ad, toplam: t } of esler.values()) {
+		if (t.alinan > 0) liste[ad] = { alinan: t.alinan, kayip: Math.max(0, t.kayip), ping: t.pingSayisi ? t.ping / t.pingSayisi : null };
+	}
+	if (bagliyim && Object.keys(liste).length) gonder({ type: 'olcum', esler: liste });
+}
+
+let debugOncekiOdak = null;
+let debugZamanlayici = null;
+function debugAc() {
+	cekmeceleriKapat();
+	debugOncekiOdak = document.activeElement;
+	$('debug-tablo').hidden = true;
+	$('debug').hidden = false;
+	$('debug-kapat').focus();
+	debugSor();
+	debugZamanlayici = setInterval(debugSor, 2000);
+}
+function debugKapat() {
+	if ($('debug').hidden) return;
+	clearInterval(debugZamanlayici);
+	$('debug').hidden = true;
+	if (debugOncekiOdak && debugOncekiOdak.focus) debugOncekiOdak.focus();
+}
+// Kanaldan çıkınca (ya da sunucu koparsa) son tablo ekranda kalır.
+function debugSor() {
+	if (sesKanal && bagliyim) return gonder({ type: 'olcumler' });
+	$('debug-durum').textContent = (sesKanal ? 'Sunucu bağlantısı koptu' : 'Sesli kanalda değilsin') + ($('debug-tablo').hidden ? '.' : '; son ölçümler:');
+}
+function olcumlerGeldi(m) {
+	if (!sesKanal || m.kanal !== sesKanal) return;
+	const ciftler = m.ciftler || [];
+	const benimki = (c) => c.a === benimAdim || c.b === benimAdim;
+	$('debug-durum').textContent = `${kanalAdi(sesKanal)} · ${sureYaz((Date.now() - sesGirisZamani) / 1000)}` + (ciftler.length ? '' : ' · kanalda yalnızsın');
+	$('debug-tablo').hidden = !ciftler.length;
+	$('debug-ciftler').replaceChildren(...ciftler.filter(benimki).concat(ciftler.filter((c) => !benimki(c))).map(debugSatiri));
+}
+const kayipOrani = (y) => (y.alinan + y.kayip > 0 ? y.kayip / (y.alinan + y.kayip) : 0);
+const kayipYaz = (y) => '%' + (kayipOrani(y) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+const sayiYaz = (n) => Number(n).toLocaleString('tr-TR');
+function debugSatiri(c) {
+	const satir = el('tr');
+	const kim = el('td', 'debug-kim');
+	kim.append(el('b', null, `${c.a} ↔ ${c.b}`));
+	const yonler = [c.ab && [c.a, c.b, c.ab], c.ba && [c.b, c.a, c.ba]].filter(Boolean);
+	for (const [gonderen, alan, y] of yonler) kim.append(el('small', null, `${gonderen} → ${alan}: ${sayiYaz(y.kayip)} (${kayipYaz(y)})`));
+	const toplam = { alinan: 0, kayip: 0 };
+	for (const [, , y] of yonler) {
+		toplam.alinan += y.alinan;
+		toplam.kayip += y.kayip;
+	}
+	const kayip = el('td', null, yonler.length ? sayiYaz(toplam.kayip) : '—');
+	if (yonler.length) kayip.append(el('small', null, `/ ${sayiYaz(toplam.alinan + toplam.kayip)}`));
+	const oran = kayipOrani(toplam);
+	satir.append(kim, kayip, el('td', oran >= 0.05 ? 'kotu' : oran >= 0.01 ? 'orta' : null, yonler.length ? kayipYaz(toplam) : '—'), el('td', null, c.ping == null ? '—' : `${Math.round(c.ping)} ms`));
+	return satir;
+}
+$('kart-debug').addEventListener('click', debugAc);
+$('ses-baglanti-ac').addEventListener('click', debugAc);
+$('debug-kapat').addEventListener('click', debugKapat);
+$('debug').addEventListener('click', (e) => {
+	if (e.target === $('debug')) debugKapat();
+});
 
 // Teşhis: 10 saniyede bir kendi ses durumunu sunucuya bildirir (sunucu YALNIZCA günlüğe yazar;
 // "ses gelmiyor" şikayetinde cihazın ne gördüğünü uzaktan okumak için).
@@ -6488,16 +6730,17 @@ if (navigator.mediaDevices && 'ondevicechange' in navigator.mediaDevices) {
 	});
 }
 
-// ---------------------------------------------------------------- sunucu penceresi: veritabanı ve temizlik
+// ---------------------------------------------------------------- grup penceresi: veritabanı ve temizlik
 //
-// Veritabanının diskteki boyutu, mesaj ve dosya kaydı sayısı. "Sohbeti temizle" yalnızca yazılı
-// mesajları (ve dosya kayıtlarını) siler: tüm kanallar ya da tek kanal, hepsi ya da belli bir
-// günden eskiler. Beyaz liste, kanallar ve ayarlar değişmez. Sunucu ardından veritabanını küçültür.
+// Grubun veritabanının diskteki boyutu, mesaj ve dosya kaydı sayısı. "Sohbeti temizle" yalnızca yazılı
+// mesajları (ve dosya kayıtlarını) siler: tüm kanallar ya da tek kanal, hepsi ya da bir günden eskiler.
+// Beyaz liste, kanallar ve ayarlar değişmez. Bir haftadan eskileri sunucu kendiliğinden siler.
 
-let sunucuPencereOncekiOdak = null;
-function sunucuPenceresiAc() {
+let grupAyarOncekiOdak = null;
+function grupAyariAc() {
 	cekmeceleriKapat();
-	sunucuPencereOncekiOdak = document.activeElement;
+	grupAyarOncekiOdak = document.activeElement;
+	$('grup-ayar-baslik').textContent = grup.ad;
 	const secim = $('temizle-kanal');
 	const onceki = secim.value;
 	secim.replaceChildren();
@@ -6511,16 +6754,16 @@ function sunucuPenceresiAc() {
 	}
 	secim.value = [...secim.options].some((o) => o.value === onceki) ? onceki : '';
 	for (const id of ['vt-boyut', 'vt-mesaj', 'vt-dosya', 'vt-bos', 'vt-surum']) $(id).textContent = '…';
-	$('sunucu-pencere').hidden = false;
-	$('sunucu-kapat').focus();
+	$('grup-ayar').hidden = false;
+	$('grup-ayar-kapat').focus();
 	gonder({ type: 'sunucu-bilgi' });
 }
-function sunucuPenceresiKapat() {
-	if ($('sunucu-pencere').hidden) return;
-	$('sunucu-pencere').hidden = true;
-	if (sunucuPencereOncekiOdak && sunucuPencereOncekiOdak.focus) sunucuPencereOncekiOdak.focus();
+function grupAyariKapat() {
+	if ($('grup-ayar').hidden) return;
+	$('grup-ayar').hidden = true;
+	if (grupAyarOncekiOdak && grupAyarOncekiOdak.focus) grupAyarOncekiOdak.focus();
 }
-function sunucuBilgisiGeldi(m) {
+function grupBilgisiGeldi(m) {
 	const sayi = (n) => Number(n || 0).toLocaleString('tr-TR');
 	$('vt-boyut').textContent = boyutYaz(m.veritabani);
 	$('vt-mesaj').textContent = sayi(m.mesaj);
@@ -6529,10 +6772,10 @@ function sunucuBilgisiGeldi(m) {
 	$('vt-surum').textContent = m.surum || '—';
 	$('temizle').disabled = false;
 }
-$('sunucu-ac').addEventListener('click', sunucuPenceresiAc);
-$('sunucu-kapat').addEventListener('click', sunucuPenceresiKapat);
-$('sunucu-pencere').addEventListener('click', (e) => {
-	if (e.target === $('sunucu-pencere')) sunucuPenceresiKapat();
+$('grup-ayar-ac').addEventListener('click', grupAyariAc);
+$('grup-ayar-kapat').addEventListener('click', grupAyariKapat);
+$('grup-ayar').addEventListener('click', (e) => {
+	if (e.target === $('grup-ayar')) grupAyariKapat();
 });
 $('temizle').addEventListener('click', () => {
 	const kanal = $('temizle-kanal').value;
@@ -6553,22 +6796,24 @@ $('temizle').addEventListener('click', () => {
 		},
 	});
 });
+// Zamanı m.once'den eski mesajlar (0: hepsi) sunucudan silindi: ekrandan da kalkar. m.ad: silen; boşsa bir
+// haftası dolanları sunucu silmiştir, haber verilmez.
 function sohbetTemizlendi(m) {
-	$('temizle').disabled = false;
-	const kapsam = m.kanal ? `#${kanalAdi(m.kanal)}` : 'tüm kanallar';
-	durum(`${m.ad} sohbeti temizledi (${kapsam}${m.gun ? `, ${m.gun} günden eski` : ''}): ${Number(m.silinen || 0).toLocaleString('tr-TR')} mesaj silindi.`);
-	// Etkilenen kanalların okunmamış sayıları (yalnızca eskiler silindiyse okunmamışlar duruyor) ve açık
-	// kanalın geçmişi tazelenir.
-	for (const id of [...okunmamis.keys()]) if (!m.gun && (!m.kanal || m.kanal === id)) okunmamis.delete(id);
-	kanalListesiCiz();
-	if (aktifKanal && (!m.kanal || m.kanal === aktifKanal)) {
-		mesajVerisi = [];
-		$('mesajlar').replaceChildren();
-		gecmisBitti = true;
-		gecmisIstegi = { kanal: '', zaman: 0 };
-		gecmisYukle();
+	const ilgili = (kanal) => !m.kanal || m.kanal === kanal;
+	if (m.ad) {
+		$('temizle').disabled = false;
+		durum(`${m.ad} sohbeti temizledi (${m.kanal ? '#' + kanalAdi(m.kanal) : 'tüm kanallar'}${m.once ? ', 1 günden eski' : ''}): ${Number(m.silinen || 0).toLocaleString('tr-TR')} mesaj silindi.`);
 	}
-	if (!$('sunucu-pencere').hidden) gonder({ type: 'sunucu-bilgi' });
+	if (!m.once) for (const id of [...okunmamis.keys()]) if (ilgili(id)) okunmamis.delete(id);
+	kanalListesiCiz();
+	const kalan = mesajVerisi.filter((x) => m.once && x.zaman >= m.once);
+	if (ilgili(aktifKanal) && kalan.length < mesajVerisi.length) {
+		mesajVerisi = kalan;
+		gecmisBitti = true; // öncekilerin hepsi silindi
+		mesajlariCiz(dibeYapisik);
+	}
+	if (paylasimlarim.size) sunduklarimiBildir(); // mesajı silinen dosyalar artık sunulmaz
+	if (!$('grup-ayar').hidden) gonder({ type: 'sunucu-bilgi' });
 }
 
 // ---------------------------------------------------------------- çekmeceler (dar ekran)
@@ -6618,11 +6863,13 @@ document.addEventListener('keydown', (e) => {
 		else if (!$('ses-kaynagi').hidden) sesKaynagiKapat();
 		else if (!$('pencere').hidden) pencereKapat();
 		else if (!$('ayarlar').hidden) ayarlarKapat();
-		else if (!$('sunucu-pencere').hidden) sunucuPenceresiKapat();
+		else if (!$('grup-ayar').hidden) grupAyariKapat();
+		else if (!$('debug').hidden) debugKapat();
+		else if (acikEkran === 'gruplar' && oturumVardi) ekran('uygulama');
 		else cekmeceleriKapat();
 		return;
 	}
-	if (e.ctrlKey && e.shiftKey && !e.altKey && $('giris-ekrani').hidden) {
+	if (e.ctrlKey && e.shiftKey && !e.altKey && oturumVardi) {
 		const tus = e.key.toLowerCase();
 		if (tus === 'm') {
 			e.preventDefault();
@@ -6659,27 +6906,21 @@ simgeleriCiz(document);
 mikDugmeleriCiz();
 yayinMenusuCiz(); // paylaş düğmesi yalnızca tarayıcı ekran paylaşımı sunuyorsa görünür (çoğu telefonda yok)
 eskiIndirmeleriSil();
-$('ad').value = depoOku('ad', '');
-anahtar = depoOku('anahtar', '');
-// Kurulum bağlantısı: https://…/#anahtar=XXXX → anahtarı sakla, adresten temizle.
-if (location.hash.length > 1) {
-	const m = location.hash.slice(1).match(/(?:^|&)anahtar=([^&]+)/);
-	if (m) {
-		try {
-			anahtar = decodeURIComponent(m[1]);
-		} catch {
-			anahtar = m[1];
-		}
-		depoYaz('anahtar', anahtar);
-		history.replaceState(null, '', location.pathname);
+$('ad').value = depoOku('ad');
+// Adresteki grup, yoksa son girilen: anahtarı varsa doğrudan girilir. Değilse liste; adresteki grup listede
+// varsa onun girişi.
+{
+	const adresteki = adresOku().grup;
+	const id = adresteki || depoOku('grup');
+	if (id && depoOku('anahtar-' + id)) grubaGir(id);
+	else {
+		gruplariAc().then(() => {
+			if (!adresteki || acikEkran !== 'gruplar' || !gruplar) return;
+			if (gruplar.some((g) => g.id === adresteki)) grubaGir(adresteki);
+			else {
+				gruplarDurumu('Adresteki grup artık yok.', true);
+				gruplarNotu = true;
+			}
+		});
 	}
-}
-// Anahtarı olan kendiliğinden girer: ad sormadan bağlan (ad sunucudan gelir).
-if (anahtar) {
-	girisAdi = '';
-	$('gir').disabled = true;
-	girisDurum('Anahtar doğrulanıyor…', false, true);
-	baglan();
-} else {
-	$('ad').focus();
 }

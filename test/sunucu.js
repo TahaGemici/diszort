@@ -1,83 +1,20 @@
-// Sunucunun dışarıdan (test/dene.js) denenemeyen davranışları. Her deneme sunucuyu kendi geçici
-// klasöründe, kendi portlarında açar:
-//   - sistem saati geri alınınca (açılışta NTP düzeltmesi) giriş kilitlenmez
-//   - nasıl çıkarsa çıksın coturn'ü ve TURN sırrını taşıyan geçici klasörü geride bırakmaz
-//   - coturn ölürse sunucu da çıkar (systemd ikisini birden yeniden başlatır)
-//   - kopukken sesli kanaldan ayrılan, geri bağlanınca askıdaki yerinde hayalet kalmaz
-//   - ilk anahtarın dosyası yazılamazsa sonraki açılışta yeniden denenir (kilitli kalınmaz)
-//   - sürüm, kodun yanındaki SURUM dosyasından okunur
-//   - veritabanı: önceki sürümün dosyası açılır, yarım kayıt kalmaz, küçültme başarısız olsa da temizlenir
+// Sunucunun, protokolünün (test/dene.js) dışında kalan davranışları: gruplar/ klasörü, davet kodu, eski
+// mesajların silinmesi, açılış ve kapanış, bekçi, kendini güncelleme. Her deneme sunucuyu kendi geçici
+// klasöründe, kendi portlarında açar.
 //
-//   node test/sunucu.js          (coturn gerekir: sudo apt install coturn)
+//   node test/sunucu.js          (DENEME=<kalıp>: yalnızca adı uyanlar; SUNUCU_GUNLUK=1: günlükleri göster)
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { GECICI, bekle, kosul, derle, sunucuProgrami, sunucuAc, istemci, calistir } = require('./ortak');
 
-const KOK = path.resolve(__dirname, '..');
-const ANAHTAR = 'a1b2c3d4'.repeat(16);
-const GECICI = fs.mkdtempSync(path.join(os.tmpdir(), 'diszort-sunucu-'));
-const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
-async function kosul(aciklama, fn, ms = 10000) {
-	for (const son = Date.now() + ms; Date.now() < son; await bekle(50)) {
-		const v = await fn();
-		if (v) return v;
-	}
-	throw new Error('beklenen olmadı: ' + aciklama);
-}
-
-const acikSunucular = new Set();
-process.on('exit', () => {
-	for (const s of acikSunucular) {
-		try {
-			process.kill(s.coturn(), 'SIGKILL'); // sunucu öldürülünce yetim kalırdı
-		} catch {}
-		s.surec.kill('SIGKILL');
-	}
-	fs.rmSync(GECICI, { recursive: true, force: true });
-});
-
-let siradakiPort = 21000 + (process.pid % 4000);
-function sunucuAc(ad, { kok = KOK, ortam = {}, bayraklar = [] } = {}) {
-	const port = siradakiPort;
-	siradakiPort += 2;
-	const klasor = path.join(GECICI, ad);
-	const gecici = path.join(klasor, 'tmp');
-	fs.mkdirSync(gecici, { recursive: true });
-	const s = { port, adres: `http://127.0.0.1:${port}`, veri: path.join(klasor, 'veri'), gecici, gunluk: '' };
-	s.surec = spawn(process.execPath, [...bayraklar, path.join(kok, 'sunucu/sunucu.js')], {
-		env: {
-			...process.env,
-			AYAR_DOSYASI: path.join(klasor, 'yok.env'),
-			VERI_KLASORU: s.veri,
-			TMPDIR: gecici,
-			NODE_PATH: path.join(KOK, 'node_modules'),
-			PORT: String(port),
-			TURN_PORT: String(port + 1),
-			ILK_ANAHTAR: ANAHTAR,
-			SURUM: '',
-			...ortam,
-		},
-		stdio: ['ignore', 'pipe', 'pipe'],
-	});
-	acikSunucular.add(s);
-	for (const akis of [s.surec.stdout, s.surec.stderr]) akis.on('data', (d) => (s.gunluk += d));
-	s.bitti = new Promise((coz) =>
-		s.surec.on('exit', (kod, sinyal) => {
-			acikSunucular.delete(s);
-			coz(sinyal || kod);
-		}),
-	);
-	s.acildi = () => kosul('sunucu açıldı\n' + s.gunluk, () => /Diszort çalışıyor/.test(s.gunluk) || (s.surec.exitCode !== null && assert.fail(s.gunluk)));
-	s.coturn = () => Number(fs.readFileSync(`/proc/${s.surec.pid}/task/${s.surec.pid}/children`, 'utf8').trim().split(' ')[0]);
-	s.saglik = async () => (await fetch(s.adres + '/saglik')).json();
-	return s;
-}
+const GUN = 86400000;
 const yasiyor = (pid) => {
 	try {
 		return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8'));
@@ -85,249 +22,326 @@ const yasiyor = (pid) => {
 		return false;
 	}
 };
-async function artikYok(s, coturn) {
-	await kosul('coturn da kapandı', () => !yasiyor(coturn), 3000);
-	assert.deepEqual(fs.readdirSync(s.gecici), [], 'geçici klasörde TURN ayarı (sırrı) kalmamalı');
-}
-
-// Anahtarla girmeyi dener; ilk yanıtı döndürür.
-function gir(s) {
-	return new Promise((coz, red) => {
-		const ws = new WebSocket(s.adres.replace('http', 'ws') + '/rtc');
-		ws.onopen = () => ws.send(JSON.stringify({ type: 'giris', id: 'x', anahtar: ANAHTAR }));
-		ws.onmessage = (e) => {
-			coz(JSON.parse(e.data));
-			ws.close();
-		};
-		ws.onerror = () => red(new Error('WebSocket açılamadı'));
-	});
-}
-
-// Açık kalan bağlantı: gelen iletileri biriktirir.
-function baglan(s) {
-	const ws = new WebSocket(s.adres.replace('http', 'ws') + '/rtc');
-	const b = { gelen: [], yolla: (m) => ws.send(JSON.stringify(m)), kapat: () => ws.close() };
-	ws.onmessage = (e) => b.gelen.push(JSON.parse(e.data));
-	b.acildi = new Promise((coz, red) => ((ws.onopen = coz), (ws.onerror = () => red(new Error('WebSocket açılamadı')))));
-	b.bekle = (tur, uyan = () => true) => kosul(`${tur} geldi`, () => b.gelen.find((m) => m.type === tur && uyan(m)));
-	return b;
-}
+const cocugu = (pid) => Number(fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]);
+const adlar = async (s) => (await s.json('/gruplar')).gruplar.map((g) => g.ad);
+const kapaliMi = (port) => new Promise((coz) => net.connect(port, '127.0.0.1').once('connect', () => coz(false)).once('error', () => coz(true)));
 
 const DENEMELER = {
-	'içerideyken başka bir adla kapıyı çalıp kabul edilenin eski adı sesli kanalda kalmaz': async () => {
-		const s = sunucuAc('ad-degisen', { ortam: { GIRIS_ARALIK_MS: '0', SES_ASKI_MS: '0' } });
+	'gruplar/: klasör açılınca grup gelir, adı değişince aynı grup kalır, kopyası ayrı gruptur, silinince içeridekiler çıkar': async () => {
+		const s = await sunucuAc('klasorler', { gruplar: [] }).acildi();
+		assert.match(s.gunluk, /Henüz grup yok/);
+		assert.deepEqual(await adlar(s), []);
+		fs.mkdirSync(path.join(s.gruplar, 'Lise Tayfası'));
+		fs.mkdirSync(path.join(s.gruplar, 'çınar'));
+		fs.mkdirSync(path.join(s.gruplar, 'Deniz'));
+		fs.mkdirSync(path.join(s.gruplar, '.gizli'));
+		fs.writeFileSync(path.join(s.gruplar, 'not.txt'), 'klasör değil');
+		await kosul('gruplar geldi', async () => (await adlar(s)).length === 3);
+		assert.deepEqual(await adlar(s), ['çınar', 'Deniz', 'Lise Tayfası'], 'Türkçe alfabe sırasıyla');
+
+		const b = await s.ilkKisi('ayşe', 'Lise Tayfası');
+		assert.equal(b.giris.type, 'hazir');
+		const { anahtar, grup } = b.giris;
+		b.yolla({ type: 'yazi', kanal: 'genel', metin: 'merhaba' });
+		await b.bekle('yazi');
+
+		// Adı değişti: bağlantı düşer ama kimliği ve içindekiler aynıdır; aynı anahtarla girilir.
+		fs.renameSync(path.join(s.gruplar, 'Lise Tayfası'), path.join(s.gruplar, 'Lise'));
+		await b.kapandi;
+		await kosul('yeni adıyla açıldı', async () => (await adlar(s)).includes('Lise'));
+		const b2 = await istemci(s.adres, grup.id);
+		b2.yolla({ type: 'giris', id: 'x', anahtar });
+		assert.deepEqual((await b2.bekle('hazir')).grup, { id: grup.id, ad: 'Lise' });
+		b2.yolla({ type: 'gecmis', kanal: 'genel' });
+		assert.deepEqual((await b2.bekle('gecmis')).mesajlar.map((m) => m.metin), ['merhaba']);
+
+		// Kopyalanan klasör ayrı bir gruptur (kimliği yenilenir).
+		fs.cpSync(path.join(s.gruplar, 'Lise'), path.join(s.gruplar, 'Kopya'), { recursive: true });
+		const kopya = await kosul('kopya açıldı', async () => (await s.grup('Kopya')));
+		assert.notEqual(kopya.id, grup.id);
+		assert.equal((await s.grup('Lise')).id, grup.id);
+
+		// Silinen grup: bağlantı kapanır; yeniden bağlanana "yok" denir.
+		fs.rmSync(path.join(s.gruplar, 'Lise'), { recursive: true });
+		await b2.kapandi;
+		await kosul('listeden gitti', async () => !(await adlar(s)).includes('Lise'));
+		const b3 = await istemci(s.adres, grup.id);
+		assert.equal((await b3.bekle('giris-red')).kod, 'grup-yok');
+		// Aynı adla yeniden açılan klasör yeni bir gruptur.
+		fs.mkdirSync(path.join(s.gruplar, 'Lise'));
+		const yeni = await kosul('yeni Lise', async () => (await s.grup('Lise')));
+		assert.notEqual(yeni.id, grup.id);
+		assert.equal(yeni.davet, true);
+		await s.kapat();
+	},
+
+	'gruplar birbirinden habersizdir: anahtar, mesaj, sesli kanal, dosya tanışması ötekine geçmez': async () => {
+		const s = await sunucuAc('ayri', { gruplar: ['bir', 'iki'] }).acildi();
+		const a = await s.ilkKisi('ayşe', 'bir');
+		const b = await s.ilkKisi('bora', 'iki');
+		const yabanci = await s.baglan({ ad: '', anahtar: a.giris.anahtar }, 'iki');
+		assert.equal(yabanci.giris.kod, 'anahtar', 'bir grubun anahtarı ötekinde geçmez');
+		await a.islendi();
+		await b.islendi();
+		a.topla();
+		b.topla();
+		a.yolla({ type: 'yazi', kanal: 'genel', metin: 'yalnızca bire' });
+		a.yolla({ type: 'ses-gir', kanal: 'oyun' });
+		b.yolla({ type: 'ses-gir', kanal: 'oyun' });
+		assert.deepEqual((await b.bekle('ses-girdi')).kisiler, []);
+		a.yolla({ type: 'dosya-sinyal', to: 'bora', veri: { tur: 'teklif', bag: 'x' } });
+		assert.equal((await a.bekle('dosya-sinyal')).veri.tur, 'ulasilamadi');
+		a.yolla({ type: 'sdp', to: 'bora', sdp: {} });
+		a.yolla({ type: 'giris-karari', id: 'x', kabul: true });
+		await a.islendi();
+		await b.islendi();
+		assert.deepEqual([...new Set(b.topla().map((m) => m.type))].sort(), ['kanallar', 'kimler'], 'yalnızca kendi kanalının durumu');
+		b.yolla({ type: 'gecmis', kanal: 'genel' });
+		assert.deepEqual((await b.bekle('gecmis')).mesajlar, []);
+		assert.deepEqual((await s.json('/gruplar')).gruplar.map((g) => [g.ad, g.cevrimici, g.davet]), [['bir', 1, false], ['iki', 1, false]]);
+		// Fren grubun kendisinindir: birine girmeye çalışan ötekini bekletmez (GIRIS_ARALIK_MS=0 değilken).
+		await s.kapat();
+	},
+
+	'davet kodu: ilk kişi onunla girer, bir kez kullanılır; boş davet-kodu.txt anahtarını kaybeden gruba yeniden kapı açar': async () => {
+		const s = await sunucuAc('davet').acildi();
+		assert.match(s.davet(), /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
+		assert.equal(fs.statSync(s.davetDosyasi()).mode & 0o777, 0o600);
+		assert.ok(s.gunluk.includes(s.davet()), 'kod konsolda da görünür');
+		const kod = s.davet();
+		assert.equal((await s.baglan({ ad: 'ayşe' })).giris.kod, 'davet', 'içeri alacak kimse yok: kod istenir');
+		assert.equal((await s.baglan({ ad: 'ayşe', davet: 'AAAA-AAAA-AAAA-AAAA' })).giris.kod, 'davet');
+		assert.equal((await s.baglan({ davet: kod })).giris.kod, 'ad');
+		const a = await s.baglan({ ad: 'ayşe', davet: ' ' + kod.toLowerCase().replaceAll('-', ' ') });
+		assert.equal(a.giris.type, 'hazir', 'küçük harf ve tiresiz de olur');
+		assert.equal(fs.existsSync(s.davetDosyasi()), false, 'kullanılan kod silinir');
+		assert.equal((await s.baglan({ ad: 'bora', davet: kod })).giris.kod, 'davet', 'ikinci kez kullanılamaz');
+		assert.equal((await s.grup()).davet, false);
+
+		// Herkes anahtarını kaybetti: sunucunun sahibi boş dosya koyar, kod yazılır; aynı adla girilir.
+		fs.writeFileSync(s.davetDosyasi(), '');
+		await kosul('yeni kod yazıldı', () => s.davet());
+		await kosul('listede görünür', async () => (await s.grup()).davet);
+		const a2 = await s.baglan({ ad: 'ayşe', davet: s.davet(), id: 'telefon' });
+		assert.equal(a2.giris.type, 'hazir');
+		assert.notEqual(a2.giris.anahtar, a.giris.anahtar);
+		await a.bekle('oturum-devralindi');
+		assert.equal((await s.baglan({ anahtar: a.giris.anahtar })).giris.kod, 'anahtar', 'eski anahtar geçmez');
+		assert.deepEqual(a2.giris.beyazListeAdlari, ['ayşe']);
+		await s.kapat();
+	},
+
+	'davet kodu yazılamazsa nedeni günlüğe düşer, düzelince yazılır; bozuk grup ötekileri etkilemez': async () => {
+		const s = sunucuAc('bozuk', { gruplar: ['engelli', 'bozuk', 'sağlam'] });
+		fs.mkdirSync(path.join(s.gruplar, 'engelli', 'davet-kodu.txt')); // dosyanın yerinde klasör
+		fs.writeFileSync(path.join(s.gruplar, 'bozuk', 'sohbet.db'), 'veritabanı değil '.repeat(100));
 		await s.acildi();
-		const b = baglan(s);
-		await b.acildi;
-		b.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR });
-		await b.bekle('hazir');
+		assert.deepEqual(await adlar(s), ['engelli', 'sağlam']);
+		assert.match(s.gunluk, /\[engelli\] davet kodu okunamadı/);
+		assert.match(s.gunluk, /\[bozuk\] grup açılamadı/);
+		assert.equal((await s.ilkKisi('ayşe', 'sağlam')).giris.type, 'hazir');
+		fs.rmdirSync(s.davetDosyasi('engelli'));
+		await kosul('kod yazıldı', () => fs.existsSync(s.davetDosyasi('engelli')));
+		assert.equal((await s.ilkKisi('ayşe', 'engelli')).giris.type, 'hazir');
+		assert.equal(s.gunluk.match(/\[bozuk\] grup açılamadı/g).length, 1, 'aynı hata yinelenmez');
+		await s.kapat();
+	},
+
+	'bir haftadan eski mesajlar silinir, dosyada izi kalmaz; yeniler, kişiler ve kanallar durur': async () => {
+		let s = await sunucuAc('eskiler').acildi();
+		const a = await s.ilkKisi('ayşe');
+		for (const metin of ['cok-eski-mesaj', 'sinirda-mesaj', 'yeni-mesaj']) a.yolla({ type: 'yazi', kanal: 'genel', metin });
+		const [eskiDosya, yeniDosya] = ['a', 'b'].map((x) => x.repeat(24));
+		for (const id of [eskiDosya, yeniDosya]) a.yolla({ type: 'dosya-paylas', kanal: 'genel', id, ad: `${id}.txt`, boyut: 1 });
+		await a.islendi();
+		a.close();
+		await s.kapat();
+		const yol = path.join(s.gruplar, 'deneme', 'sohbet.db');
+		assert.ok(fs.readFileSync(yol).includes('cok-eski-mesaj'));
+		const db = new DatabaseSync(yol);
+		const eskit = (kosulu, gun) => db.exec(`UPDATE mesaj SET zaman = ${Date.now() - gun * GUN} WHERE ${kosulu}`);
+		eskit("metin = 'cok-eski-mesaj'", 7.01);
+		eskit(`dosya_id = '${eskiDosya}'`, 30);
+		eskit("metin = 'sinirda-mesaj'", 6.99);
+		db.close();
+
+		s = await sunucuAc('eskiler', { port: s.port }).acildi();
+		assert.match(s.gunluk, /bir haftadan eski 2 mesaj silindi/);
+		const b = await s.baglan({ anahtar: a.giris.anahtar });
+		b.yolla({ type: 'gecmis', kanal: 'genel' });
+		const g = await b.bekle('gecmis');
+		assert.deepEqual(g.mesajlar.map((m) => m.metin || m.dosya.id), ['sinirda-mesaj', 'yeni-mesaj', yeniDosya]);
+		assert.equal(g.bitti, true);
+		b.yolla({ type: 'dosya-sun', idler: [eskiDosya, yeniDosya] });
+		assert.deepEqual((await b.bekle('dosya-sun')).red, [eskiDosya], 'mesajı silinen dosya artık sunulamaz');
+		for (const dosya of [yol, yol + '-wal']) assert.ok(!fs.existsSync(dosya) || !fs.readFileSync(dosya).includes('cok-eski-mesaj'), 'silinen mesaj diskte kalmamalı: ' + dosya);
+		await s.kapat();
+	},
+
+	'içerideyken başka bir adla kapıyı çalıp kabul edilenin eski adı sesli kanalda kalmaz': async () => {
+		const s = await sunucuAc('ad-degisen').acildi();
+		const b = await s.ilkKisi();
 		b.yolla({ type: 'ses-gir', kanal: 'sesli-sohbet' });
 		await b.bekle('ses-girdi');
+		assert.equal((await s.saglik()).seste, 1);
 		b.yolla({ type: 'giris', id: 'a', ad: 'mehmet' });
 		b.yolla({ type: 'giris-karari', id: (await b.bekle('giris-istegi')).id, kabul: true });
-		await b.bekle('hazir', (m) => m.ad === 'mehmet');
-		assert.equal((await s.saglik()).kisi, 0, 'sesli kanalda hayalet kaldı');
-		b.kapat();
-		s.surec.kill('SIGTERM');
-		await s.bitti;
+		await b.bekle((m) => m.type === 'hazir' && m.ad === 'mehmet');
+		assert.equal((await s.saglik()).seste, 0, 'sesli kanalda hayalet kaldı');
+		await s.kapat();
 	},
 
 	'geri bağlanırken "kanala dönüyorum" deyip hemen ayrılanın askıdaki yeri boşalır': async () => {
-		const s = sunucuAc('askida-ayrilan', { ortam: { GIRIS_ARALIK_MS: '0', SES_ASKI_MS: '60000' } });
-		await s.acildi();
-		const ilk = baglan(s);
-		await ilk.acildi;
-		ilk.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR });
-		await ilk.bekle('hazir');
+		const s = await sunucuAc('askida-ayrilan').acildi();
+		const ilk = await s.ilkKisi();
 		ilk.yolla({ type: 'ses-gir', kanal: 'sesli-sohbet' });
 		await ilk.bekle('ses-girdi');
-		ilk.kapat();
+		ilk.kopar();
 		// Yeri askıda: kopan geri gelene kadar kanalda görünür.
 		await kosul('yer askıya alındı', () => /askıda/.test(s.gunluk));
-		assert.equal((await s.saglik()).kisi, 1);
+		assert.equal((await s.saglik()).seste, 1);
 		// Giriş iletisi yoldayken "Ayrıl"a basıldı: önce kanala döneceğini söylemişti, sonra çıktı.
-		const b = baglan(s);
-		await b.acildi;
-		b.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR, ses: 'sesli-sohbet' });
-		await b.bekle('hazir');
+		const b = await s.baglan({ anahtar: ilk.giris.anahtar, ses: 'sesli-sohbet' });
 		b.yolla({ type: 'ses-cik' });
-		b.yolla({ type: 'ping' });
-		await b.bekle('pong');
-		assert.equal((await s.saglik()).kisi, 0, 'ayrılan, süre dolana kadar kanalda hayalet kaldı');
-		b.kapat();
-		s.surec.kill('SIGTERM');
-		await s.bitti;
+		await b.islendi();
+		assert.equal((await s.saglik()).seste, 0, 'ayrılan, süre dolana kadar kanalda hayalet kaldı');
+		await s.kapat();
 	},
 
-	'ilk anahtarın dosyası yazılamazsa açılış durur; sonraki açılış yeniden dener': async () => {
-		const ortam = { GIRIS_ARALIK_MS: '0' };
-		const engel = path.join(GECICI, 'ilk-anahtar', 'veri', 'ilk-anahtar.txt');
-		fs.mkdirSync(engel, { recursive: true }); // dosyanın yerinde klasör: yazılamaz
-		const s = sunucuAc('ilk-anahtar', { ortam });
-		assert.equal(await s.bitti, 1, s.gunluk);
-		assert.match(s.gunluk, /Beyaz liste hazırlanamadı/);
-		fs.rmdirSync(engel);
-		const yeni = sunucuAc('ilk-anahtar', { ortam });
-		await yeni.acildi();
-		assert.ok(fs.existsSync(engel), 'anahtar kaydedildi ama kimseye verilmedi: sunucuya hiç girilemez');
-		assert.match(fs.readFileSync(engel, 'utf8'), new RegExp('Anahtar: ' + ANAHTAR));
-		assert.equal((await gir(yeni)).type, 'hazir');
-		yeni.surec.kill('SIGTERM');
-		await yeni.bitti;
-	},
-
-	'son giriş zamanı yazılamasa da (disk dolu) girene hata gösterilmez': async () => {
-		const dolu = path.join(GECICI, 'dolu.js');
-		fs.writeFileSync(dolu, 'const { DatabaseSync } = require("node:sqlite"); const asil = DatabaseSync.prototype.prepare; DatabaseSync.prototype.prepare = function (sql) { if (/^UPDATE kisi SET son_giris/.test(sql)) throw new Error("database or disk is full"); return asil.call(this, sql); };');
-		const s = sunucuAc('dolu-disk', { bayraklar: ['--require', dolu] });
-		await s.acildi();
-		const b = baglan(s);
-		await b.acildi;
-		b.yolla({ type: 'giris', id: 'a', anahtar: ANAHTAR });
-		b.yolla({ type: 'ping' });
-		await b.bekle('pong');
-		assert.deepEqual(b.gelen.filter((m) => m.type === 'hata'), []);
-		assert.ok(b.gelen.some((m) => m.type === 'hazir'));
-		assert.match(s.gunluk, /disk is full/);
-		b.kapat();
-		s.surec.kill('SIGTERM');
-		await s.bitti;
-	},
-
-	'saat 1 saat geri alınınca giriş kilitlenmez': async () => {
-		const kaydir = path.join(GECICI, 'saat.js');
-		fs.writeFileSync(kaydir, 'const asil = Date.now; let kayma = 0; Date.now = () => asil() + kayma; process.on("SIGUSR2", () => { kayma = -3600000; console.log("saat kaydı"); });');
-		const s = sunucuAc('saat', { bayraklar: ['--require', kaydir], ortam: { GIRIS_ARALIK_MS: '300' } });
-		await s.acildi();
-		assert.equal((await gir(s)).type, 'hazir');
-		s.surec.kill('SIGUSR2');
-		await kosul('saat kaydı', () => /saat kaydı/.test(s.gunluk));
-		await bekle(350);
-		const yanit = await gir(s);
-		assert.equal(yanit.type, 'hazir', JSON.stringify(yanit));
-		s.surec.kill('SIGTERM');
-		await s.bitti;
-	},
-
-	'SIGTERM: düzgün kapanır (kod 0), coturn ve geçici klasör kalmaz': async () => {
-		const s = sunucuAc('kapanis');
-		await s.acildi();
-		const coturn = s.coturn();
-		assert.ok(yasiyor(coturn));
-		s.surec.kill('SIGTERM');
-		assert.equal(await s.bitti, 0);
-		assert.match(s.gunluk, /Kapanıyor \(SIGTERM\)/);
-		await artikYok(s, coturn);
-	},
-
-	'port doluyken: hata koduyla çıkar, coturn ve geçici klasör kalmaz': async () => {
-		const s = sunucuAc('dolu-port', { ortam: { HOST: '127.0.0.1' } });
-		const tikac = net.createServer().listen(s.port, '127.0.0.1');
-		const coturn = await kosul('coturn başladı', () => {
-			try {
-				return s.coturn();
-			} catch {
-				return 0;
-			}
-		});
-		assert.equal(await s.bitti, 1);
-		assert.match(s.gunluk, /açılamadı: .*EADDRINUSE/);
-		tikac.close();
-		await artikYok(s, coturn);
-	},
-
-	'coturn ölünce sunucu da çıkar (yeniden başlatılsın)': async () => {
-		const s = sunucuAc('coturn');
-		await s.acildi();
-		const coturn = s.coturn();
-		process.kill(coturn, 'SIGKILL');
-		assert.equal(await s.bitti, 1);
-		assert.match(s.gunluk, /coturn beklenmedik şekilde kapandı/);
-		await artikYok(s, coturn);
-	},
-
-	'sürüm kodun yanındaki SURUM dosyasından okunur (yoksa "yerel")': async () => {
-		const paket = path.join(GECICI, 'paket');
-		for (const k of ['sunucu', 'web']) fs.cpSync(path.join(KOK, k), path.join(paket, k), { recursive: true });
-		fs.writeFileSync(path.join(paket, 'SURUM'), 'v26.01.02-abc1234\n');
-		const s = [sunucuAc('surum', { kok: paket }), sunucuAc('surumsuz')];
-		await Promise.all(s.map((x) => x.acildi()));
-		assert.equal((await s[0].saglik()).surum, 'v26.01.02-abc1234');
-		assert.equal((await s[1].saglik()).surum, 'yerel');
-		for (const x of s) x.surec.kill('SIGTERM');
-		await Promise.all(s.map((x) => x.bitti));
-	},
-
-	'veritabanı: önceki sürümün dosyası açılır; dosya kaydı ile mesajı birlikte yazılır; küçültülemese de temizlenir': async () => {
-		const klasor = path.join(GECICI, 'vt');
-		fs.mkdirSync(klasor);
-		// Docker'lı sürümlerin (Debian node-sqlite3) yazdığı şema.
-		const eski = new DatabaseSync(path.join(klasor, 'sohbet.db'));
-		eski.exec(`PRAGMA journal_mode=WAL;
-			CREATE TABLE mesaj (id INTEGER PRIMARY KEY AUTOINCREMENT, kanal TEXT NOT NULL, ad TEXT NOT NULL, metin TEXT NOT NULL DEFAULT '', dosya_id TEXT, zaman INTEGER NOT NULL);
-			CREATE INDEX mesaj_kanal ON mesaj (kanal, id);
-			CREATE TABLE kisi (ad TEXT PRIMARY KEY, anahtar TEXT NOT NULL UNIQUE, olusturma INTEGER NOT NULL, son_giris INTEGER, yonetici INTEGER NOT NULL DEFAULT 0);
-			CREATE TABLE kanal (id TEXT PRIMARY KEY, ad TEXT NOT NULL, tur TEXT NOT NULL, sira INTEGER NOT NULL DEFAULT 0, olusturma INTEGER NOT NULL);
-			CREATE TABLE dosya (id TEXT PRIMARY KEY, kanal TEXT NOT NULL, ad TEXT NOT NULL, boyut INTEGER NOT NULL, tur TEXT NOT NULL, zaman INTEGER NOT NULL);
-			CREATE TABLE ayar (ad TEXT PRIMARY KEY, deger TEXT NOT NULL);
-			INSERT INTO kanal VALUES ('genel', 'genel', 'yazi', 1, 1);
-			INSERT INTO kisi VALUES ('taha', '${ANAHTAR}', 1700000000000, NULL, 1);
-			INSERT INTO dosya VALUES ('${'a'.repeat(24)}', 'genel', 'eski.zip', 7516192768, 'application/zip', 1);
-			INSERT INTO dosya VALUES ('${'b'.repeat(24)}', 'genel', 'sahipsiz.zip', 1, 'application/zip', 1);
-			INSERT INTO mesaj (kanal, ad, metin, dosya_id, zaman) VALUES ('genel', 'taha', 'eski mesaj', NULL, 1700000000000), ('genel', 'taha', '', '${'a'.repeat(24)}', 1700000000001);`);
-		eski.close();
-
-		const db = require('../sunucu/veritabani').ac(klasor);
-		assert.deepEqual(db.mesajlar('genel').map((m) => [m.metin, m.dosya?.ad, m.dosya?.boyut, m.zaman]), [
-			['eski mesaj', undefined, undefined, 1700000000000],
-			['', 'eski.zip', 7516192768, 1700000000001],
-		]);
-		assert.equal(db.kisiAnahtarla(ANAHTAR).ad, 'taha');
-		assert.deepEqual(db.sahipDosyalari('taha', ['a'.repeat(24), 'b'.repeat(24)]), ['a'.repeat(24)]);
-
-		// Aynı kimlikle ikinci dosya: kaydı yazılamaz, mesajı da kalmamalı.
-		assert.throws(() => db.dosyaMesajiEkle({ kanal: 'genel', ad: 'taha', dosya: { id: 'a'.repeat(24), dosyaAd: 'x', boyut: 1, tur: 'a/b' } }), /UNIQUE/);
-		assert.equal(db.sayilar().mesaj, 2);
-		db.dosyaMesajiEkle({ kanal: 'genel', ad: 'taha', dosya: { id: 'c'.repeat(24), dosyaAd: 'yeni.zip', boyut: 1, tur: 'a/b' } });
-
-		// VACUUM olmazsa (diskte yer yok) mesajlar yine silinmiştir; dosyaları da duyurulmalı.
-		const exec = DatabaseSync.prototype.exec;
-		DatabaseSync.prototype.exec = function (sql) {
-			if (sql === 'VACUUM') throw new Error('database or disk is full');
-			return exec.call(this, sql);
-		};
-		const hata = console.error;
-		console.error = () => {};
-		try {
-			const sonuc = db.sohbetiTemizle({ kanal: 'genel', once: 1700000001000 });
-			assert.equal(sonuc.mesaj, 2);
-			assert.deepEqual(sonuc.dosyalar, ['a'.repeat(24)]);
-		} finally {
-			DatabaseSync.prototype.exec = exec;
-			console.error = hata;
+	'ayarlar.txt okunur; hatalı değer nedeniyle birlikte açılışı durdurur, tanınmayan ad söylenir': async () => {
+		const klasor = path.join(GECICI, 'ayar');
+		fs.mkdirSync(klasor, { recursive: true });
+		const yaz = (metin) => fs.writeFileSync(path.join(klasor, 'ayarlar.txt'), metin);
+		yaz('# açıklama\r\nMAX_KISI = 7  # yedi kişi\r\nMAX_KISII=8\r\n');
+		const s = await sunucuAc('ayar').acildi();
+		assert.equal((await s.saglik()).maxKisi, 7);
+		assert.match(s.gunluk, /MAX_KISII diye bir ayar yok/);
+		await s.kapat();
+		yaz('MAX_KISI=99\n');
+		for (const bekci of [false, true]) {
+			const h = sunucuAc('ayar', { bekci });
+			assert.equal(await h.bitti, 1);
+			assert.match(h.gunluk, /ayar hatası: MAX_KISI=99 \(2\.\.50/);
 		}
-		assert.deepEqual(db.sayilar(), { mesaj: 1, dosya: 1 }, 'sahipsiz dosya kaydı da silinir');
-		db.kapat();
+	},
+
+	'portu doluysa nedenini söyleyip çıkar (HTTP ve TURN)': async () => {
+		const tikac = net.createServer().listen(0);
+		await new Promise((r) => tikac.once('listening', r));
+		const { port } = tikac.address();
+		await Promise.all(
+			[{ PORT: port }, { TURN_PORT: port }].map(async (ortam, i) => {
+				const s = sunucuAc('dolu-port-' + i, { ortam, bekci: true });
+				assert.equal(await s.bitti, 1);
+				assert.match(s.gunluk, /address already in use.*çalışıyor olabilir/);
+				assert.equal(s.gunluk.trim().split('\n').length, 1, s.gunluk);
+			}),
+		);
+		tikac.close();
+	},
+
+	'bekçi: sunucu çökerse yeniden açılır, kapanınca hiçbir şey kalmaz, bekçi öldürülürse sunucu da kapanır': async () => {
+		const s = await sunucuAc('bekci', { bekci: true }).acildi();
+		const a = await s.ilkKisi();
+		const cocuk = cocugu(s.surec.pid);
+		process.kill(cocuk, 'SIGKILL');
+		await a.kapandi;
+		await kosul('yeniden açıldı', () => s.gunluk.match(/Diszort çalışıyor/g).length === 2);
+		assert.match(s.gunluk, /beklenmedik şekilde kapandı \(signal: killed\)/);
+		const a2 = await s.baglan({ anahtar: a.giris.anahtar });
+		assert.equal(a2.giris.type, 'hazir');
+		const kapanis = a2.kapandi;
+		const ikinci = cocugu(s.surec.pid);
+		assert.equal(await s.kapat(), 0);
+		assert.equal(await kapanis, 1001, 'bağlı olanlara "sunucu kapanıyor" denir');
+		assert.match(s.gunluk, /Kapanıyor \(SIGTERM\)/);
+		assert.ok(!yasiyor(ikinci) && (await kapaliMi(s.port)));
+
+		const o = await sunucuAc('bekci', { bekci: true }).acildi();
+		const cocuk2 = cocugu(o.surec.pid);
+		o.surec.kill('SIGKILL');
+		await kosul('çocuk da kapandı', () => !yasiyor(cocuk2));
+	},
+
+	'güncelleme: yeni sürüm açılışta ve arada kendiliğinden kurulur; açılmayan, bozuk inen ve eski sürüm kurulmaz': async () => {
+		// Yayın: surum.json ve sunucunun dosyası.
+		const DOSYA = 'diszort-sunucu-linux-x64';
+		const yayin = { surum: '', commit: '', govde: Buffer.alloc(0), ozet: '' };
+		const yayinla = (surum, commit, govde, ozet) => Object.assign(yayin, { surum, commit, govde, ozet: ozet || crypto.createHash('sha256').update(govde).digest('hex') });
+		const istekler = [];
+		const site = http.createServer((q, y) => {
+			istekler.push(q.url);
+			if (q.url === '/surum.json') y.end(JSON.stringify({ surum: yayin.surum, commit: yayin.commit, sha256: { [DOSYA]: yayin.ozet } }));
+			else if (q.url === '/' + DOSYA) y.end(yayin.govde);
+			else y.writeHead(404).end();
+		});
+		await new Promise((r) => site.listen(0, '127.0.0.1', r));
+		const ortam = { INDIRME: `http://127.0.0.1:${site.address().port}`, GUNCELLEME_ARALIGI_MS: 1200 };
+		const surumler = ['v26.01.01_10_00', 'v26.01.01_18_30', 'v26.01.02_09_00', 'v26.01.03_00_00', 'v26.01.06_00_00'];
+		const acilmaz = 'package main\n\nimport "log"\n\nfunc init() {\n\tif cocukMu() {\n\t\tlog.Fatal("bilerek bozuk")\n\t}\n}\n';
+		const [v1, v2, v3, v4, v5] = surumler.map((s, i) => fs.readFileSync(derle(path.join(GECICI, 'surum' + i), s, 'commit' + i, i === 3 ? acilmaz : '')));
+		const klasor = path.join(GECICI, 'guncelleme');
+		fs.mkdirSync(klasor, { recursive: true });
+		const program = path.join(klasor, 'diszort-sunucu');
+		fs.writeFileSync(program, v1, { mode: 0o755 });
+		const surum = async () => (await s.saglik().catch(() => ({}))).surum;
+		const kalinti = () => fs.readdirSync(klasor).filter((x) => x.startsWith('.'));
+
+		// Açılışta: aynı günün sonraki sürümü.
+		yayinla(surumler[1], 'commit1', v2);
+		const s = await sunucuAc('guncelleme', { program, ortam, bekci: true }).acildi();
+		assert.equal(await surum(), surumler[1]);
+		await kosul('önceki sürüm silindi', () => !kalinti().length);
+		assert.match(s.gunluk, /yeni sürüm indirildi: v26\.01\.01_18_30 \(şu an v26\.01\.01_10_00\)[\s\S]*güncellendi: v26\.01\.01_18_30/);
+		const a = await s.ilkKisi();
+
+		// Sesli kanalda biri varken beklenir; kanal boşalınca güncellenir. Süreç numarası aynı kalır (nohup, tmux).
+		a.yolla({ type: 'ses-gir', kanal: 'oyun' });
+		await a.bekle('ses-girdi');
+		yayinla(surumler[2], 'commit2', v3);
+		await kosul('indirildi', () => /yeni sürüm indirildi: v26\.01\.02_09_00/.test(s.gunluk));
+		await bekle(700);
+		assert.equal(await surum(), surumler[1], 'konuşma sürerken güncellenmemeli');
+		a.yolla({ type: 'ses-cik' });
+		await kosul('güncellendi', async () => (await surum()) === surumler[2]);
+		await kosul('önceki sürüm silindi', () => !kalinti().length);
+		assert.equal((await s.baglan({ anahtar: a.giris.anahtar })).giris.type, 'hazir', 'veri yerinde');
+
+		// Sunucusu açılamayan sürüm: öncekine dönülür, aynı sürüm yeniden denenmez.
+		istekler.length = 0;
+		yayinla(surumler[3], 'commit3', v4);
+		await kosul('geri dönüldü', () => /bilerek bozuk[\s\S]*yeni sürüm v26\.01\.03_00_00 açılamadı.*önceki sürüme dönülüyor[\s\S]*Diszort çalışıyor/.test(s.gunluk));
+		assert.equal(await surum(), surumler[2]);
+		await bekle(2600);
+		assert.equal(istekler.filter((u) => u === '/' + DOSYA).length, 1, 'açılmayan sürüm yeniden indirilmemeli');
+		assert.ok(istekler.filter((u) => u === '/surum.json').length >= 2, 'yeni sürüme bakmayı sürdürmeli');
+
+		// Eski sürüm "son" görünse de (yenisi yayından kaldırıldı) dönülmez; özeti tutmayan kurulmaz.
+		yayinla(surumler[0], 'commit0', v1);
+		await bekle(1500);
+		assert.equal(await surum(), surumler[2]);
+		yayinla('v26.01.04_00_00', 'commit8', v3, 'ab'.repeat(32));
+		await kosul('özet tutmadı', () => /özeti tutmuyor/.test(s.gunluk));
+		// İçindeki sürüm başka bir şey söylüyorsa (ya da çalışmıyorsa) kurulmaz.
+		yayinla('v26.01.05_00_00', 'commit9', v3);
+		await kosul('denendi', () => /v26\.01\.05_00_00 bu makinede çalışmıyor/.test(s.gunluk));
+		assert.equal(await surum(), surumler[2]);
+		assert.deepEqual(kalinti(), [], 'yarım indirme kalmamalı');
+		// Düzeltilmiş sürüm yine kendiliğinden kurulur.
+		yayinla(surumler[4], 'commit4', v5);
+		await kosul('düzelen sürüm kuruldu', async () => (await surum()) === surumler[4]);
+		assert.equal(await s.kapat(), 0);
+
+		// Kapalıysa sürüme bakılmaz bile.
+		istekler.length = 0;
+		yayinla('v26.02.01_00_00', 'commit10', v3);
+		const k = await sunucuAc('guncelleme', { program, ortam: { ...ortam, OTOMATIK_GUNCELLEME: 0 }, bekci: true }).acildi();
+		await bekle(300);
+		assert.deepEqual(istekler, []);
+		await k.kapat();
+		site.close();
 	},
 };
 
-(async () => {
-	const secili = process.env.DENEME ? new RegExp(process.env.DENEME) : /./;
-	let gecen = 0;
-	await Promise.all(
-		Object.entries(DENEMELER)
-			.filter(([ad]) => secili.test(ad))
-			.map(async ([ad, fn]) => {
-				try {
-					await fn();
-					gecen++;
-					console.log('ok   ' + ad);
-				} catch (e) {
-					process.exitCode = 1;
-					console.error('HATA ' + ad + '\n     ' + (e?.stack || e));
-				}
-			}),
-	);
-	console.log(process.exitCode ? 'BAŞARISIZ' : `Hepsi geçti (${gecen}).`);
-	process.exit();
-})();
+sunucuProgrami();
+calistir(DENEMELER);
