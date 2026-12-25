@@ -525,17 +525,18 @@ const tarayiciHatalari = [];
 	});
 
 	await dene('/debug: iki yönde sayılan paketler, kayıp oranı, ping', async () => {
-		const kalip = (a, b) => new RegExp(`${a} → ${b}: ([\\d.]+) \\(%([\\d,]+)\\)`);
-		const olculen = await kosul('iki yön de ölçüldü', async () => {
+		// Mikrofonu olmayan makineden ses gitmez: o yönde sayılacak paket yoktur.
+		const yonler = [[ADI, 'taha'], ...(sesVar ? [['taha', ADI]] : [])].map(([a, b]) => new RegExp(`${a} → ${b}: [\\d.]+ \\(%[\\d,]+\\)`));
+		const olculen = await kosul('yönler ölçüldü', async () => {
 			const bas = cikti.length;
 			cliYaz('/debug');
 			await cliBekle(/^Debug · Sesli Sohbet · \d+:\d\d$/, 5000, bas);
 			await bekle(200);
 			const satirlar = cikti.slice(bas);
 			const ozet = satirlar.map((s) => s.match(/^ {2}(\S+) ↔ (\S+) · kayıp ([\d.]+) \/ ([\d.]+) \(%([\d,]+)\) · ping (\d+) ms$/)).find(Boolean);
-			return ozet && satirlar.some((s) => kalip('taha', ADI).test(s) && kalip(ADI, 'taha').test(s)) && { ozet, satirlar };
+			return ozet && satirlar.some((s) => yonler.every((y) => y.test(s))) && ozet;
 		}, 15000, 1000);
-		const [satir, a, b, kayip, toplam] = olculen.ozet;
+		const [satir, a, b, kayip, toplam] = olculen;
 		console.log('    ' + satir);
 		assert.deepEqual([a, b].sort(), ['taha', ADI].sort());
 		const sayi = (s) => Number(s.replaceAll('.', ''));
