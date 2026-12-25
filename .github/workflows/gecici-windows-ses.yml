@@ -1,0 +1,89 @@
+# Geçici: Windows sürümünün sesi sanal bir ses kablosuyla, gerçek Windows'ta bir kez denenir (sonra silinir).
+name: gecici-windows-ses
+
+on:
+  push:
+    branches: [claude/dazzling-dirac-1yjq3w]
+    paths: ['.github/workflows/gecici-windows-ses.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  KOSU: '51763538377' # derlenmiş programın ve denemelerin alınacağı yayinla koşusu
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ses:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-deneme
+          path: cikti/windows-deneme
+          run-id: ${{ env.KOSU }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: yayin-windows
+          path: cikti
+          run-id: ${{ env.KOSU }}
+          github-token: ${{ github.token }}
+
+      - name: Sanal ses kablosu
+        id: kablo
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          [Environment]::OSVersion.Version.ToString()
+          Start-Service AudioEndpointBuilder, audiosrv
+          curl.exe -fsSLo vb.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip
+          (Get-FileHash vb.zip).Hash
+          Expand-Archive vb.zip vb
+          Get-ChildItem vb | Select-Object Name, Length
+          foreach ($k in Get-ChildItem vb/*.cat) {
+            $i = Get-AuthenticodeSignature $k
+            "$($k.Name): $($i.Status) $($i.SignerCertificate.Subject)"
+            if ($i.Status -eq 'Valid') {
+              $d = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine')
+              $d.Open('ReadWrite'); $d.Add($i.SignerCertificate); $d.Close()
+            }
+          }
+          $p = Start-Process -PassThru -FilePath (Resolve-Path vb/VBCABLE_Setup_x64.exe) -ArgumentList '-i', '-h'
+          if (-not $p.WaitForExit(90000)) { 'kurulum bitmedi'; $p.Kill() } else { "kurulum: $($p.ExitCode)" }
+          Start-Sleep 5
+          Restart-Service audiosrv -Force
+          Start-Sleep 3
+          Get-CimInstance Win32_SoundDevice | Format-List Name, Status
+          Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Format-List FriendlyName, Status
+
+      - name: Ses motoru (yankı, bilgisayarın sesi)
+        if: always()
+        env:
+          SES_ZORUNLU: '1'
+        run: cd cli/ses && ../../cikti/windows-deneme/ses.test.exe -test.v -test.run Windows -test.timeout 3m
+
+      - name: Program konsol penceresinde ve ötekiler
+        if: always()
+        env:
+          CLI_ZORUNLU: '1'
+          CLI_IKILI: ${{ github.workspace }}\cikti\diszort-windows-x64.exe
+        run: |
+          HATA=0
+          (cd cli && ../cikti/windows-deneme/cli.test.exe -test.v -test.timeout 5m) || HATA=1
+          (cd cli/ekran && ../../cikti/windows-deneme/ekran.test.exe -test.v -test.timeout 3m) || HATA=1
+          exit $HATA
