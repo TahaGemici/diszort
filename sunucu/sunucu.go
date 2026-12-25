@@ -31,7 +31,7 @@ type sunucu struct {
 	grupKlasoru string
 	dosyalar    map[string]*webDosyasi
 	taniGunlugu *log.Logger
-	bekci       io.Writer // başında bekçi varsa ona (bekci.go)
+	bekci       io.Writer // başında bekçi varsa ona (bekci_linux.go)
 
 	// kilit: bütün gruplar, bağlantılar ve veritabanları tek kilidin altındadır: her ileti baştan sona
 	// tek başına işlenir. Kilit tutulurken ağ beklenmez (baglanti.yaz).

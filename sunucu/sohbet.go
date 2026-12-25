@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -227,16 +226,6 @@ func dosyaSinyal(b *baglanti, m ileti) {
 }
 
 // ---------------------------------------------------------------- veritabanı bilgisi ve sohbet temizliği
-
-// bosAlan: diskte boş yer (bayt); okunamazsa nil.
-func bosAlan(klasor string) *int64 {
-	var s syscall.Statfs_t
-	if syscall.Statfs(klasor, &s) != nil {
-		return nil
-	}
-	n := int64(s.Bavail) * s.Bsize
-	return &n
-}
 
 func sunucuBilgisi(b *baglanti, _ ileti) {
 	ms, d, err := b.g.db.sayilar()

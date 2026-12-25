@@ -1,6 +1,5 @@
 // Package yenisurum: yayınlanan son sürümü bulur ve indirir. Sunucu da terminal istemcisi de kendini
-// bununla günceller: GitHub'daki son sürümün surum.json'ı (cli/derle.sh ve sunucu/derle.sh'nin ortak
-// surum.sh'si yazar) ve dosyaları.
+// bununla günceller: GitHub'daki son sürümün surum.json'ı (surum.sh yazar) ve dosyaları.
 package yenisurum
 
 import (

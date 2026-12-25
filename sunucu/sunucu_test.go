@@ -47,6 +47,30 @@ func kisiEkle(g *grup, ad string) *baglanti {
 	return b
 }
 
+// baglan: gerçek WebSocket bağlantısı, iki ucuyla. İstemcininki, sunucu bağlantıyı gruba eklemeden de açılmış
+// olabilir: eklenmesi beklenir.
+func baglan(t *testing.T, s *sunucu, g *grup) (*websocket.Conn, *baglanti) {
+	t.Helper()
+	h := httptest.NewServer(s)
+	t.Cleanup(h.Close)
+	c, _, err := websocket.DefaultDialer.Dial(strings.Replace(h.URL, "http", "ws", 1)+"/rtc?grup="+g.id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	for range 1000 {
+		s.kilit.Lock()
+		for b := range g.baglantilar {
+			s.kilit.Unlock()
+			return c, b
+		}
+		s.kilit.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("bağlantı gruba eklenmedi")
+	return nil, nil
+}
+
 func gidenler(b *baglanti) (liste []ileti) {
 	b.kuyruk.Lock()
 	defer b.kuyruk.Unlock()
@@ -199,13 +223,7 @@ func TestMetin(t *testing.T) {
 // Telefon arka planda ağı bir süre bekletince (yoklamalara yanıt yok) bağlantı hemen düşmemeli.
 func TestNabiz(t *testing.T) {
 	s, g := denemeSunucusu(t)
-	h := httptest.NewServer(s)
-	defer h.Close()
-	c, _, err := websocket.DefaultDialer.Dial(strings.Replace(h.URL, "http", "ws", 1)+"/rtc?grup="+g.id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
+	c, _ := baglan(t, s, g)
 	yoklama := make(chan bool, 10)
 	c.SetPingHandler(func(string) error { yoklama <- true; return nil }) // yanıt vermez
 	kapandi := make(chan error, 1)
@@ -242,21 +260,7 @@ func TestNabiz(t *testing.T) {
 // Okumayan istemci sunucuyu bekletmez; biriken sınırı aşınca düşürülür.
 func TestOkumayanIstemci(t *testing.T) {
 	s, g := denemeSunucusu(t)
-	h := httptest.NewServer(s)
-	defer h.Close()
-	c, _, err := websocket.DefaultDialer.Dial(strings.Replace(h.URL, "http", "ws", 1)+"/rtc?grup="+g.id, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	var b *baglanti
-	for b == nil {
-		s.kilit.Lock()
-		for x := range g.baglantilar {
-			b = x
-		}
-		s.kilit.Unlock()
-	}
+	_, b := baglan(t, s, g)
 	bas, veri := time.Now(), []byte(`"`+strings.Repeat("x", 60000)+`"`)
 	for range 1000 {
 		b.yaz(veri)
@@ -422,7 +426,9 @@ func TestTurnSifresiVeKotasi(t *testing.T) {
 	if _, err := turnIstemcisiYap(t, adres, eski, s.sifre(eski)).Allocate(); err == nil {
 		t.Fatal("süresi geçmiş şifreyle aktarım alındı")
 	}
+	s.mu.Lock()
 	s.sayi["9999999999:ab"] = kullaniciAktarimi
+	s.mu.Unlock()
 	if _, err := turnIstemcisiYap(t, adres, "9999999999:ab", s.sifre("9999999999:ab")).Allocate(); err == nil {
 		t.Fatal("kota aşıldı")
 	}

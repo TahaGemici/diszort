@@ -36,6 +36,8 @@ const (
 
 func cocukMu() bool { return os.Getenv(ortamCocuk) == "1" }
 
+func bekciGerekli() bool { return !cocukMu() && os.Getenv("DISZORT_BEKCI") != "0" }
+
 // bekciyeYaz: "hazir" (açıldı) ve "seste N" satırları.
 func bekciyeYaz() io.Writer {
 	if !cocukMu() {

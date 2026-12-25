@@ -1,74 +1,62 @@
-# Diszort — derleme
-#   make           kendi bilgisayarında çalıştırır (Node 22.13+, npm ve coturn gerekir) -> http://127.0.0.1:8080
-#   make test      çalışan sunucuyu dener (ADRES=http://... ile başka bir adres)
-#   make sunucu    sunucuyu kendi açtığı geçici sunucularla dener (coturn gerekir)
-#   make arayuz    arayüzü tarayıcısız dener (jsdom; DOM, kanal seçimi, sesli kanal satırları)
-#   make yanki     paylaşılan sesten kanaldakilerin sesini çıkarmayı benzetimle dener (bağımlılık yok)
-#   make tarayici  gerçek Chromium'la sesli kanalı dener (Playwright; kendi sunucusunu açar, coturn gerekir)
-#   make kayip     paket kaybında RED'in (yedekli ses) etkisini gerçek Chromium'la ölçer (sunucusuz)
-#   make cli       terminal istemcisini (Go) tek dosya olarak derler -> cikti/diszort-linux-x64
-#                  (Go, gcc, libopus-dev, libvpx-dev, libyuv-dev, libspeexdsp-dev, libpipewire-0.3-dev, wabt)
+# Diszort — derleme ve denemeler (yayından önce hepsi GitHub Actions'ta da çalışır: .github/workflows/yayinla.yml)
+#   make              sunucuyu depodan çalıştırır (Go) -> http://127.0.0.1:8080; grupları, ayarları veri/ klasöründe
+#   make derle        sunucuyu tek dosya olarak derler (Go) -> cikti/diszort-sunucu-linux-x64
+#   make cli          terminal istemcisini tek dosya olarak derler ve birim denemelerini çalıştırır
+#                     -> cikti/diszort-linux-x64 (Go, gcc, libopus-dev, libvpx-dev, libyuv-dev, libspeexdsp-dev,
+#                     libpipewire-0.3-dev, wabt)
 #   make cli-windows  terminal istemcisinin Windows sürümünü Linux'ta derler -> cikti/diszort-windows-x64.exe
-#                  (Go, gcc-mingw-w64-x86-64, g++-mingw-w64-x86-64, dpkg-dev, nasm, wabt)
-#   make cli-dene  terminal istemcisini gerçek Chromium'la dener (PulseAudio, Playwright; ekran için Xvfb)
-#   make paket     sunucu paketini hazırlar (Node içinde) -> cikti/diszort-sunucu-linux-x64.tar.gz
-#   make kurulum-dene  kurulumu, güncellemeyi, Docker'dan geçişi gerçek systemd'de dener (yalnızca boş bir
-#                  makinede: Diszort'u kurar, bitince siler)
-#   make temizle   node_modules ve yerel veri/ çıktısını siler
+#                     (Go, gcc-mingw-w64-x86-64, g++-mingw-w64-x86-64, dpkg-dev, nasm, make, wabt)
+# Denemeler (Go ve Node 22+; sunucuyu kendileri derleyip açar):
+#   make sunucu       sunucu: gruplar, davet kodu, saklama, güncelleme, sohbet, sesli kanal, STUN/TURN
+#   make arayuz       arayüz, tarayıcısız (jsdom): DOM, kanal seçimi, sesli kanal satırları
+#   make tarayici     gerçek Chromium'la sesli kanal (Playwright)
+#   make cli-dene     terminal istemcisi, gerçek Chromium'la aynı kanalda (PulseAudio, Playwright; ekran için Xvfb)
+#   make yanki        paylaşılan sesten kanaldakilerin sesini çıkarma, benzetimle
+#   make kayip        paket kaybında RED'in (yedekli ses) etkisi, gerçek Chromium'la
+#   make temizle      derleme çıktılarını, denemelerin paketlerini ve veri/ klasörünü (mesajlarıyla) siler
 
-ADRES ?= http://127.0.0.1:8080
+calistir:
+	mkdir -p veri/gruplar/Deneme
+	DISZORT_KLASOR=veri go run ./sunucu
 
-calistir: node_modules
-	node sunucu/sunucu.js
-
-node_modules: package.json
-	npm install --no-audit --no-fund
-	touch node_modules
-
-test:
-	node test/dene.js $(ADRES)
-
-sunucu: node_modules
-	node test/sunucu.js
-
-arayuz: node_modules
-	npm install --no-save --no-audit --no-fund jsdom
-	node test/arayuz.js
-
-yanki:
-	node test/yanki.js
-
-
-# Gerçek tarayıcı: CI'da (GitHub Actions) her push'ta çalışır; sunucuda (VPS) çalıştırmak gerekmez.
-tarayici: node_modules
-	npm install --no-save --no-audit --no-fund playwright
-	npx playwright install chromium
-	node test/tarayici.js
-
-kayip:
-	npm install --no-save --no-audit --no-fund playwright
-	npx playwright install chromium
-	node test/kayip.js
+derle:
+	sh sunucu/derle.sh
 
 cli:
 	sh cli/derle.sh
-	cd cli && go vet ./... && go test ./...
+	go vet ./cli/... && go test ./cli/...
 
 cli-windows:
 	sh cli/windows/derle.sh
 
-cli-dene: node_modules cli
-	npm install --no-save --no-audit --no-fund playwright
-	npx playwright install chromium
+test/node_modules: test/package.json
+	cd test && npm install --no-audit --no-fund
+	touch test/node_modules
+
+chromium: test/node_modules
+	cd test && npx playwright install chromium
+
+sunucu:
+	go vet ./sunucu ./yenisurum && go test ./sunucu
+	node test/sunucu.js
+	node test/dene.js
+
+arayuz: test/node_modules
+	node test/arayuz.js
+
+tarayici: chromium
+	node test/tarayici.js
+
+cli-dene: chromium cli
 	CLI_IKILI=cikti/diszort-linux-x64 node test/cli.js
 
-paket:
-	sh kurulum/paketle.sh
+yanki:
+	node test/yanki.js
 
-kurulum-dene: paket
-	sudo sh test/kurulum.sh cikti/diszort-sunucu-linux-x64.tar.gz
+kayip: chromium
+	node test/kayip.js
 
 temizle:
-	rm -rf node_modules veri cikti
+	rm -rf cikti veri test/node_modules
 
-.PHONY: calistir test sunucu arayuz yanki tarayici kayip cli cli-windows cli-dene paket kurulum-dene temizle
+.PHONY: calistir derle cli cli-windows chromium sunucu arayuz tarayici cli-dene yanki kayip temizle

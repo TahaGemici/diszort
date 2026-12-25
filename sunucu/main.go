@@ -6,7 +6,7 @@
 //   - dosya paylaşımında yalnızca aracıdır: dosya paylaşanın cihazında kalır, isteyen onu doğrudan
 //     (WebRTC veri kanalıyla) alır; sunucu yalnızca sohbetteki kaydı (ad, boyut) tutar,
 //   - içinde bir STUN/TURN sunucusu vardır (turn.go),
-//   - kendini günceller, çökerse yeniden açar (bekci.go).
+//   - kendini günceller, çökerse yeniden açar (bekci_linux.go).
 //
 // Yalnızca yazılı kanallar diske yazılır; ses/görüntü ve dosyaların içeriği sunucuya hiç gelmez.
 // Kendi bilgisayarında:  go run ./sunucu  ->  http://127.0.0.1:8080
@@ -54,14 +54,14 @@ func main() {
 		log.Fatal(err)
 	}
 	a, err := ayarlariOku(klasor)
-	if cocukMu() || os.Getenv("DISZORT_BEKCI") == "0" {
-		if err == nil {
-			err = calistir(a)
-		}
-		if err != nil {
-			log.Fatal(err)
-		}
+	if bekciGerekli() {
+		bekcilik(a, err, yenisurum.Calisan{Surum: surum, Commit: commit, Depo: depo})
 		return
 	}
-	bekcilik(a, err, yenisurum.Calisan{Surum: surum, Commit: commit, Depo: depo})
+	if err == nil {
+		err = calistir(a)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
 }

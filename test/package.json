@@ -1,0 +1,13 @@
+{
+  "name": "diszort-denemeleri",
+  "private": true,
+  "description": "Yalnızca denemelerin (test/*.js) paketleri; sunucu ve terminal istemcisi Go'dur",
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": "30.1.3",
+    "playwright": "1.63.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

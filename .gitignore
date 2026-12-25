@@ -1,11 +1,10 @@
 # Derleme çıktıları
-/node_modules/
-/cli/node_modules/
 /cikti/
-/package-lock.json
+# Depodan çalıştırılan sunucunun verisi (make)
 /veri/
-# Yerel ayarlar
-/.env
+# Denemelerin paketleri (test/package.json)
+/test/node_modules/
+/test/package-lock.json
 # CLI (Go): derlemede üretilen RNNoise C kaynakları (cli/gurultu/uret.sh)
 /cli/gurultu/rnnoise_w2c.*
 /cli/gurultu/wasm-rt*.h

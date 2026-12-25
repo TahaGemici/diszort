@@ -1,21 +1,15 @@
-# Diszort: main'e her push'ta sunucu paketi ve terminal istemcisi (CLI, Go) derlenir, uçtan uca denenir
-# (kurulum denemeleri: Docker'lı eski kurulumdan geçiş, güncelleme, geri dönüş; kurulan sunucuya karşı
-# sunucu denemeleri, gerçek Chromium'la WebRTC/ses, CLI'ın Chromium'la aynı kanalda denemesi: ses, RED,
-# yankı engelleme, ses ve ekran paylaşımı, dosya; jsdom'la arayüz) ve GitHub sürümü olarak yayınlanır.
-# CLI'ın Windows sürümü de Linux'ta derlenir (mingw-w64), gerçek Windows'ta denenir. İşler: surum → derle
-# (Linux, sunucu) ile windows-derle → windows-dene yan yana → yayinla (hepsi geçerse, yalnızca main'de).
-# Başka bir dalda elle çalıştırmak (Actions → yayinla → Run workflow) yalnızca dener.
+# Diszort: main'e her push'ta sunucu ve terminal istemcisi (CLI) tek dosya olarak derlenir, uçtan uca denenir
+# (sunucu: gruplar, saklama, güncelleme, STUN/TURN; gerçek Chromium'la WebRTC/ses; CLI'ın Chromium'la aynı
+# kanalda denemesi: ses, RED, yankı engelleme, ses ve ekran paylaşımı, dosya; jsdom'la arayüz) ve GitHub sürümü
+# olarak yayınlanır. CLI'ın Windows sürümü de Linux'ta derlenir (mingw-w64), gerçek Windows'ta denenir. İşler:
+# surum → derle (Linux, sunucu) ile windows-derle → windows-dene yan yana → yayinla (hepsi geçerse, yalnızca
+# main'de). Başka bir dalda elle çalıştırmak (Actions → yayinla → Run workflow) yalnızca dener.
 #
-# Sürüm adı tarihtir (Türkiye saatiyle): vYY.AA.GG, ör. v26.12.25. Aynı gün birden çok koşu olursa o
-# günün önceki sürümü silinir, yenisi aynı adla çıkar. Sunucunun kendi sürümü buna commit'i ekler
-# (v26.12.25-abc1234): aynı gün iki güncelleme olsa da açık sayfalar sunucunun değiştiğini anlar.
+# Sürüm adı çıktığı dakikadır (Türkiye saatiyle): vYY.AA.GG_SS_DD, ör. v26.12.25_18_30. Her sürüm kalır.
+# Çalışan sunucular ve CLI'lar son sürümün surum.json'ına bakıp kendilerini günceller (yenisurum/).
 #
-# Sunucuda kurmak, başlatmak ve güncellemek (tek komut, son sürümü çeker):
-#   curl -fsSL https://github.com/TahaGemici/diszort/releases/latest/download/kur.sh | sudo sh
-# Terminal istemcisi (Linux x64; kurulum yok, ayarlar programın yanında):
-#   curl -fsSLo diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64 && chmod +x diszort && ./diszort
-# Windows 10/11 (x64): indir, çalıştır:
-#   https://github.com/TahaGemici/diszort/releases/latest/download/diszort-windows-x64.exe
+# Hepsi tek dosyadır, kurulum yoktur: indir, çalıştır. Dosyalar: releases/latest/download altında
+# diszort-sunucu-linux-x64, diszort-linux-x64, diszort-windows-x64.exe, surum.json.
 name: yayinla
 
 on:
@@ -32,19 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Uçtan uca denemede beyaz liste ilk anahtarı (üretimde .env'de boş bırakılır).
-  # Sunucu yalnızca 512 bit (128 hex) anahtar kabul eder; bu yüzden test anahtarı da 128 hex.
-  ILK_ANAHTAR: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-  # Giriş freni: üretimde 10000 ms (10 saniyede 1). Denemeler çok sayıda giriş yaptığı için kısa.
-  GIRIS_ARALIK_MS: '500'
-  # Sesli kanal doluluk denemesi 10 kişi + 1 fazla ister; beyaz liste sınırı buna izin vermeli.
-  MAX_KULLANICI: '15'
-  # Kopan kişinin sesli kanal yerinin askıda kalma süresi: kısa ki dene.js süre dolumunu da denesin.
-  SES_ASKI_MS: '3000'
-  PAKET: cikti/diszort-sunucu-linux-x64.tar.gz # kurulum/paketle.sh hazırlar
-  # Gerçek tarayıcı denemesi (test/tarayici.js) için.
-  PLAYWRIGHT_SURUM: '1.63.0'
-  JSDOM_SURUM: '30.1.3'
+  NODE_SURUM: '24' # yalnızca denemeler için
 
 defaults:
   run:
@@ -58,15 +40,15 @@ jobs:
       surum: ${{ steps.ad.outputs.surum }}
       kisa: ${{ steps.ad.outputs.kisa }}
     steps:
-      # Tek yerde: gece yarısını geçen koşuda işler ayrı günlerin adını almasın.
-      - name: Sürüm adı (tarih, Türkiye saati) ve yapı kimliği
+      # Tek yerde: işler ayrı dakikaların adını almasın.
+      - name: Sürüm adı (tarih ve saat, Türkiye) ve commit
         id: ad
         run: |
-          SURUM=$(TZ=Europe/Istanbul date +v%y.%m.%d)
+          SURUM=$(TZ=Europe/Istanbul date +v%y.%m.%d_%H_%M)
           KISA=${GITHUB_SHA::7}
           echo "surum=$SURUM" >> "$GITHUB_OUTPUT"
           echo "kisa=$KISA" >> "$GITHUB_OUTPUT"
-          echo "Sürüm: $SURUM (yapı $SURUM-$KISA)"
+          echo "Sürüm: $SURUM ($KISA)"
 
   derle:
     name: Sunucu ve Linux CLI (derle, dene)
@@ -74,44 +56,54 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       SURUM: ${{ needs.surum.outputs.surum }}
-      KISA: ${{ needs.surum.outputs.kisa }}
-      YAPI: ${{ needs.surum.outputs.surum }}-${{ needs.surum.outputs.kisa }}
+      COMMIT: ${{ needs.surum.outputs.kisa }}
+      DEPO: ${{ github.repository }}
+      # Denemeler yayınlanacak dosyalarla; araç eksikse atlanmaz, başarısız olur.
+      SUNUCU: ${{ github.workspace }}/cikti/diszort-sunucu-linux-x64
+      TARAYICI_ZORUNLU: '1'
+      CLI_ZORUNLU: '1'
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .node-version # pakettekiyle aynı
+          node-version: ${{ env.NODE_SURUM }}
 
-      # Terminal istemcisi (Go; sürümü cli/go.mod'dan).
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
+          go-version-file: go.mod
 
       - name: Sözdizimi
         run: |
-          for f in sunucu/*.js web/*.js test/*.js; do node --check "$f"; done
-          for f in kurulum/*.sh test/*.sh cli/derle.sh cli/gurultu/uret.sh cli/windows/*.sh; do sh -n "$f"; done
-          BICIMSIZ=$(gofmt -l cli)
+          for f in web/*.js test/*.js; do node --check "$f"; done
+          for f in sunucu/*.sh yenisurum/*.sh cli/*.sh cli/gurultu/*.sh cli/windows/*.sh; do sh -n "$f"; done
+          BICIMSIZ=$(gofmt -l .)
           if [ -n "$BICIMSIZ" ]; then echo "gofmt gerekli: $BICIMSIZ"; exit 1; fi
 
-      - name: Deneme bağımlılıkları (ws, jsdom, Playwright + Chromium, PulseAudio, Xvfb; CLI'ın C kitaplıkları)
+      - name: Deneme bağımlılıkları (jsdom, Playwright + Chromium, PulseAudio, Xvfb; CLI'ın C kitaplıkları)
         run: |
           # apt her paket kurulumunda man sayfası dizinini baştan kurar (bu makinede dakikalar sürer): kapalı.
           sudo rm -f /var/lib/man-db/auto-update
+          cd test
           npm install --no-audit --no-fund
-          npm install --no-save --no-audit --no-fund "jsdom@$JSDOM_SURUM" "playwright@$PLAYWRIGHT_SURUM"
           npx playwright install --with-deps chromium
           # CLI'a gömülen C kitaplıkları (Opus, VP8, libyuv, SpeexDSP), PipeWire başlıkları (Wayland ekranı,
           # çalışırken sistemdekini açar), wasm2c (web/rnnoise.wasm → C); denemede ses ve ekran.
           sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb x11-xserver-utils \
             libopus-dev libvpx-dev libyuv-dev libspeexdsp-dev libpipewire-0.3-dev wabt
 
+      - name: Sunucuyu derle (tek dosya, Linux x64) ve birim denemeleri
+        run: |
+          sh sunucu/derle.sh
+          go vet ./sunucu ./yenisurum
+          go test -race ./sunucu
+          [ "$("$SUNUCU" --surum)" = "$SURUM" ]
+
       - name: CLI'ı derle (tek dosya, Linux x64) ve birim denemeleri
         run: |
-          SURUM="$SURUM" COMMIT="$KISA" DEPO="$GITHUB_REPOSITORY" sh cli/derle.sh
-          (cd cli && go vet ./... && CLI_ZORUNLU=1 go test ./...)
+          sh cli/derle.sh
+          go vet ./cli/...
+          go test ./cli/...
           ./cikti/diszort-linux-x64 --surum
           # Sistemden yalnızca libc istemeli (gerisi gömülü).
           ldd cikti/diszort-linux-x64
@@ -124,68 +116,29 @@ jobs:
         run: node test/yanki.js
 
       - name: Paket kaybında yedekli ses (RED), gerçek Chromium
-        env:
-          TARAYICI_ZORUNLU: '1'
         run: node test/kayip.js
 
-      - name: Sunucu paketi (Node içinde)
-        run: SURUM="$SURUM" COMMIT="$KISA" sh kurulum/paketle.sh
-
-      - name: Kurulum (Docker'dan geçiş, güncelleme, açılmayan sürümden geri dönüş, kaldırma)
-        run: sudo sh test/kurulum.sh "$PAKET"
-
-      - name: kur.sh ile kur
-        run: |
-          # Chromium mikrofon izni varken 127.0.0.1'deki STUN/TURN'ü kullanmıyor: makinenin IP'si verilir.
-          # Bu IP 10.x olduğu için coturn'ün iç ağ yasağından yalnızca o muaf tutulur (relay denemesi).
-          IP=$(hostname -I | awk '{print $1}')
-          echo "TURN adresi: $IP"
-          sudo env PAKET="$PAKET" ILK_ANAHTAR="$ILK_ANAHTAR" MAX_KULLANICI="$MAX_KULLANICI" GIRIS_ARALIK_MS="$GIRIS_ARALIK_MS" \
-            SES_ASKI_MS="$SES_ASKI_MS" DIS_IP="$IP" TURN_IZINLI_IP="$IP" sh kurulum/kur.sh | tee kur.log
-          grep -q 'Ayar dosyası oluşturuldu' kur.log
-          grep -q "Diszort $YAPI çalışıyor" kur.log
-
-      - name: Sunucu (kendi sunucularını açan denemeler)
+      - name: Sunucu (gruplar, davet kodu, saklama, çökme, güncelleme)
         run: node test/sunucu.js
 
       - name: Web, signaling, STUN ve TURN
-        run: node test/dene.js http://127.0.0.1:8080
+        run: node test/dene.js
 
       - name: Gerçek tarayıcı (Chromium) ile sesli kanal
-        env:
-          # Sunucu yeniden başlarken herkesin kendiliğinden geri dönmesi de denenir.
-          YENIDEN_BASLAT: sudo systemctl restart diszort
-          # Yanıt vermeyen sunucu (telefonun uyanınca bulduğu ölü bağlantı): hizmetin süreçleri dondurulur.
-          DONDUR: sudo systemctl kill -s STOP diszort
-          COZ: sudo systemctl kill -s CONT diszort
-          TARAYICI_ZORUNLU: '1'
-        run: node test/tarayici.js http://127.0.0.1:8080
+        run: node test/tarayici.js
 
       - name: CLI, gerçek Chromium'la aynı kanalda (ses, RED, yankı, paylaşım, ekran, dosya)
         env:
-          CLI_ZORUNLU: '1'
           CLI_IKILI: cikti/diszort-linux-x64
-        run: node test/cli.js http://127.0.0.1:8080
-
-      - name: Yeniden kurulumda .env kalır (MAX_KISI=7)
-        run: |
-          echo 'MAX_KISI=7' | sudo tee -a /var/lib/chat/.env
-          sudo env PAKET="$PAKET" sh kurulum/kur.sh | tee kur.log
-          grep -q 'Ayarlar korunuyor' kur.log
-          MAX_KISI=7 node test/dene.js http://127.0.0.1:8080
-
-      - name: Sunucunun günlüğü
-        if: failure()
-        run: sudo journalctl -u diszort -n 300 --no-pager -o short-precise
+        run: node test/cli.js
 
       - uses: actions/upload-artifact@v4
         with:
           name: yayin-linux
           path: |
-            ${{ env.PAKET }}
+            cikti/diszort-sunucu-linux-x64
             cikti/diszort-linux-x64
           if-no-files-found: error
-          compression-level: 0
           retention-days: 7
 
   windows-derle:
@@ -197,10 +150,10 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cli/go.mod
+          go-version-file: go.mod
           # derle.sh: önbellek Linux derlemesininkinden ayrı dursun.
           cache-dependency-path: |
-            cli/go.sum
+            go.sum
             cli/windows/derle.sh
 
       - name: Derleyici (mingw-w64) ve gömülen C kitaplıklarının derleme araçları
@@ -213,6 +166,8 @@ jobs:
         run: |
           DENEME=1 SURUM="${{ needs.surum.outputs.surum }}" COMMIT="${{ needs.surum.outputs.kisa }}" DEPO="$GITHUB_REPOSITORY" \
             sh cli/windows/derle.sh
+          # CLI'ın denemede bağlanacağı sunucu (yayınlanmaz).
+          GOOS=windows CGO_ENABLED=0 go build -o cikti/windows-deneme/diszort-sunucu.exe ./sunucu
 
       - uses: actions/upload-artifact@v4
         with:
@@ -238,7 +193,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .node-version
+          node-version: ${{ env.NODE_SURUM }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -264,11 +219,11 @@ jobs:
           done
           exit $HATA
 
-      - name: Deneme bağımlılıkları (ws, Playwright + Chromium)
+      - name: Deneme bağımlılıkları (Playwright + Chromium)
         if: ${{ !cancelled() }}
         run: |
+          cd test
           npm install --no-audit --no-fund
-          npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_SURUM"
           npx playwright install chromium
 
       # Makinede ses aygıtı yok: çalınan ve kaydedilen ses Linux'ta denenir.
@@ -277,6 +232,7 @@ jobs:
         env:
           CLI_ZORUNLU: '1'
           CLI_IKILI: cikti/diszort-windows-x64.exe
+          SUNUCU: cikti/windows-deneme/diszort-sunucu.exe
         run: node test/cli.js
 
   yayinla:
@@ -288,8 +244,9 @@ jobs:
       contents: write # GitHub sürümü
     env:
       SURUM: ${{ needs.surum.outputs.surum }}
-      KISA: ${{ needs.surum.outputs.kisa }}
-      YAPI: ${{ needs.surum.outputs.surum }}-${{ needs.surum.outputs.kisa }}
+      COMMIT: ${{ needs.surum.outputs.kisa }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
@@ -301,8 +258,6 @@ jobs:
 
       - name: Bu commit hâlâ main'in ucu mu
         id: uc
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           # Koşu sürerken main'e yeni commit itildiyse yayınlamayı o commit'in koşusu yapar (koşular
           # sırayla çalışır). Hem boşuna sürüm çıkmaz hem de GitHub, iş akışı dosyası main'dekinden farklı
@@ -314,38 +269,21 @@ jobs:
             echo "::notice::main ilerledi (${UC:0:7}); yayınlamayı o commit'in koşusu yapacak."
           fi
 
-      - name: GitHub sürümü (kur.sh, sunucu paketi, Linux ve Windows CLI)
+      - name: GitHub sürümü (sunucu, Linux ve Windows CLI)
         if: steps.uc.outputs.yayinla == '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          sed "s|^DEPO=.*|DEPO=$GITHUB_REPOSITORY|" kurulum/kur.sh > kur.sh
-          sh -n kur.sh
-          SURUM="$SURUM" COMMIT="$KISA" sh kurulum/surum.sh cikti # üç dosyanın özetleri
+          sh yenisurum/surum.sh cikti # üç dosyanın özetleri
           INDIR="https://github.com/$GITHUB_REPOSITORY/releases/latest/download"
           NOTLAR=$(printf '%s\n' \
-            "**Sunucu.** Kurmak ya da güncellemek için sunucuda:" "" \
-            "    curl -fsSL $INDIR/kur.sh | sudo sh" "" \
-            "Kurulduktan sonra kendini günceller: açılışta ve saatte bir yeni sürüme bakar, sesli kanalda kimse yokken günceller (kapatmak: /var/lib/chat/.env içinde OTOMATIK_GUNCELLEME=0)." "" \
-            "Bu sürüme dönmek için sonuna \`-s $SURUM\` ekle (o zaman otomatik güncelleme kapanır). Docker gerekmez; Docker'lı eski kurulum aynı komutla (ya da kendi otomatik güncellemesiyle) taşınır. Yapı: $YAPI." "" \
-            "**Terminal istemcisi (CLI, ~15 MB).** Kurulum yok: indir, çalıştır. Ayarlar programın yanındaki diszort.json'da. Solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`); bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
+            "Kurulum yok: hepsi tek dosya; indir, çalıştır. Kendilerini güncellerler. Yapı: $COMMIT." "" \
+            "**Sunucu** (Linux x64). Boş bir klasörde:" "" \
+            "    curl -fsSLO $INDIR/diszort-sunucu-linux-x64 && chmod +x diszort-sunucu-linux-x64" \
+            "    mkdir -p gruplar/Arkadaşlar" \
+            "    ./diszort-sunucu-linux-x64" "" \
+            "\`gruplar\` içindeki her klasör bir gruptur; ilk giren kişi klasördeki \`davet-kodu.txt\` ile girer. Gerisi: [README](https://github.com/$GITHUB_REPOSITORY#sunucu)." "" \
+            "**Terminal istemcisi (CLI).** Ayarlar programın yanındaki diszort.json'da. Solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`); bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
             "Linux x64 (tmux gerekir: sudo apt install tmux):" "" \
             "    curl -fsSLo diszort $INDIR/diszort-linux-x64 && chmod +x diszort && ./diszort" "" \
-            "Windows 10/11 x64: [diszort-windows-x64.exe]($INDIR/diszort-windows-x64.exe). İndir, bir klasöre koy, çift tıkla. İmzasız olduğu için Windows ilk açılışta uyarabilir: Ek bilgi → Yine de çalıştır." "" \
-            "Açılışta yeni sürüm varsa kendini günceller (kapatmak: \`ayar güncelleme kapalı\`); elle: \`güncelle\`.")
-          # Eski düzendeki sürümler (v1, v2, …): etiketleriyle silinir (sürüm adı artık tarih).
-          gh release list --limit 1000 --json tagName --jq '.[].tagName' | { grep -E '^v[0-9]+$' || true; } | while read -r ETIKET; do
-            echo "eski sürüm siliniyor: $ETIKET"
-            gh release delete "$ETIKET" --yes --cleanup-tag
-          done
-          # Aynı gün önceki koşunun sürümü: silinir, yenisi aynı adla çıkar.
-          if gh release view "$SURUM" >/dev/null 2>&1; then
-            echo "bugünün önceki sürümü siliniyor: $SURUM"
-            gh release delete "$SURUM" --yes --cleanup-tag
-            for i in $(seq 20); do
-              gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$SURUM" >/dev/null 2>&1 || break
-              sleep 1
-            done
-          fi
-          gh release create "$SURUM" kur.sh "$PAKET" cikti/diszort-linux-x64 cikti/diszort-windows-x64.exe cikti/surum.json --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest
+            "Windows 10/11 x64: [diszort-windows-x64.exe]($INDIR/diszort-windows-x64.exe). İndir, bir klasöre koy, çift tıkla. İmzasız olduğu için Windows ilk açılışta uyarabilir: Ek bilgi → Yine de çalıştır.")
+          gh release create "$SURUM" cikti/diszort-sunucu-linux-x64 cikti/diszort-linux-x64 cikti/diszort-windows-x64.exe cikti/surum.json \
+            --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest

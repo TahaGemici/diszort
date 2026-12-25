@@ -3,7 +3,7 @@
 # cikti/diszort-windows-x64.exe ve cikti/surum.json (özet). Linux'unki: cli/derle.sh.
 # Gerekenler (Ubuntu): Go ve
 #   sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 dpkg-dev nasm make wabt
-# Ortam değişkenleri: SURUM (vYY.AA.GG), COMMIT, DEPO (güncelleme için), CIKTI (klasör), KITAPLIK (gömülen C
+# Ortam değişkenleri: SURUM (vYY.AA.GG_SS_DD), COMMIT, DEPO (güncelleme için), CIKTI (klasör), KITAPLIK (gömülen C
 # kitaplıkları; yoksa oraya derlenir), DENEME=1 (go vet + Windows'ta çalıştırılacak Go denemeleri:
 # cikti/windows-deneme/*.test.exe).
 set -e
@@ -22,7 +22,8 @@ sh "$KOK/cli/gurultu/uret.sh"
 cd "$KOK/cli"
 
 # Dosyanın simgesi ve Özellikler penceresinde (ses karıştırıcısında, Görev Yöneticisi'nde) görünen adı.
-SAYI=$(printf '%s\n' "$SURUM" | sed -n 's/^v0*\([0-9][0-9]*\)\.0*\([0-9][0-9]*\)\.0*\([0-9][0-9]*\)$/\1,\2,\3,0/p')
+# Sayı olarak sürüm: v26.12.05_09_30 → 26,12,5,930 (baştaki sıfırlar sekizlik sayı demektir: atılır).
+SAYI=$(printf '%s\n' "$SURUM" | sed -n 's/^v\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\)_\([0-9]*\)_\([0-9]*\)$/\1,\2,\3,\4\5/p' | sed 's/,0*\([0-9]\)/,\1/g')
 $H-windres -c 65001 -O coff -o kaynak_windows_amd64.syso <<KAYNAK
 1 ICON "$KOK/web/favicon.ico"
 1 24 "$KOK/cli/windows/diszort.manifest"
@@ -72,5 +73,5 @@ if [ "$DENEME" = 1 ]; then
 	mkdir "$CIKTI/windows-deneme"
 	go test -c -trimpath -ldflags "-extldflags '-static'" -o "$CIKTI/windows-deneme/" ./...
 fi
-SURUM=$SURUM COMMIT=$COMMIT sh "$KOK/kurulum/surum.sh" "$CIKTI"
+SURUM=$SURUM COMMIT=$COMMIT sh "$KOK/yenisurum/surum.sh" "$CIKTI"
 echo "$EXE: $(du -h "$EXE" | cut -f1) ($SURUM, $COMMIT)"

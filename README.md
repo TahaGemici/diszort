@@ -1,15 +1,21 @@
 # Diszort
 
-Arkadaş grupları için tarayıcıdan (ya da [terminalden](#terminal-istemcisi-cli)) girilen, Discord benzeri küçük bir sohbet sunucusu. Yazılı kanallar
-sunucuda saklanır; sesli kanallarda ses ve ekran paylaşımı (ekranlı ya da ekransız, yalnızca ses)
-kişiler arasında doğrudan (P2P) akar, doğrudan bağlanamayanlar için sunucudaki TURN aktarır. Dosyalar
-da sunucuya yüklenmez, paylaşandan doğrudan alınır. İçeri yalnızca içeridekilerin onayıyla girilir.
+Arkadaş grupları için tarayıcıdan (ya da [terminalden](#terminal-istemcisi-cli)) girilen, Discord benzeri küçük bir
+sohbet sunucusu. Bir sunucuda birden çok grup olur; her birine yalnızca içindekilerin onayıyla girilir. Yazılı
+mesajlar yalnızca sunucuda, bir hafta durur; sesli kanallarda ses ve ekran paylaşımı (ekranlı ya da ekransız,
+yalnızca ses) kişiler arasında doğrudan (P2P) akar, doğrudan bağlanamayanlar için sunucudaki TURN aktarır.
+Dosyalar da sunucuya yüklenmez, paylaşandan doğrudan alınır. Sunucu tek bir dosyadır: kurulmaz,
+[indirilip çalıştırılır](#sunucu).
 
 ## Özellikler
 
-- **Beyaz liste:** Yeni gelen adını yazar; içeridekilerden biri onaylarsa tarayıcısına kişisel bir
-  anahtar kaydedilir ve sonraki girişlerde soru sorulmaz. İçeridekiler birbirini atabilir.
-- **Yazılı kanallar:** mesaj geçmişi, bahsetme, tıklanabilir bağlantılar, resim büyüteci.
+- **Gruplar:** sunucudaki `gruplar` klasörünün içindeki her klasör bir gruptur; kanalları, mesajları ve beyaz
+  listesi kendisine aittir. Siteyi açan herkes grupların listesini görür, gireceğini seçip adını yazar. İçeriden
+  kimse grup açamaz, adını değiştiremez, silemez: bunlar yalnızca [sunucudaki klasörle](#gruplar) olur.
+- **Beyaz liste:** her grubun kendisinin. Yeni gelen adını yazar; içeridekilerden biri onaylarsa cihazına o grup
+  için kişisel bir anahtar kaydedilir ve sonraki girişlerde soru sorulmaz. İçeridekiler birbirini atabilir.
+- **Yazılı kanallar:** mesajlar yalnızca sunucuda durur (girenlerin cihazına kaydedilmez), bir haftadan eskiler
+  kendiliğinden silinir; bahsetme, tıklanabilir bağlantılar, resim büyüteci.
 - **P2P dosya paylaşımı, boyut sınırı yok:** dosya sunucuya yüklenmez; sohbete yalnızca adı ve boyutu
   düşer, isteyen doğrudan paylaşanın tarayıcısından alır. Paylaşan sayfayı açık tuttukça indirilebilir
   (sayfayı yenilerse "Yeniden paylaş" ile aynı dosyayı yeniden sunar). Kopan aktarım kaldığı yerden
@@ -129,9 +135,12 @@ da sunucuya yüklenmez, paylaşandan doğrudan alınır. İçeri yalnızca içer
     (masaüstü tarayıcılar; iPhone'da yok, Android'de tarayıcıya göre).
 - **Bağlantı göstergesi:** yalnızca ses gerçekten bozulunca (alıcının uydurmak zorunda kaldığı ses) uyarır;
   tek kişinin bağlantısı kötüyse yalnızca onun kutusunda görünür.
-- **Sunucu penceresi** (sol üstteki veritabanı simgesi): veritabanının boyutu ve mesaj sayısı;
-  *Sohbeti temizle* tüm kanallarda ya da tek kanalda, hepsini ya da belli bir süreden eskileri siler.
-  Yalnızca yazılı mesajlar silinir; beyaz liste, kanallar ve ayarlar kalır.
+- **Debug paneli** (sesli kanal kartındaki ölçüm düğmesi; terminalde `debug`): sesli kanalda kaldığın süre
+  boyunca kanaldaki her kişi çifti için, iki yönde kaybolan toplam paket, kayıp yüzdesi ve ortalama ping.
+  Herkes kendi aldığını sunucuya bildirir, panel hepsininkini gösterir. Sayım kanala her girişte baştan başlar.
+- **Sunucu penceresi** (sol üstteki veritabanı simgesi): grubun veritabanının boyutu ve mesaj sayısı;
+  *Sohbeti temizle* tüm kanallarda ya da tek kanalda, bir haftayı beklemeden hepsini ya da bir günden
+  eskileri siler. Yalnızca yazılı mesajlar silinir; beyaz liste, kanallar ve ayarlar kalır.
 - **Kopmalara dayanıklı:** sunucu bağlantısı koparsa ya da telefon siteyi arka plana alırsa ses sürer,
   bağlantı kendiliğinden geri gelir.
 - **Gecikme birikmez:** sesi çalan çıkış bir an durursa (telefonda mikrofon açılıp kapanınca Android ses
@@ -142,43 +151,77 @@ da sunucuya yüklenmez, paylaşandan doğrudan alınır. İçeri yalnızca içer
   kendiliğinden yeniden kurulur (yerel ağda ~30 ms'lik bir kesinti).
 - Kanallar arayüzden eklenip silinir; masaüstünde ve telefonda çalışır.
 
-## Kurulum
+## Sunucu
 
-Gerekenler: x64 bir Debian ya da Ubuntu sunucu ve HTTPS için bir alan adı. Docker gerekmez; sunucu
-boştayken ~80 MB bellek kullanır (Node ve coturn birlikte).
+x64 bir Linux makinede tek dosya. Kurulum yok; başka bir program ya da root gerekmez (web sayfası ve STUN/TURN
+sunucusu içindedir), boştayken ~25 MB bellek kullanır. Boş bir klasörde:
 
 ```sh
-curl -fsSL https://github.com/TahaGemici/diszort/releases/latest/download/kur.sh | sudo sh
+curl -fsSLO https://github.com/TahaGemici/diszort/releases/latest/download/diszort-sunucu-linux-x64
+chmod +x diszort-sunucu-linux-x64
+mkdir -p "gruplar/Arkadaşlar"
+./diszort-sunucu-linux-x64
 ```
 
-Betik son sürümün paketini (Node içinde) `/opt/diszort`'a açar, coturn'ü apt'ten kurar, ayarları ve
-veritabanını `/var/lib/chat` altında oluşturur ve `diszort` systemd hizmetini başlatır. Hizmet ayrı,
-ayrıcalıksız bir kullanıcıyla çalışır ve yalnızca `/var/lib/chat`'e yazabilir. Sürümlerin adı çıktıkları
-gündür (Türkiye saatiyle `vYY.AA.GG`); aynı gün yeni bir sürüm çıkarsa o günün öncekinin yerini alır.
+Site http://127.0.0.1:8080 adresinde açılır; durdurmak `Ctrl+C`. Her şeyi programın yanında durur: `gruplar/`
+(mesajlar, beyaz listeler), isteğe bağlı [`ayarlar.txt`](#ayarlar) ve ses teşhisinin günlüğü `tani.log`. Taşımak,
+yedeklemek ya da geri yüklemek: sunucuyu durdurup klasörü kopyala.
 
-**Güncelleme kendiliğinden:** kur.sh bir systemd zamanlayıcısı kurar; sunucu açılışta ve saatte bir
-yeni sürüme bakar. Yayınlanmışsa ve sesli kanalda kimse yoksa son kur.sh'yi indirip çalıştırır
-(ayarlar ve veritabanı korunur; açık sayfalar yeni sürümle kendiliğinden yenilenir, görüşme P2P
-sürdüğü için ses kesilmez). Yeni sürüm açılmazsa öncekine döner ve o sürümü bir daha denemez. Elle
-durdurulmuş hizmete dokunmaz. Kapatmak: `/var/lib/chat/.env` içinde `OTOMATIK_GUNCELLEME=0`; ne
-yaptığı: `journalctl -u diszort-guncelle`. Elle güncellemek için yukarıdaki komut yeniden çalıştırılır;
-belirli bir sürüme dönmek için sonuna `-s v26.12.25` gibi bir sürüm eklenir (o zaman otomatik güncelleme
-kapanır, `-s`'siz çalıştırınca yeniden açılır).
+### Gruplar
 
-**Docker'lı eski kurulumdan geçiş** aynı komutla, otomatik güncelleme açıksa kendiliğinden olur: mesajlar,
-beyaz liste ve ayarlar kalır; `diszort` konteyneri ve imajları silinir, başka konteyner yoksa Docker da
-kapatılır (açmak: `sudo systemctl enable --now docker`; bir daha gerekmeyecekse paketi kaldırılabilir).
-Yeni sürüm açılmazsa eski konteynere dönülür.
+`gruplar` içindeki her klasör bir gruptur, klasörün adı grubun adıdır. Sunucu çalışırken de değiştirilebilir;
+birkaç saniyede görür.
 
-**Açık olması gereken portlar:** TCP 80 ve 443 (HTTPS), UDP ve TCP 3478 (STUN/TURN), UDP 49152–61000
-(TURN aktarımı).
+- **Açmak:** `mkdir "gruplar/Oyun Gecesi"`.
+- **İlk giren:** henüz kimsenin girmediği grubun klasöründe `davet-kodu.txt` oluşur (kod sunucunun çıktısında da
+  yazar). Sitede grubu seçip adını ve bu kodu yazan ilk üye olur; sonrakileri içeridekiler kabul eder. Kod bir kez
+  kullanılır, dosyası silinir.
+- **İçeride kabul edecek kimse yoksa** (herkes anahtarını kaybettiyse): klasöre boş bir `davet-kodu.txt` koy, sunucu
+  içine yeni bir kod yazar.
+- **Adını değiştirmek:** klasörün adını değiştir; üyeler ve mesajlar kalır.
+- **Kapatmak:** klasörü `gruplar`'dan çıkar ya da sil (mesajları ve beyaz listesi de içindedir).
 
-**HTTPS:** Mikrofon yalnızca HTTPS'te çalışır. Caddy ile örnek: [`kurulum/Caddyfile`](kurulum/Caddyfile)
-(`/etc/caddy/Caddyfile`, alan adı → `127.0.0.1:8080`). TURN Caddy'den geçmez.
+### Dışarıya açmak
 
-**İlk giriş:** Beyaz liste boşken sunucu ilk anahtarı üretir ve giriş bağlantısıyla birlikte
-`/var/lib/chat/ilk-anahtar.txt` dosyasına yazar (bağlantının adresi `SITE_ADRESI` ayarından gelir; boşsa
-kendi alan adını yaz). Bağlantı bir kez açılınca anahtar tarayıcıya kaydedilir; dosya sonra silinebilir.
+Mikrofon yalnızca HTTPS'te çalışır (aynı makineden 127.0.0.1 dışında): sunucunun önüne bir alan adıyla
+[Caddy](https://caddyserver.com) koy, sertifikayı kendisi alır ve yeniler. `/etc/caddy/Caddyfile`:
+
+```
+chat.ornek.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+	header Strict-Transport-Security "max-age=31536000"
+}
+```
+
+**Açık olması gereken portlar:** TCP 80 ve 443 (HTTPS), UDP ve TCP 3478 (STUN/TURN), UDP 49152–61000 (TURN
+aktarımı). TURN Caddy'den geçmez; makinenin dış IP'si kendiliğinden bulunur.
+
+### Arka planda çalıştırmak
+
+Terminal kapanınca da sürsün:
+
+```sh
+nohup ./diszort-sunucu-linux-x64 >>sunucu.log 2>&1 &
+```
+
+Durdurmak: `pkill diszort-sunucu`. Makine açılınca kendiliğinden başlasın diye `crontab -e` ile şu satırı ekle
+(klasörün yolunu değiştir):
+
+```
+@reboot cd /home/ben/diszort && ./diszort-sunucu-linux-x64 >>sunucu.log 2>&1
+```
+
+Program çökerse kendini yeniden açar.
+
+### Güncelleme
+
+Kendiliğinden: açılışta ve saatte bir yeni sürüme bakar; yayınlanmışsa ve hiçbir sesli kanalda kimse yoksa indirir,
+özetini (sha256) denetler ve onunla yeniden açılır. Açık sayfalar kendiliğinden geri bağlanır. Yeni sürüm açılamazsa
+öncekine döner ve onu bir daha denemez. Kapatmak: `ayarlar.txt`'e `OTOMATIK_GUNCELLEME=0`.
+
+Sürümlerin adı çıktıkları dakikadır (Türkiye saatiyle `vYY.AA.GG_SS_DD`, ör. `v26.12.25_18_30`). Belirli bir sürümü
+kullanmak için otomatik güncellemeyi kapat, dosyayı [o sürümden](https://github.com/TahaGemici/diszort/releases) indir.
 
 ## Terminal istemcisi (CLI)
 
@@ -201,9 +244,11 @@ dosyasını indir, kendi klasörüne koy, çift tıkla (ya da terminalde çalı�
 Windows ilk açılışta "kişisel bilgisayarınızı korudu" diyebilir: **Ek bilgi → Yine de çalıştır**. Başka bir
 şey gerekmez.
 
-İlk açılışta sunucunun adresi (ya da sana verilen giriş bağlantısı, `…/#anahtar=…`) sorulur. Ayarlar
-programın yanındaki `diszort.json`'da durur (giriş anahtarın da: dosyayı yalnızca sen okuyabilirsin);
-başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
+İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir: birini seçip adını yazarsın, içeridekilerden biri
+kabul edince girersin (henüz kimsenin girmediği gruba [davet koduyla](#gruplar)). Sonraki açılışlarda son grubuna
+doğrudan girilir. Ayarlar programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı
+yalnızca sen okuyabilirsin); mesajlar kaydedilmez, başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de
+taşınır.
 
 **Güncelleme kendiliğinden:** her açılışta yeni sürüm yayınlanmış mı diye bakar; varsa indirir,
 özetini (sha256) denetler, kendini değiştirip yeni sürümle açılır (ağ yoksa beklemeden eski sürümle
@@ -237,15 +282,16 @@ Windows'ta aynı pencerede programın kendisi çizer.
 
 | Komutlarda | Komut |
 |---|---|
+| Gruplar, başka gruba geç | `gruplar` · `grup Oyun Gecesi` |
 | Kanallar, kanala geç | `kanallar` · `git muhabbet` |
 | Sesli kanal | `ses Sesli Sohbet` · `ayrıl` · `mik` · `sağır` |
 | Birinin sesi (yalnızca sende) | `seviye zeynep 70` · `sustur zeynep` · `seviye zeynep paylaşım 50` |
 | Paylaşım | `paylaş` (ekran + ses) · `paylaş ekran` · `paylaş ses` · `paylaş gizle` · `paylaş dur` |
 | Dosya | `dosya ~/video.mp4` (ya da dosyayı sürükle) · `indir 3` · `aktarımlar` |
 | Kapıyı çalan, beyaz liste | `kabul ad` · `reddet ad` · `kişiler` · `at ad` · `limit 12` |
-| Kanal ve sunucu | `kanal ekle ses Oyun` · `kanal sil Oyun` · `sunucu` · `temizle #genel 30` |
+| Kanal ve sunucu | `kanal ekle ses Oyun` · `kanal sil Oyun` · `sunucu` · `temizle #genel` |
 | Ayarlar | `ayar` · `ayar mik 2` · `ayar eşik 15` · `ayar yankı açık` · `ayar güncelleme kapalı` · `aygıtlar` · `dene` |
-| Durum, güncelleme | `durum` (eşler: P2P/TURN, gecikme, kayıp; paylaşım; aktarımlar) · `güncelle` |
+| Durum, güncelleme | `durum` (eşler: P2P/TURN, gecikme, kayıp; paylaşım; aktarımlar) · `debug` (her kişi çifti: toplam kayıp, ortalama ping) · `güncelle` |
 
 Tmux'un iki bölmesi Linux'un yerel soketiyle konuşur (soyut ad alanında: dosya oluşmaz), Windows'taki
 ayrı komut penceresi bir adlı boruyla; yalnızca aynı kullanıcının süreçleri bağlanabilir.
@@ -272,41 +318,37 @@ da Windows'ta DXGI, libvpx, libyuv; kitaplıklar programa gömülü) ve web'le a
 arayüzündeki değişiklikler (düzen, düğmeler, görünüm) CLI'ı etkilemez. Protokol ya da ses davranışı
 değişirse (yeni bir ileti, SDP ayarı) aynı değişiklik `cli/`'a da yapılır. Unutulursa CI yakalar: her
 gönderimde CLI gerçek Chromium'la aynı kanalda denenir (giriş, kapıyı çalma, yazı, komut konsolu, iki
-yönde ses ve RED, yankı engelleme, ses ve ekran paylaşımı, iki yönde dosya); bozulan bir şey sürüm
-çıkmadan kırmızı yanar.
+yönde ses ve RED, debug, yankı engelleme, ses ve ekran paylaşımı, iki yönde dosya, grup değiştirme); bozulan
+bir şey sürüm çıkmadan kırmızı yanar.
 
 ## Ayarlar
 
-`/var/lib/chat/.env` dosyasında; değişiklikten sonra `sudo systemctl restart diszort`. Hepsi isteğe bağlıdır.
+Sunucunun yanındaki `ayarlar.txt`'de, satır satır `AD=değer`; hepsi isteğe bağlıdır, dosya hiç olmayabilir. Yalnızca
+açılışta okunur: değiştirince sunucuyu yeniden başlat. Aynı adlar ortam değişkeni olarak da verilebilir
+(`DISZORT_PORT=9000 ./diszort-sunucu-linux-x64`).
 
 | Ayar | Varsayılan | Anlamı |
 |---|---|---|
-| `MAX_KULLANICI` | 10 | beyaz listedeki en fazla kişi (arayüzden de değiştirilebilir) |
-| `MAX_KISI` | 10 | sesli kanal başına en fazla kişi |
-| `YONETICI_ADI` | taha | ilk anahtarın sahibi |
-| `SITE_ADRESI` | | ilk giriş bağlantısındaki site adresi (ör. `https://chat.ornek.com`) |
-| `GIRIS_ARALIK_MS`, `GIRIS_KOVA` | 10000, 1 | giriş freni: sunucu genelinde 10 saniyede 1 deneme |
+| `PORT`, `HOST` | 8080, 127.0.0.1 | sitenin dinlediği yer; 127.0.0.1 kalsın ki dışarıdan yalnızca HTTPS'ten (Caddy) girilsin |
+| `MAX_KULLANICI` | 10 | yeni açılan grubun beyaz listesinde en fazla kişi (sonra içeriden değiştirilir, 2–50) |
+| `MAX_KISI` | 10 | sesli kanal başına en fazla kişi (mesh: fazlası zorlar) |
+| `OTOMATIK_GUNCELLEME` | 1 | açılışta ve arada bir yeni sürüme bak, sesli kanallar boşken güncelle (0: kapalı) |
+| `GUNCELLEME_ARALIGI_MS` | 3600000 | yeni sürüme bakma aralığı |
+| `DIS_IP` | kendiliğinden | TURN'ün tarayıcılara söylediği IPv4 adresi; açılışta yazar, yanlışsa buradan ver |
+| `TURN_PORT` | 3478 | STUN/TURN (UDP, UDP'yi engelleyen ağlar için TCP de) |
+| `RELAY_MIN_PORT`, `RELAY_MAX_PORT` | 49152, 61000 | TURN aktarımının UDP portları |
+| `GIRIS_ARALIK_MS`, `GIRIS_KOVA` | 10000, 1 | giriş freni: grup başına 10 saniyede 1 deneme; en çok bu kadar deneme birikir |
 | `SES_ASKI_MS` | 60000 | bağlantısı kopanın sesli kanaldaki yeri bu kadar korunur |
-| `DIS_IP`, `TURN_ADRESI` | kendiliğinden | TURN'ün duyurduğu adres (GCP dışındaki NAT'lı sunucularda `DIS_IP`'yi kur.sh yazar) |
-| `TANI` | 1 | ses teşhis satırlarını günlüğe yaz (0: kapalı); bkz. Yönetim |
-| `OTOMATIK_GUNCELLEME` | 1 | açılışta ve saatte bir yeni sürüme bak, sesli kanal boşken güncelle (0: kapalı) |
-
-Tam liste ve açıklamalar: [`.env.example`](.env.example).
+| `TANI` | 1 | ses teşhisini `tani.log`'a yaz (0: kapalı); bkz. Yönetim |
 
 ## Yönetim
 
-| İş | Komut |
-|---|---|
-| Günlük | `sudo journalctl -u diszort -f` |
-| Ses teşhisi | `sudo journalctl -u diszort \| grep -a '\[tanı\]' \| tail -20` |
-| Yeniden başlatma, durdurma | `sudo systemctl restart diszort`, `sudo systemctl stop diszort` |
-| Durum, bellek | `systemctl status diszort` |
-| Sağlık | `curl http://127.0.0.1:8080/saglik` (veritabanı boyutu dahil) |
-| Yedek | hizmeti durdurup `/var/lib/chat`'i kopyala (ayarlar, `sohbet.db*`); geri yüklemek de aynı |
-| Sohbeti temizle | arayüzde sol üstteki veritabanı simgesi → *Sohbeti temizle* |
+- **Günlük:** sunucu ne yaptığını terminale yazar (girişler, atılanlar, güncellemeler; mesajları yazmaz).
+- **Sağlık:** `curl http://127.0.0.1:8080/saglik` (sürüm, grup, çevrimiçi ve sesli kanaldaki kişi sayısı, dış IP).
+- **Ses teşhisi:** `tail -20 tani.log`.
 
 Ses teşhisi: sesli kanaldaki her tarayıcı 10 saniyede bir (ve önemli olaylarda) kendi gördüğünü
-gönderir, sunucu yalnızca günlüğe yazar (`[tanı] ad: {…}`). Kişi başı: bağlantı durumu ve türü,
+gönderir, sunucu yalnızca `tani.log`'a yazar (`[grup] ad: {…}`; dosya büyüyünce baştan başlar). Kişi başı: bağlantı durumu ve türü,
 konuşmasının ve paylaşımının gelen bit hızı, kaybı, uydurulan sesi, alıcı tamponunun tuttuğu süre
 (`tamponMs`, sese eklenen gecikme) ve hedefi, tamponu eritmek/doldurmak için sesten atılan/eklenen
 süre (`hizlandirmaMs`/`yavaslatmaMs`, müzikte duyulur), uydurma olayları, titreşim, çalıyor mu;
@@ -327,59 +369,42 @@ yakalama yeniden açıldı), `yayin-aygit` (`mikOnceBirakildi`: aygıt açılır
 bırakıldı) ve `yakalama-kopuklugu` (yakalanan sesteki tam sessizlikler, ms; `*` 200 ms'den uzun;
 müzikteki gerçek sessizlikleri de sayar). Sorun sürerken iki cihazın satırlarına birlikte bakılır.
 
-Kaldırma (son satır ayarları, mesajları ve beyaz listeyi de siler):
-
-```sh
-sudo systemctl disable --now diszort
-sudo systemctl disable --now diszort-guncelle.timer
-sudo rm -rf /opt/diszort /etc/systemd/system/diszort.service /etc/systemd/system/diszort-guncelle.*
-sudo systemctl daemon-reload
-sudo userdel diszort
-sudo apt-get purge -y coturn
-sudo systemctl unmask coturn
-sudo rm -rf /var/lib/chat
-```
-
 ## Geliştirme
 
 ```sh
-make            # çalıştır (Node 22.13+, npm ve coturn gerekir) → http://127.0.0.1:8080
-make test       # sunucu denemeleri (çalışan sunucuya karşı, ILK_ANAHTAR ile)
-make sunucu     # sunucu denemeleri (kendi sunucularını açar)
-make arayuz     # arayüz denemeleri (jsdom)
-make yanki      # paylaşılan sesten kanaldakilerin sesini çıkarma (benzetim)
-make tarayici   # gerçek Chromium'la sesli kanal denemeleri (Playwright)
-make kayip      # paket kaybında RED'in etkisi (gerçek Chromium, araya paket düşüren UDP aracısı)
-make cli        # terminal istemcisini (Go) derle → cikti/diszort-linux-x64 (bkz. cli/derle.sh)
+make            # sunucuyu depodan çalıştır (Go) → http://127.0.0.1:8080; verisi veri/ klasöründe
+make derle      # sunucuyu tek dosya olarak derle (Go) → cikti/diszort-sunucu-linux-x64
+make cli        # terminal istemcisini (Go) derle, birim denemeleri → cikti/diszort-linux-x64 (bkz. cli/derle.sh)
 make cli-windows # terminal istemcisinin Windows sürümünü (Linux'ta, mingw-w64 ile) derle → cikti/diszort-windows-x64.exe
+make sunucu     # sunucu denemeleri
+make arayuz     # arayüz denemeleri (jsdom)
+make tarayici   # gerçek Chromium'la sesli kanal denemeleri (Playwright)
 make cli-dene   # terminal istemcisini gerçek Chromium'la dene (PulseAudio, Playwright; ekran için Xvfb)
-make paket      # sunucu paketini hazırla (Node içinde) → cikti/diszort-sunucu-linux-x64.tar.gz
+make yanki      # paylaşılan sesten kanaldakilerin sesini çıkarma (benzetim)
+make kayip      # paket kaybında RED'in etkisi (gerçek Chromium, araya paket düşüren UDP aracısı)
 ```
 
-Paketi bir makineye kurmak: `sudo PAKET=cikti/diszort-sunucu-linux-x64.tar.gz sh kurulum/kur.sh`.
+Denemeler Node 22+ ister; sunucuyu kendileri derleyip geçici bir klasörde açar.
 
-`main`'e her gönderimde GitHub Actions arayüz, ses çıkarma ve paket kaybı denemelerini çalıştırır, sunucu
-paketini ve CLI'ı derler, paketi kur.sh ile kurar, sunucu, tarayıcı ve CLI denemelerini ona karşı, kurulum
-denemelerini (Docker'dan geçiş, güncelleme, geri dönüş, kaldırma) boş makinede, CLI'ın Windows sürümünü bir
-Windows makinesinde çalıştırır ve sürüm çıkarır (`kur.sh`, `diszort-sunucu-linux-x64.tar.gz`,
-`diszort-linux-x64`, `diszort-windows-x64.exe`, `surum.json`).
+`main`'e her gönderimde GitHub Actions sunucuyu ve CLI'ı derler, bütün denemeleri derlenen dosyalara karşı (CLI'ın
+Windows sürümünü bir Windows makinesinde) çalıştırır ve hepsi geçerse sürüm çıkarır: `diszort-sunucu-linux-x64`,
+`diszort-linux-x64`, `diszort-windows-x64.exe`, `surum.json` (dosyaların özetleri; güncelleme buna bakar).
 
-Yapı: `sunucu/` (Node: web, sohbet, signaling, coturn yönetimi, SQLite), `web/` (düz HTML/CSS/JS),
-`cli/` (terminal istemcisi, Go: kök klasörde uygulama — sunucu bağlantısı, sohbet, eşler, dosya,
-komutlar, terminal —, `ses/` ses motoru, `pulse/` PulseAudio/PipeWire istemcisi, `wasapi/` Windows'un
-sesi, `gurultu/` RNNoise, `ekran/` ekran yakalama ve VP8; `derle.sh` tek dosya, `windows/` Windows
-sürümünün derlemesi), `kurulum/` (`kur.sh` kurulum ve güncelleme,
-`paketle.sh` sunucu paketi, Caddy örneği), `test/`. Paketteki Node'un sürümü `.node-version`'dadır.
-WebSocket protokolü `sunucu/sunucu.js` içinde açıklanmıştır.
+Yapı: `sunucu/` (Go: web, gruplar, sohbet, signaling, STUN/TURN (Pion), SQLite; kendini güncelleyen bekçi),
+`web/` (düz HTML/CSS/JS, sunucuya gömülür), `cli/` (terminal istemcisi, Go: kök klasörde uygulama — sunucu
+bağlantısı, gruplar, sohbet, eşler, dosya, komutlar, terminal —, `ses/` ses motoru, `pulse/` PulseAudio/PipeWire
+istemcisi, `wasapi/` Windows'un sesi, `gurultu/` RNNoise, `ekran/` ekran yakalama ve VP8; `derle.sh` tek dosya,
+`windows/` Windows sürümünün derlemesi), `yenisurum/` (ikisinin ortak güncelleyicisi), `test/`. WebSocket protokolü
+`sunucu/protokol.go` içinde açıklanmıştır.
 
 ## Güvenlik
 
-- Depoda gizli bilgi yoktur. Beyaz liste anahtarları yalnızca sunucudaki veritabanında ve kişinin
-  tarayıcısında durur. TURN sırrı her açılışta yeniden üretilir; yalnızca hizmetin kendi geçici klasöründe durur.
-- `ILK_ANAHTAR` yalnızca testler içindir, üretimde boş kalmalıdır. CI'daki anahtar herkesin bildiği bir
-  test değeridir.
-- Ses, görüntü ve dosyaların içeriği sunucuya gelmez ve hiçbir yere kaydedilmez; yalnızca yazılı mesajlar
-  ve paylaşılan dosyaların adı/boyutu saklanır.
+- Depoda gizli bilgi yoktur. Beyaz liste anahtarları yalnızca sunucuda, grubun veritabanında ve kişinin cihazında
+  durur. TURN sırrı her açılışta yeniden üretilir, diske yazılmaz; şifresi yalnızca bir gruba girmiş olanlara verilir.
+- Siteyi açan herkes grupların adını ve kaç kişinin çevrimiçi olduğunu görür; kişileri, kanalları ve mesajları
+  yalnızca grubun içindekiler.
+- Ses, görüntü ve dosyaların içeriği sunucuya gelmez ve hiçbir yere kaydedilmez (TURN'den geçen de şifrelidir);
+  yalnızca yazılı mesajlar ve paylaşılan dosyaların adı/boyutu, bir hafta saklanır.
 
 ## Sınırlar
 

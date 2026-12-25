@@ -4009,7 +4009,7 @@ const yayinRedIstegi = (es) => ayar.yayinRed && yayinRedSigar() && !(es && es.re
 // ölçüm: tavansız 1,6, 100 Mbit/s tavanla 9,5 Mbit/s gönderdi): pratikte sınırsız bir tavan verilir.
 // Firefox kendi sınırının üstüne çıkmaz: 1080p'de ~5, daha büyükte ~10 Mbit/s (VideoStreamFactory.cpp).
 // Bağlantı sunucu üzerinden (TURN) gidiyorsa en çok 3 Mbit/s: sunucu aktarım başına ~4 Mbit/s'nin
-// üstünü atar (sunucu.js, max-bps).
+// üstünü atar (sunucu/turn.go, aktarimHizi).
 const GORUNTU_TAVANI = 100000; // kbps
 const TURN_GORUNTU_TAVANI = 3000;
 const goruntuHizi = (es) => (es && es.sonTip === 'TURN' ? TURN_GORUNTU_TAVANI : GORUNTU_TAVANI);
