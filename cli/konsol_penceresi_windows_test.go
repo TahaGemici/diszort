@@ -181,8 +181,7 @@ func (e *sanalEkran) metin() string {
 type denemeKonsolu struct {
 	t      *testing.T
 	pc     windows.Handle
-	surec  int
-	bitti  chan struct{} // süreç bitti
+	surec  windows.Handle
 	klavye *os.File
 	kapa   sync.Once
 
@@ -202,7 +201,7 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 	var girOku, girYaz, cikOku, cikYaz windows.Handle
 	olur("boru", windows.CreatePipe(&girOku, &girYaz, nil, 0))
 	olur("boru", windows.CreatePipe(&cikOku, &cikYaz, nil, 0))
-	k := &denemeKonsolu{t: t, klavye: os.NewFile(uintptr(girYaz), "klavye"), bitti: make(chan struct{})}
+	k := &denemeKonsolu{t: t, klavye: os.NewFile(uintptr(girYaz), "klavye")}
 	k.ekran.boyut(g, y)
 	olur("CreatePseudoConsole", windows.CreatePseudoConsole(windows.Coord{X: int16(g), Y: int16(y)}, girOku, cikYaz, 0, &k.pc))
 	windows.CloseHandle(girOku)
@@ -230,12 +229,8 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 	olur(komut, windows.CreateProcess(nil, satir, nil, nil, false, windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT,
 		&blok[0], yer, &si.StartupInfo, &pi))
 	windows.CloseHandle(pi.Thread)
-	k.surec = int(pi.ProcessId)
-	go func() {
-		windows.WaitForSingleObject(pi.Process, windows.INFINITE)
-		windows.CloseHandle(pi.Process) // açık kalırsa biten programın dosyası silinemez
-		close(k.bitti)
-	}()
+	k.surec = pi.Process
+
 	go func() {
 		cikti := os.NewFile(uintptr(cikOku), "ekran")
 		defer cikti.Close()
@@ -258,9 +253,7 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 	t.Cleanup(func() {
 		k.kapat()
 		if !k.bitsin(10 * time.Second) {
-			if p, err := os.FindProcess(k.surec); err == nil {
-				p.Kill()
-			}
+			windows.TerminateProcess(k.surec, 1)
 		}
 	})
 	return k
@@ -270,12 +263,8 @@ func konsolAc(t *testing.T, g, y int, klasor, komut string, ortam []string) *den
 func (k *denemeKonsolu) kapat() { k.kapa.Do(func() { windows.ClosePseudoConsole(k.pc) }) }
 
 func (k *denemeKonsolu) bitsin(sure time.Duration) bool {
-	select {
-	case <-k.bitti:
-		return true
-	case <-time.After(sure):
-		return false
-	}
+	s, _ := windows.WaitForSingleObject(k.surec, uint32(sure/time.Millisecond))
+	return s == windows.WAIT_OBJECT_0
 }
 
 func (k *denemeKonsolu) boyut(g, y int) {
@@ -430,7 +419,11 @@ func TestWindowsKonsolu(t *testing.T) {
 	})
 	ortam = append(ortam, "DISZORT_INDIRME="+yayin.URL, "PROMPT=HAZIR$G", "NO_PROXY=127.0.0.1")
 	k := konsolAc(t, 120, 30, klasor, "cmd.exe /d", ortam)
-	k.gorunsun("HAZIR>")
+	istem := func() { // cmd yeni komut bekliyor: son satırda boş istemi
+		t.Helper()
+		k.bekle("cmd'nin istemi", func(e string) bool { return strings.HasSuffix(strings.TrimRight(e, "\n"), "HAZIR>") })
+	}
+	istem()
 
 	// İlk açılış: adres sorulur. O sırada ikinci bir Diszort açılmaz.
 	k.tusla("diszort")
@@ -517,27 +510,47 @@ func TestWindowsKonsolu(t *testing.T) {
 
 	// Ctrl+C: kapanır; konsol cmd'ye eski haliyle kalır.
 	k.bas("\x03")
-	k.kaybolsun("Komutlar")
-	k.gorunsun("HAZIR>")
+	istem()
 	k.tusla("echo bitti%errorlevel%")
 	k.bas("\r")
 	k.bekle("cmd'nin sürmesi", func(e string) bool { return strings.Contains(e, "\nbitti0") })
+	istem()
 	ayri.gorunsun("Diszort kapandı.")
 	if !ayri.bitsin(5 * time.Second) {
 		t.Fatal("Diszort kapanınca komut konsolu kapanmadı")
 	}
 
-	// Yeniden açılış: ayarlar durur, kenara alınan eski sürüm silinir. Sesli kanaldayken pencere
-	// kapatılırsa sunucuya haber gider.
-	if l, _ := filepath.Glob(filepath.Join(klasor, eskiKalibi)); len(l) != 1 {
-		t.Errorf("kenara alınan eski sürüm: %v", l)
+	// Yeniden açılış: ayarlar durur. Yeni programın içindeki sürüm eskisininki, yayındaki hâlâ daha yeni:
+	// açılışta kendiliğinden bir kez daha güncellenir; önceki güncellemede kenara alınan program silinir.
+	eskiler := func() []string {
+		l, _ := filepath.Glob(filepath.Join(klasor, eskiKalibi))
+		return l
 	}
-	k.tusla("diszort")
-	k.bas("\r")
-	girsin()
-	k.gorunsun("#genel", "Komutlar")
-	if l, _ := filepath.Glob(filepath.Join(klasor, eskiKalibi)); len(l) != 0 {
-		t.Errorf("eski sürüm silinmedi: %v (%v)", l, os.Remove(l[0]))
+	acilsin := func() {
+		t.Helper()
+		k.tusla("diszort")
+		k.bas("\r")
+		girsin()
+		k.gorunsun("#genel", "Komutlar", "Hoş geldin")
+	}
+	ilk := eskiler()
+	if len(ilk) != 1 {
+		t.Errorf("/güncelle'nin kenara aldığı eski sürüm: %v", ilk)
+	}
+	acilsin()
+	if l := eskiler(); len(l) != 1 || slices.Equal(l, ilk) {
+		t.Errorf("açılıştaki güncellemenin kenara aldığı eski sürüm: %v (önceki %v)", l, ilk)
+	}
+	k.bas("\x03")
+	istem()
+	k.gorunsun("Diszort güncelleniyor: ")
+
+	// Yeni sürüm yokken: olduğu gibi açılır, kenarda bir şey kalmaz. Sesli kanaldayken pencere kapatılırsa
+	// sunucuya haber gider.
+	yeniVar.Store(false)
+	acilsin()
+	if l := eskiler(); len(l) != 0 {
+		t.Errorf("eski sürüm silinmedi: %v", l)
 	}
 	k.bas(altSag)
 	k.tusla("ses Sesli")
