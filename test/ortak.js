@@ -26,7 +26,8 @@ process.on('exit', () => {
 });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(1));
 
-// ek: pakete yalnızca bu derlemede eklenecek Go kaynağı (bilerek bozuk bir sürüm için).
+// ek: pakete yalnızca bu derlemede eklenecek Go kaynağı (bilerek bozuk bir sürüm için). Derleme bitene kadar
+// süreç durur: süre tutan denemeler başlamadan çağrılmalı.
 function derle(cikti, surum = 'yerel', commit = '', ek = '') {
 	const kaplama = [];
 	if (ek) {
@@ -34,7 +35,7 @@ function derle(cikti, surum = 'yerel', commit = '', ek = '') {
 		fs.writeFileSync(cikti + '.json', JSON.stringify({ Replace: { [path.join(KOK, 'sunucu/deneme_eki.go')]: cikti + '.go' } }));
 		kaplama.push('-overlay', cikti + '.json');
 	}
-	execFileSync('go', ['build', ...kaplama, '-ldflags', `-X main.surum=${surum} -X main.commit=${commit}`, '-o', cikti, './sunucu'], {
+	execFileSync('go', ['build', '-trimpath', ...kaplama, '-ldflags', `-X main.surum=${surum} -X main.commit=${commit}`, '-o', cikti, './sunucu'], {
 		cwd: KOK,
 		env: { ...process.env, CGO_ENABLED: '0' },
 		stdio: 'inherit',

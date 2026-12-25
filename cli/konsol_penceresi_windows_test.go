@@ -479,7 +479,7 @@ func TestWindowsKonsolu(t *testing.T) {
 	k.gorunsun("Alt+←: sohbet")
 	k.tusla("durum")
 	k.bas("\r")
-	k.gorunsun("bağlı ·")
+	k.gorunsun("grup: Arkadaşlar")
 	k.bas(altSol)
 	k.gorunsun("Alt+→")
 
@@ -488,7 +488,7 @@ func TestWindowsKonsolu(t *testing.T) {
 	k.kaybolsun("Komutlar")
 	k.gorunsun("Hoş geldin")
 	k.bas(f6)
-	k.gorunsun("Komutlar", "bağlı ·")
+	k.gorunsun("Komutlar", "grup: Arkadaşlar")
 	k.kaybolsun("Hoş geldin")
 	k.boyut(120, 30)
 	k.gorunsun("Komutlar", "Hoş geldin")

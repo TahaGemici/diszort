@@ -26,6 +26,11 @@ const cocugu = (pid) => Number(fs.readFileSync(`/proc/${pid}/task/${pid}/childre
 const adlar = async (s) => (await s.json('/gruplar')).gruplar.map((g) => g.ad);
 const kapaliMi = (port) => new Promise((coz) => net.connect(port, '127.0.0.1').once('connect', () => coz(false)).once('error', () => coz(true)));
 
+// Güncelleme denemesinin programları; dördüncüsünün sunucusu bilerek açılmaz.
+const SURUMLER = ['v26.01.01_10_00', 'v26.01.01_18_30', 'v26.01.02_09_00', 'v26.01.03_00_00', 'v26.01.06_00_00'];
+const ACILMAZ = 'package main\n\nimport "log"\n\nfunc init() {\n\tif cocukMu() {\n\t\tlog.Fatal("bilerek bozuk")\n\t}\n}\n';
+const PROGRAMLAR = SURUMLER.map((s, i) => fs.readFileSync(derle(path.join(GECICI, 'surum' + i), s, 'commit' + i, i === 3 ? ACILMAZ : '')));
+
 const DENEMELER = {
 	'gruplar/: klasör açılınca grup gelir, adı değişince aynı grup kalır, kopyası ayrı gruptur, silinince içeridekiler çıkar': async () => {
 		const s = await sunucuAc('klasorler', { gruplar: [] }).acildi();
@@ -277,9 +282,7 @@ const DENEMELER = {
 		});
 		await new Promise((r) => site.listen(0, '127.0.0.1', r));
 		const ortam = { INDIRME: `http://127.0.0.1:${site.address().port}`, GUNCELLEME_ARALIGI_MS: 1200 };
-		const surumler = ['v26.01.01_10_00', 'v26.01.01_18_30', 'v26.01.02_09_00', 'v26.01.03_00_00', 'v26.01.06_00_00'];
-		const acilmaz = 'package main\n\nimport "log"\n\nfunc init() {\n\tif cocukMu() {\n\t\tlog.Fatal("bilerek bozuk")\n\t}\n}\n';
-		const [v1, v2, v3, v4, v5] = surumler.map((s, i) => fs.readFileSync(derle(path.join(GECICI, 'surum' + i), s, 'commit' + i, i === 3 ? acilmaz : '')));
+		const [v1, v2, v3, v4, v5] = PROGRAMLAR;
 		const klasor = path.join(GECICI, 'guncelleme');
 		fs.mkdirSync(klasor, { recursive: true });
 		const program = path.join(klasor, 'diszort-sunucu');
@@ -288,9 +291,9 @@ const DENEMELER = {
 		const kalinti = () => fs.readdirSync(klasor).filter((x) => x.startsWith('.'));
 
 		// Açılışta: aynı günün sonraki sürümü.
-		yayinla(surumler[1], 'commit1', v2);
+		yayinla(SURUMLER[1], 'commit1', v2);
 		const s = await sunucuAc('guncelleme', { program, ortam, bekci: true }).acildi();
-		assert.equal(await surum(), surumler[1]);
+		assert.equal(await surum(), SURUMLER[1]);
 		await kosul('önceki sürüm silindi', () => !kalinti().length);
 		assert.match(s.gunluk, /yeni sürüm indirildi: v26\.01\.01_18_30 \(şu an v26\.01\.01_10_00\)[\s\S]*güncellendi: v26\.01\.01_18_30/);
 		const a = await s.ilkKisi();
@@ -298,38 +301,38 @@ const DENEMELER = {
 		// Sesli kanalda biri varken beklenir; kanal boşalınca güncellenir. Süreç numarası aynı kalır (nohup, tmux).
 		a.yolla({ type: 'ses-gir', kanal: 'oyun' });
 		await a.bekle('ses-girdi');
-		yayinla(surumler[2], 'commit2', v3);
+		yayinla(SURUMLER[2], 'commit2', v3);
 		await kosul('indirildi', () => /yeni sürüm indirildi: v26\.01\.02_09_00/.test(s.gunluk));
 		await bekle(700);
-		assert.equal(await surum(), surumler[1], 'konuşma sürerken güncellenmemeli');
+		assert.equal(await surum(), SURUMLER[1], 'konuşma sürerken güncellenmemeli');
 		a.yolla({ type: 'ses-cik' });
-		await kosul('güncellendi', async () => (await surum()) === surumler[2]);
+		await kosul('güncellendi', async () => (await surum()) === SURUMLER[2]);
 		await kosul('önceki sürüm silindi', () => !kalinti().length);
 		assert.equal((await s.baglan({ anahtar: a.giris.anahtar })).giris.type, 'hazir', 'veri yerinde');
 
 		// Sunucusu açılamayan sürüm: öncekine dönülür, aynı sürüm yeniden denenmez.
 		istekler.length = 0;
-		yayinla(surumler[3], 'commit3', v4);
+		yayinla(SURUMLER[3], 'commit3', v4);
 		await kosul('geri dönüldü', () => /bilerek bozuk[\s\S]*yeni sürüm v26\.01\.03_00_00 açılamadı.*önceki sürüme dönülüyor[\s\S]*Diszort çalışıyor/.test(s.gunluk));
-		assert.equal(await surum(), surumler[2]);
+		assert.equal(await surum(), SURUMLER[2]);
 		await bekle(2600);
 		assert.equal(istekler.filter((u) => u === '/' + DOSYA).length, 1, 'açılmayan sürüm yeniden indirilmemeli');
 		assert.ok(istekler.filter((u) => u === '/surum.json').length >= 2, 'yeni sürüme bakmayı sürdürmeli');
 
 		// Eski sürüm "son" görünse de (yenisi yayından kaldırıldı) dönülmez; özeti tutmayan kurulmaz.
-		yayinla(surumler[0], 'commit0', v1);
+		yayinla(SURUMLER[0], 'commit0', v1);
 		await bekle(1500);
-		assert.equal(await surum(), surumler[2]);
+		assert.equal(await surum(), SURUMLER[2]);
 		yayinla('v26.01.04_00_00', 'commit8', v3, 'ab'.repeat(32));
 		await kosul('özet tutmadı', () => /özeti tutmuyor/.test(s.gunluk));
 		// İçindeki sürüm başka bir şey söylüyorsa (ya da çalışmıyorsa) kurulmaz.
 		yayinla('v26.01.05_00_00', 'commit9', v3);
 		await kosul('denendi', () => /v26\.01\.05_00_00 bu makinede çalışmıyor/.test(s.gunluk));
-		assert.equal(await surum(), surumler[2]);
+		assert.equal(await surum(), SURUMLER[2]);
 		assert.deepEqual(kalinti(), [], 'yarım indirme kalmamalı');
 		// Düzeltilmiş sürüm yine kendiliğinden kurulur.
-		yayinla(surumler[4], 'commit4', v5);
-		await kosul('düzelen sürüm kuruldu', async () => (await surum()) === surumler[4]);
+		yayinla(SURUMLER[4], 'commit4', v5);
+		await kosul('düzelen sürüm kuruldu', async () => (await surum()) === SURUMLER[4]);
 		assert.equal(await s.kapat(), 0);
 
 		// Kapalıysa sürüme bakılmaz bile.

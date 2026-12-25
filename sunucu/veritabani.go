@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -72,8 +73,8 @@ func veritabaniAc(yol string) (*veritabani, error) {
 		return nil, err
 	}
 	f.Close()
-	// secure_delete: silinen mesaj dosyada da kalmasın (yeri sıfırla doldurulur).
-	u := url.URL{Scheme: "file", Path: yol, RawQuery: "_txlock=immediate&_pragma=busy_timeout(4000)" +
+	// secure_delete: silinen mesaj dosyada da kalmasın (yeri sıfırla doldurulur). Adreste Windows yolu: /C:/…
+	u := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(yol), "/"), RawQuery: "_txlock=immediate&_pragma=busy_timeout(4000)" +
 		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(ON)"}
 	d, err := sql.Open("sqlite", u.String())
 	if err != nil {
