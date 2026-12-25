@@ -39,6 +39,8 @@ func TestKonsolTuslari(t *testing.T) {
 		{"Alt+sayı", basilan('2', '2', solAlt), []string{"tus:alt+2"}},
 		{"Ctrl+C", basilan('C', 3, solCtrl), []string{"tus:ctrl+c"}},
 		{"Ctrl+A satır başı", basilan('A', 1, solCtrl), []string{"tus:bas"}},
+		{"Ctrl+V", basilan('V', 0x16, solCtrl), []string{"tus:yapistir"}},
+		{"Shift+Insert", basilan(0x2d, 0, shiftBasi|genisTus), []string{"tus:yapistir"}},
 		{"Enter", basilan(0x0d, '\r', 0), []string{"tus:enter"}},
 		{"Shift+Enter yeni satır", basilan(0x0d, '\r', shiftBasi), []string{"tus:alt+enter"}},
 		{"Ctrl+Enter yeni satır", basilan(0x0d, '\n', solCtrl), []string{"tus:alt+enter"}},

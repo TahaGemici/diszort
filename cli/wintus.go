@@ -114,6 +114,10 @@ func (c *konsolCevirici) coz(o konsolTusu) cozulmusTus {
 	case 0x1b:
 		return cozulmusTus{ad: "esc"}
 	}
+	// Ctrl+V (Shift+Insert): Windows Terminal kendisi yapıştırır, eski konsol ham kipte programa bırakır.
+	if o.Harf == 0x16 || o.Kod == 0x2d && on == "shift+" {
+		return cozulmusTus{ad: "yapistir"}
+	}
 	if ad := konsolTuslari[o.Kod]; ad != "" {
 		if on == "ctrl+" && (ad == "sol" || ad == "sag") {
 			return cozulmusTus{ad: "sozcuk-" + ad}

@@ -450,6 +450,13 @@ func TestWindowsKonsolu(t *testing.T) {
 	k.gorunsun("satır 1¶satır 2¶satır 3")
 	k.bas("\r")
 	yazi("satır 1\nsatır 2\nsatır 3")
+	if cikti, err := exec.Command("powershell", "-NoProfile", "-Command", `Set-Clipboard -Value "panodan çığ","ikinci satır"`).CombinedOutput(); err != nil {
+		t.Fatalf("pano: %v %s", err, cikti)
+	}
+	k.olay('V', 0x16, solCtrl)
+	k.gorunsun("› panodan çığ¶ikinci satır")
+	k.bas("\r")
+	yazi("panodan çığ\nikinci satır")
 	uzun := strings.Repeat("uzun yapıştırma ", 100) + "son"
 	k.bas(uzun)
 	k.gorunsun("yapıştırma son")

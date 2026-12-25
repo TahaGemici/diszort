@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -31,6 +33,13 @@ var (
 	procReadConsoleInput = kernel32.NewProc("ReadConsoleInputW")
 	procSetConsoleTitle  = kernel32.NewProc("SetConsoleTitleW")
 	procGetConsoleTitle  = kernel32.NewProc("GetConsoleTitleW")
+	procGlobalLock       = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock     = kernel32.NewProc("GlobalUnlock")
+	procGlobalSize       = kernel32.NewProc("GlobalSize")
+	user32               = windows.NewLazySystemDLL("user32.dll")
+	procOpenClipboard    = user32.NewProc("OpenClipboard")
+	procCloseClipboard   = user32.NewProc("CloseClipboard")
+	procGetClipboardData = user32.NewProc("GetClipboardData")
 )
 
 // tusOkuyucu: tuslariDinle'nin beklediği (0: durdurma olayı, 1: konsolun girdisi); bitti: okuyucu durdu.
@@ -108,6 +117,14 @@ type girdiKaydi struct {
 func tuslariDinle(a tusAlici) {
 	defer close(tusOkuyucu.bitti)
 	dur, gir := tusOkuyucu.beklenen[0], tusOkuyucu.beklenen[1]
+	tus := a.Tus
+	a.Tus = func(ad string) {
+		if ad != "yapistir" {
+			tus(ad)
+		} else if s := panoMetni(); s != "" && a.Yapistir != nil {
+			a.Yapistir(s)
+		}
+	}
 	kayitlar := make([]girdiKaydi, 1024)
 	// oku: en çok ms içinde gelen olayları l'ye ekler. Dönüş: geldi mi; okumayı sürdürmeli mi.
 	oku := func(l []konsolTusu, ms uint32) (_ []konsolTusu, geldi, acik bool) {
@@ -146,6 +163,34 @@ func tuslariDinle(a tusAlici) {
 	if s, _ := windows.WaitForSingleObject(dur, 0); s != windows.WAIT_OBJECT_0 && a.Bitti != nil {
 		a.Bitti() // konsol gitti
 	}
+}
+
+// panoMetni: panodaki yazı ("" = yok).
+func panoMetni() string {
+	runtime.LockOSThread() // panoyu açan iş parçacığı okur ve kapatır
+	defer runtime.UnlockOSThread()
+	for i := 0; ; i++ {
+		if r, _, _ := procOpenClipboard.Call(0); r != 0 {
+			break
+		}
+		if i == 20 {
+			return "" // başka bir program tutuyor
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	defer procCloseClipboard.Call()
+	h, _, _ := procGetClipboardData.Call(13) // CF_UNICODETEXT
+	if h == 0 {
+		return ""
+	}
+	yazi, _, _ := procGlobalLock.Call(h)
+	if yazi == 0 {
+		return ""
+	}
+	defer procGlobalUnlock.Call(h)
+	boy, _, _ := procGlobalSize.Call(h)
+	s := windows.UTF16ToString(unsafe.Slice(*(**uint16)(unsafe.Pointer(&yazi)), min(boy/2, 1<<20)))
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
 // boyutuIzle: pencerenin boyutu değiştikçe f (konsol bunu yalnızca girdi olayı olarak bildirir; o da
