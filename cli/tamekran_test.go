@@ -14,6 +14,7 @@ func denemeUygulamasi(t *testing.T) *Uygulama {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
 	u := yeniUygulama(&Ayar{Sunucu: "https://sohbet.ornek.com", yol: filepath.Join(t.TempDir(), "diszort.json")}, false, true, nil)
+	u.grup = Grup{ID: "g1", Ad: "Arkadaşlar"}
 	u.ben = "taha"
 	u.bagli, u.oturumVardi = true, true
 	u.kanallar = []Kanal{
@@ -46,6 +47,9 @@ func TestTamEkranDuzen(t *testing.T) {
 			}
 		}
 		ekran := renksiz(strings.Join(satirlar, "\n"))
+		if boy[0] >= 60 && !strings.Contains(renksiz(satirlar[0]), "Diszort · Arkadaşlar") {
+			t.Fatalf("%v: başlık: %q", boy, renksiz(satirlar[0]))
+		}
 		if !strings.Contains(ekran, "mesaj 59") {
 			t.Fatalf("%v: son mesaj görünmüyor:\n%s", boy, ekran)
 		}

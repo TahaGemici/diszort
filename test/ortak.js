@@ -22,7 +22,7 @@ async function kosul(aciklama, fn, ms = 10000) {
 const surecler = new Set();
 process.on('exit', () => {
 	for (const s of surecler) s.kill('SIGKILL'); // bekçiyse çocuğu da onunla kapanır
-	fs.rmSync(GECICI, { recursive: true, force: true });
+	fs.rmSync(GECICI, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); // Windows'ta kapanan süreç dosyasını biraz daha tutar
 });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(1));
 

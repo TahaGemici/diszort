@@ -26,8 +26,6 @@ func TestKonsolSunucu(t *testing.T) {
 	ui.KonsolSatir = func(s string) { satirlar <- s }
 	k := yeniKonsolSunucu(l, ui)
 	k.tamamla = func(g string) (string, []string) { return g + "lar ", []string{"kanallar"} }
-	sayi := make(chan int, 8)
-	k.Sayi = func(n int) { sayi <- n }
 	ui.konsol = k
 	ui.Yaz("önceki satır")
 	ui.Istem("#genel> ")
@@ -54,9 +52,6 @@ func TestKonsolSunucu(t *testing.T) {
 	}
 	if m := al(); m.T != "hos" || m.S != "#genel> " || len(m.Satirlar) != 1 || m.Satirlar[0] != "önceki satır" {
 		t.Fatalf("karşılama: %+v", m)
-	}
-	if n := <-sayi; n != 1 {
-		t.Fatalf("konsol sayısı %d", n)
 	}
 	gonder(konsolIleti{T: "satir", S: "kanallar"})
 	if s := <-satirlar; s != "kanallar" {

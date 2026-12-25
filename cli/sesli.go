@@ -108,9 +108,7 @@ func (u *Uygulama) sesKatil(m Gelen) {
 		return // sunucu arkasından gelen "ses-cik" ile çıkardı
 	}
 	devam := m.Devam && u.sesKanal == kanal
-	if len(m.Ice) > 0 {
-		u.iceAyarla(m.Ice)
-	}
+	u.iceAyarla(m.Ice)
 	yeniGiris := !devam && u.sesKanal != kanal
 	u.sesGiriliyor = false
 	u.sesHedef = ""
@@ -142,6 +140,7 @@ func (u *Uygulama) sesKatil(m Gelen) {
 	u.mikUygula()
 	u.bitHizlariniAyarla()
 	if yeniGiris {
+		u.sesGirisZamani = time.Now()
 		ek := ""
 		if !u.ayar.Ses.MikKapali && !u.ayar.Ses.Sagir && !u.motor.MikDurumu().Acik {
 			ek = u.ui.Soluk(" (mikrofon açılıyor…)")
@@ -432,6 +431,7 @@ func (u *Uygulama) sesSaniyelik() {
 	u.bitHizlariniAyarla()
 	if time.Since(sonIstatistik) > 2*time.Second {
 		sonIstatistik = time.Now()
+		u.olcumBildir()
 		for _, es := range u.esler {
 			if es.pc != nil {
 				go u.esIstatistik(es, es.pc)

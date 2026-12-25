@@ -126,10 +126,10 @@ func (d *dosyaDurumu) kur() {
 	d.gonderimler = map[*gidenAktarim]bool{}
 }
 
-// yukle: ayar dosyasındaki paylaşımlar (dosya hâlâ yerindeyse ve boyutu aynıysa).
+// yukle: ayar dosyasında, girilen gruptaki paylaşımlar (dosya hâlâ yerindeyse ve boyutu aynıysa).
 func (d *dosyaDurumu) yukle(u *Uygulama) {
 	var kalan []PaylasilanDosya
-	for _, p := range u.ayar.Paylasilanlar {
+	for _, p := range u.grupAyari().Paylasilanlar {
 		bilgi, err := os.Stat(p.Yol)
 		if err != nil || !bilgi.Mode().IsRegular() || bilgi.Size() != p.Boyut {
 			continue
@@ -137,7 +137,7 @@ func (d *dosyaDurumu) yukle(u *Uygulama) {
 		d.paylasimlarim[p.ID] = &yerelDosya{p}
 		kalan = append(kalan, p)
 	}
-	u.ayar.Paylasilanlar = kalan
+	u.grupAyari().Paylasilanlar = kalan
 }
 
 func (d *dosyaDurumu) kaydet(u *Uygulama) {
@@ -146,7 +146,7 @@ func (d *dosyaDurumu) kaydet(u *Uygulama) {
 		liste = append(liste, p.PaylasilanDosya)
 	}
 	sort.Slice(liste, func(i, j int) bool { return liste[i].Ad < liste[j].Ad })
-	u.ayar.Paylasilanlar = liste
+	u.grupAyari().Paylasilanlar = liste
 	u.ayarKaydet()
 }
 
@@ -187,19 +187,11 @@ func (d *dosyaDurumu) sunulanlarGeldi(u *Uygulama, liste []string) {
 // sunduklarimOnaylandi: sunucu yalnızca hâlâ sohbette duran ve benim paylaştığım dosyaları kabul eder;
 // geri çevirdikleri (red) bırakılır. Yalnızca onlar: bu yanıt yoldayken paylaşılan dosya sorulanlar
 // arasında yoktu. Bağlantı koptuğu için sunucuya hiç ulaşmamış paylaşım yeniden gönderilir.
-func (d *dosyaDurumu) sunduklarimOnaylandi(u *Uygulama, idler []string, red *[]string) {
-	if red == nil { // eski sunucu yalnızca geçerlileri söyler
-		red = &[]string{}
-		for id := range d.paylasimlarim {
-			if d.yoldaki[id] == nil && !slices.Contains(idler, id) {
-				*red = append(*red, id)
-			}
-		}
-	}
+func (d *dosyaDurumu) sunduklarimOnaylandi(u *Uygulama, idler, red []string) {
 	for _, id := range idler {
 		delete(d.yoldaki, id) // sohbette: yankısı bağlantı kopunca görülmemiş olabilir
 	}
-	for _, id := range *red {
+	for _, id := range red {
 		if ileti := d.yoldaki[id]; ileti != nil && u.kanalBilgi(ileti["kanal"].(string)) != nil {
 			u.gonder(ileti)
 		} else {
@@ -1116,17 +1108,12 @@ func (d *dosyaDurumu) saniyelik(u *Uygulama) {
 	}
 }
 
-func (d *dosyaDurumu) hepsiniKapat() {
+// hepsiniKapat: gruptan çıkılırken: süren aktarımlar biter (yarım kalan indirme silinir), bağlantılar kapanır.
+func (d *dosyaDurumu) hepsiniKapat(u *Uygulama) {
 	for _, akt := range d.indirmeler {
-		akt.mu.Lock()
-		if akt.f != nil {
-			akt.f.Close()
-			akt.f = nil
-			os.Remove(akt.hedef + ".part") // yarım kalan sonraki açılışta sürdürülmez
-		}
-		akt.mu.Unlock()
+		u.indirmeBitti(akt, "")
 	}
 	for _, bag := range d.baglar {
-		bag.pc.Close()
+		u.bagKapat(bag, "", false)
 	}
 }

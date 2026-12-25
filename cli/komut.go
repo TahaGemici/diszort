@@ -36,6 +36,9 @@ func init() {
 		{[]string{"bağlan"}, "", "yeniden bağlan (başka yerde girildiyse burada sürdür)", (*Uygulama).kBaglan, "Genel"},
 		{[]string{"iptal"}, "[no]", "giriş isteğini geri çek ya da bir aktarımı durdur", (*Uygulama).kIptal, "Genel"},
 
+		{[]string{"gruplar"}, "", "sunucudaki gruplar", (*Uygulama).kGruplar, "Gruplar"},
+		{[]string{"grup"}, "<no|ad>", "başka bir gruba geç", (*Uygulama).kGrup, "Gruplar"},
+
 		{[]string{"kanallar", "k"}, "", "kanallar ve sesli kanallardakiler", (*Uygulama).kKanallar, "Yazılı kanallar"},
 		{[]string{"git", "g"}, "<kanal>", "yazılı kanala geç", (*Uygulama).kGit, "Yazılı kanallar"},
 		{[]string{"eski"}, "", "açık kanalın daha eski mesajları", (*Uygulama).kEski, "Yazılı kanallar"},
@@ -53,15 +56,16 @@ func init() {
 		{[]string{"sustur"}, "<kişi> [paylaşım]", "birini yalnızca kendin için sustur / aç", (*Uygulama).kSustur, "Sesli kanal"},
 		{[]string{"paylaş", "p"}, "[ekran [no] | ses [aygıt|uygulamalar] | gizle | göster | dur [ekran|ses]]", "ekranını ve/veya bilgisayarının sesini paylaş", (*Uygulama).kPaylas, "Sesli kanal"},
 		{[]string{"ekranlar"}, "", "paylaşılabilecek monitörler", (*Uygulama).kEkranlar, "Sesli kanal"},
+		{[]string{"debug"}, "", "kanaldaki her kişi çifti için toplam paket kaybı, oranı ve ortalama ping", (*Uygulama).kDebug, "Sesli kanal"},
 
-		{[]string{"kişiler", "u"}, "", "çevrimiçi ve çevrimdışı kişiler", (*Uygulama).kKisiler, "Kişiler ve sunucu"},
-		{[]string{"kabul"}, "<ad>", "kapıyı çalanı içeri al", func(u *Uygulama, a string) { u.kKarar(a, true) }, "Kişiler ve sunucu"},
-		{[]string{"reddet"}, "<ad>", "kapıyı çalanı reddet", func(u *Uygulama, a string) { u.kKarar(a, false) }, "Kişiler ve sunucu"},
-		{[]string{"at"}, "<ad>", "beyaz listeden çıkar (anahtarı iptal olur)", (*Uygulama).kAt, "Kişiler ve sunucu"},
-		{[]string{"limit"}, "<2-50>", "beyaz liste sınırı", (*Uygulama).kLimit, "Kişiler ve sunucu"},
-		{[]string{"beyazliste"}, "", "beyaz listedekiler ve son girişleri", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "beyaz-liste"}) }, "Kişiler ve sunucu"},
-		{[]string{"sunucu"}, "", "veritabanı boyutu, mesaj/dosya sayısı, sürüm", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "sunucu-bilgi"}) }, "Kişiler ve sunucu"},
-		{[]string{"temizle"}, "[#kanal] [gün]", "sohbeti temizle (hepsi ya da 1, 7, 30, 90 günden eskiler)", (*Uygulama).kTemizle, "Kişiler ve sunucu"},
+		{[]string{"kişiler", "u"}, "", "çevrimiçi ve çevrimdışı kişiler", (*Uygulama).kKisiler, "Kişiler ve grup"},
+		{[]string{"kabul"}, "<ad>", "kapıyı çalanı içeri al", func(u *Uygulama, a string) { u.kKarar(a, true) }, "Kişiler ve grup"},
+		{[]string{"reddet"}, "<ad>", "kapıyı çalanı reddet", func(u *Uygulama, a string) { u.kKarar(a, false) }, "Kişiler ve grup"},
+		{[]string{"at"}, "<ad>", "beyaz listeden çıkar (anahtarı iptal olur)", (*Uygulama).kAt, "Kişiler ve grup"},
+		{[]string{"limit"}, "<2-50>", "beyaz liste sınırı", (*Uygulama).kLimit, "Kişiler ve grup"},
+		{[]string{"beyazliste"}, "", "beyaz listedekiler ve son girişleri", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "beyaz-liste"}) }, "Kişiler ve grup"},
+		{[]string{"sunucu"}, "", "grubun veritabanı boyutu, mesaj/dosya sayısı, sürüm", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "sunucu-bilgi"}) }, "Kişiler ve grup"},
+		{[]string{"temizle"}, "[#kanal] [gün]", "sohbeti temizle (hepsi ya da 1 günden eskiler)", (*Uygulama).kTemizle, "Kişiler ve grup"},
 
 		{[]string{"ayar"}, "[ad değer]", "ses ayarları (mikrofon, hoparlör, seviye, eşik, kalite, RED…)", (*Uygulama).kAyar, "Ayarlar"},
 		{[]string{"aygıtlar"}, "", "mikrofonlar ve hoparlörler", (*Uygulama).kAygitlar, "Ayarlar"},
@@ -82,7 +86,7 @@ func komutBul(ad string) *komut {
 }
 
 // girmedenOlur: girmeden de çalışan komutlar.
-var girmedenOlur = map[string]bool{"yardım": true, "çık": true, "güncelle": true, "bağlan": true, "iptal": true, "ayar": true, "aygıtlar": true, "dene": true, "durum": true}
+var girmedenOlur = map[string]bool{"yardım": true, "çık": true, "güncelle": true, "bağlan": true, "iptal": true, "gruplar": true, "grup": true, "ayar": true, "aygıtlar": true, "dene": true, "durum": true}
 
 func (u *Uygulama) satirGeldi(s string) {
 	if strings.TrimSpace(s) == "" {
@@ -100,6 +104,10 @@ func (u *Uygulama) satirGeldi(s string) {
 			u.durum("Bilinmeyen komut: /"+ad+" (/yardım)", true)
 			return
 		}
+	}
+	if u.grup.ID == "" && (k == nil || !girmedenOlur[k.adlar[0]]) {
+		u.durum("Önce bir gruba gir (/gruplar).", true)
+		return
 	}
 	if !u.oturumVardi && !u.bekleyenIstek && !u.durduruldu && (k == nil || !girmedenOlur[k.adlar[0]]) {
 		if len(u.bekleyenler) < 50 {
@@ -122,11 +130,14 @@ func (u *Uygulama) satirGeldi(s string) {
 		return
 	}
 	if dosyaMi { // paylaşmak isteyip istemediğini sor
+		bu := u.grupNo
 		u.ui.Sor(fmt.Sprintf("%d dosya paylaşılsın mı? (e/h) ", len(yollar)), false, func(c string) {
 			u.calistir(func() {
-				if evetMi(c) {
+				switch {
+				case bu != u.grupNo: // bu arada başka bir gruba geçildi
+				case evetMi(c):
 					u.dosyalariPaylas(yollar)
-				} else {
+				default:
 					u.yaziGonder(s)
 				}
 			})
@@ -172,7 +183,7 @@ func (u *Uygulama) sohbetMesaji(s string) bool {
 		return true
 	}
 	if !u.oturumVardi {
-		if !u.bekleyenIstek && !u.durduruldu && len(u.bekleyenler) < 50 {
+		if u.grup.ID != "" && !u.bekleyenIstek && !u.durduruldu && len(u.bekleyenler) < 50 {
 			u.bekleyenler = append(u.bekleyenler, func() {
 				if !u.sohbetMesaji(s) {
 					u.yaziGeriKoy(s)
@@ -220,8 +231,12 @@ func (u *Uygulama) tusGeldi(t string) {
 
 // onayla: tehlikeli işlerden önce e/h sorusu.
 func (u *Uygulama) onayla(soru string, f func()) {
+	bu := u.grupNo
 	u.ui.Sor(soru+" (e/h) ", false, func(c string) {
 		u.calistir(func() {
+			if bu != u.grupNo {
+				return // bu arada başka bir gruba geçildi
+			}
 			if evetMi(c) {
 				f()
 			} else {
@@ -280,7 +295,10 @@ func (u *Uygulama) kDurum(arg string) {
 	if !u.bagli {
 		b = "bağlı değil"
 	}
-	u.ui.Yaz(u.ui.Kalin(surumYazisi()) + u.ui.Soluk(" · "+u.ayar.Sunucu+" · "+b+" · "+u.ben))
+	u.ui.Yaz(u.ui.Kalin(surumYazisi()) + u.ui.Soluk(" · "+u.ayar.Sunucu+" · "+b))
+	if u.oturumVardi {
+		u.ui.Yaz("  grup: " + u.ui.Kalin(u.grup.Ad) + " · " + u.ui.Ad(u.ben))
+	}
 	u.sesDurumuYaz()
 	if u.yayin.ekran != nil {
 		u.ui.Yaz("  ekran: " + u.yayin.ekran.Bilgi())
@@ -317,31 +335,27 @@ func (u *Uygulama) kGuncelle(string) {
 }
 
 func (u *Uygulama) kBaglan(string) {
-	if u.bagli {
+	switch {
+	case u.bagli:
 		u.durum("Zaten bağlısın.", false)
-		return
-	}
-	u.durduruldu = false
-	u.yenidenDene = 0
-	if u.ayar.Anahtar == "" {
+	case u.asama != "":
+		u.durum("Önce sorulanı cevapla.", true)
+	case u.grupAyari().Anahtar == "":
 		u.adSor("")
-		return
+	default:
+		u.kapiyiCal("Bağlanılıyor…")
 	}
-	u.durum("Bağlanılıyor…", false)
-	u.baglan()
 }
 
 func (u *Uygulama) kIptal(arg string) {
 	if arg == "" && u.bekleyenIstek {
-		u.gonder(map[string]any{"type": "giris-iptal"})
-		if u.ws != nil {
-			s := u.ws
+		if s := u.ws; s != nil {
 			go s.yaz(map[string]any{"type": "giris-iptal"})
 			time.AfterFunc(300*time.Millisecond, s.kapat)
 		}
 		u.durduruldu = true
 		u.bekleyenIstek = false
-		u.durum("İstek geri çekildi. (/bağlan ile yeniden isteyebilirsin)", false)
+		u.durum("İstek geri çekildi. (yeniden istemek: /bağlan · başka grup: /gruplar)", false)
 		u.istemGuncelle()
 		return
 	}
@@ -787,8 +801,8 @@ func (u *Uygulama) kKisiler(string) {
 			u.ui.Yaz("  " + u.ui.Soluk(a))
 		}
 	}
-	if u.beyazListe > 0 {
-		u.ui.Yaz(u.ui.Soluk(fmt.Sprintf("Beyaz liste %d/%d · /limit <n> · /at <ad>", u.beyazListe, u.maxKullanici)))
+	if n := len(u.beyazListeAdlari); n > 0 {
+		u.ui.Yaz(u.ui.Soluk(fmt.Sprintf("Beyaz liste %d/%d · /limit <n> · /at <ad>", n, u.maxKullanici)))
 	}
 	if len(u.istekler) > 0 {
 		for _, i := range u.istekler {
@@ -851,7 +865,7 @@ func (u *Uygulama) kLimit(arg string) {
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(arg))
 	if err != nil {
-		u.durum(fmt.Sprintf("Beyaz liste %d/%d. Değiştirmek: /limit <2-50>", u.beyazListe, u.maxKullanici), false)
+		u.durum(fmt.Sprintf("Beyaz liste %d/%d. Değiştirmek: /limit <2-50>", len(u.beyazListeAdlari), u.maxKullanici), false)
 		return
 	}
 	n = min(50, max(2, n))
@@ -883,9 +897,6 @@ func (u *Uygulama) temizlikArgumani(arg string) (kanal string, gun int, ok bool)
 	return "", 0, false
 }
 
-// temizlikGunleri: sunucunun kabul ettiği süreler (0: hepsi).
-var temizlikGunleri = []int{0, 1, 7, 30, 90}
-
 func (u *Uygulama) kTemizle(arg string) {
 	if !u.bagliMi() {
 		return
@@ -895,8 +906,8 @@ func (u *Uygulama) kTemizle(arg string) {
 		u.durum("Böyle bir yazılı kanal yok: "+arg+" (kullanım: /temizle [#kanal] [gün])", true)
 		return
 	}
-	if !slices.Contains(temizlikGunleri, gun) {
-		u.durum("Yalnızca 1, 7, 30 ya da 90 günden eskiler temizlenebilir (gün yazılmazsa hepsi).", true)
+	if gun != 0 && gun != 1 {
+		u.durum("Yalnızca 1 günden eskiler temizlenebilir (gün yazılmazsa hepsi); 1 haftadan eskiler kendiliğinden silinir.", true)
 		return
 	}
 	kapsam := "Tüm yazılı kanallardaki"
@@ -905,7 +916,7 @@ func (u *Uygulama) kTemizle(arg string) {
 	}
 	ne := "bütün mesajlar"
 	if gun > 0 {
-		ne = fmt.Sprintf("%d günden eski mesajlar", gun)
+		ne = "1 günden eski mesajlar"
 	}
 	u.onayla(fmt.Sprintf("%s %s ve paylaşılan dosyaların kayıtları kalıcı olarak silinecek (geri alınamaz). Emin misin?", kapsam, ne), func() {
 		u.gonder(map[string]any{"type": "sohbet-temizle", "kanal": kanal, "gun": gun})
@@ -1310,6 +1321,12 @@ func (u *Uygulama) tamamlaIc(girdi string) (string, []string) {
 		return l
 	}
 	switch k.adlar[0] {
+	case "grup":
+		var l []string
+		for _, g := range u.gruplar {
+			l = append(l, g.Ad)
+		}
+		return tamamlaListe(girdi, arg, l, false)
 	case "git":
 		return tamamlaListe(girdi, arg, kanallar("yazi"), false)
 	case "ses":
@@ -1395,7 +1412,7 @@ func (u *Uygulama) durumJSON() {
 	if u.yayin.ekran != nil {
 		y["bilgi"] = u.yayin.ekran.Bilgi()
 	}
-	v := map[string]any{"bagli": u.bagli, "ben": u.ben, "ses": u.sesKanal, "kanal": u.aktifKanal, "mik": map[string]any{"acik": md.Acik, "konusuyor": md.Konusuyor, "aygit": md.Aygit}, "esler": esler, "yayin": y, "indirmeler": len(u.dosyalar.indirmeler), "paylasimlarim": len(u.dosyalar.paylasimlarim)}
+	v := map[string]any{"bagli": u.bagli, "grup": u.grup.Ad, "ben": u.ben, "ses": u.sesKanal, "kanal": u.aktifKanal, "mik": map[string]any{"acik": md.Acik, "konusuyor": md.Konusuyor, "aygit": md.Aygit}, "esler": esler, "yayin": y, "indirmeler": len(u.dosyalar.indirmeler), "paylasimlarim": len(u.dosyalar.paylasimlarim)}
 	b, _ := json.Marshal(v)
 	u.ui.Yaz("DURUM " + string(b))
 }

@@ -58,6 +58,7 @@ type Es struct {
 	sonTip        string // "P2P" | "TURN" | ""
 	rtt           float64
 	durum         webrtc.PeerConnectionState
+	toplam        esToplami // bkz. debug.go
 
 	mikKaynak, payKaynak *ses.Kaynak
 	remb                 atomic.Uint64 // görüntü için alıcının tahmini (bit/sn)
@@ -587,6 +588,7 @@ func (u *Uygulama) pcKapat(es *Es) {
 	es.mikIz, es.payIz, es.goruntuIz = nil, nil, nil
 	es.izlerEklendi = false
 	es.sonTip = ""
+	es.toplam.sayaclar = nil
 	u.izleriKaydet()
 }
 
@@ -866,12 +868,16 @@ func (u *Uygulama) redleriAyarla(es *Es) {
 	}
 }
 
-// esIstatistik: bağlantı türü (P2P/TURN) ve gidiş-dönüş süresi (kendi goroutine'inde; es'e yalnızca
-// olay döngüsünde dokunulur).
+// esIstatistik: bağlantı türü (P2P/TURN), gidiş-dönüş süresi ve gelen paketler (kendi goroutine'inde; es'e
+// yalnızca olay döngüsünde dokunulur).
 func (u *Uygulama) esIstatistik(es *Es, pc *webrtc.PeerConnection) {
 	rapor := pc.GetStats()
 	tip, rtt := "", 0.0
+	akislar := map[string]paketler{}
 	for _, s := range rapor {
+		if a, ok := s.(webrtc.InboundRTPStreamStats); ok {
+			akislar[a.ID] = paketler{Alinan: int64(a.PacketsReceived), Kayip: int64(a.PacketsLost)}
+		}
 		cift, ok := s.(webrtc.ICECandidatePairStats)
 		if !ok || !cift.Nominated || cift.State != webrtc.StatsICECandidatePairStateSucceeded {
 			continue
@@ -890,6 +896,7 @@ func (u *Uygulama) esIstatistik(es *Es, pc *webrtc.PeerConnection) {
 				es.sonTip = tip
 			}
 			es.rtt = rtt
+			es.toplam.ekle(akislar, rtt*1000)
 		}
 	})
 }

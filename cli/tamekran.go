@@ -24,6 +24,7 @@ type ekranSorusu struct {
 	metin     string
 	evetHayir bool
 	cevap     func(string)
+	vazgec    func() // Esc (nil: boş cevap)
 }
 
 type TamEkran struct {
@@ -52,8 +53,9 @@ type TamEkran struct {
 	bildirimZaman time.Time
 
 	soru         *ekranSorusu
-	taslak       string // soru sorulurken kenara konan yazı
-	geriKonan    string // yazma satırının başındaki, gönderilemeyip geri gelen mesajlar
+	taslak       string            // soru sorulurken kenara konan yazı
+	taslaklar    map[string]string // gruptan çıkılınca yazılmakta olan mesaj (bir gruba yazılan öbürüne gitmesin)
+	geriKonan    string            // yazma satırının başındaki, gönderilemeyip geri gelen mesajlar
 	komutUyarisi string
 
 	canli atomic.Bool // sesli kanalda: konuşanlar için sık çiz
@@ -71,7 +73,7 @@ type TamEkran struct {
 const ikiBolmeG = 90
 
 func yeniTamEkran(u *Uygulama) *TamEkran {
-	e := &TamEkran{u: u, gen: 80, yuk: 24, tamGen: 80}
+	e := &TamEkran{u: u, gen: 80, yuk: 24, tamGen: 80, taslaklar: map[string]string{}}
 	switch {
 	case !u.ui.renk:
 		e.ust, e.ustOdak = "\x1b[7m", "\x1b[1;7m"
@@ -275,10 +277,11 @@ func (e *TamEkran) olustur() []string {
 	return satirlar
 }
 
-// baslik: durum çubuğu: Diszort · sunucu (· #kanal) … bağlantı, sesli kanal, paylaşım, aktarımlar.
+// baslik: durum çubuğu: Diszort · grup (yoksa sunucu) (· #kanal) … bağlantı, sesli kanal, paylaşım,
+// aktarımlar.
 func (e *TamEkran) baslik(g int, kanalDa bool) string {
 	u := e.u
-	sol := u.ui.Kalin("Diszort") + u.ui.Soluk(" · "+sunucuAdi(u.ayar.Sunucu))
+	sol := u.ui.Kalin("Diszort") + u.ui.Soluk(" · "+firstNonEmpty(u.grup.Ad, sunucuAdi(u.ayar.Sunucu)))
 	if kanalDa && u.aktifKanal != "" {
 		sol += " · " + u.ui.Kalin("#"+u.kanalAdi(u.aktifKanal))
 	}
@@ -307,6 +310,12 @@ func (e *TamEkran) kenarCubugu(w, h int) []string {
 	u := e.u
 	ui := u.ui
 	var s []string
+	if !u.oturumVardi {
+		for range h {
+			s = append(s, strings.Repeat(" ", w))
+		}
+		return s
+	}
 	baslik := func(t string) { s = append(s, " "+ui.Soluk(ui.Kalin(t))) }
 	if len(u.istekler) > 0 {
 		s = append(s, " "+ui.Sari(ui.Kalin(fmt.Sprintf("KAPIDA · %d", len(u.istekler)))))
@@ -414,20 +423,53 @@ func kisiBayraklari(p SesKisi) string {
 	return strings.Join(b, " ")
 }
 
+// grupListesi: grup seçilirken sohbetin yerinde duran liste; sığmazsa sonu görünmez.
+func (e *TamEkran) grupListesi(w, h int) []string {
+	u := e.u
+	ui := u.ui
+	s := []string{"", ui.Kalin("Gruplar") + ui.Soluk(" · "+sunucuAdi(u.ayar.Sunucu)), ""}
+	switch {
+	case u.gruplar == nil:
+		s = append(s, ui.Soluk("Gruplar alınıyor…"))
+	case len(u.gruplar) == 0:
+		s = append(s, sar(grupYok, w, 0)...)
+	}
+	for i, g := range u.gruplar {
+		s = append(s, kes(ui.Soluk(fmt.Sprintf("%3d  ", i+1))+ui.Kalin(g.Ad)+ui.Soluk(" · "+u.grupOzeti(g)), w))
+	}
+	if len(s) > h {
+		s = append(s[:h-1], ui.Soluk("  …"))
+	}
+	for len(s) < h {
+		s = append(s, "")
+	}
+	return s
+}
+
 // sohbet: açık kanalın mesajları: alttan yukarı, kaydırma kadar yukarıdan; h satır.
 func (e *TamEkran) sohbet(w, h int) []string {
 	u := e.u
 	ui := u.ui
 	gorunen := make([]string, h)
-	orta := func(s string) []string {
-		gorunen[h/2] = strings.Repeat(" ", max(0, (w-gorunur(s))/2)) + s
+	orta := func(satirlar ...string) []string {
+		for i, s := range satirlar[:min(h, len(satirlar))] {
+			gorunen[max(0, h-len(satirlar))/2+i] = strings.Repeat(" ", max(0, (w-gorunur(s))/2)) + s
+		}
 		return gorunen
 	}
 	switch {
 	case u.bekleyenIstek:
 		return orta(ui.Sari("İçeridekilere soruldu; izin bekleniyor…") + ui.Soluk(" (vazgeçmek: komut konsolunda iptal)"))
+	case u.asama == "grup":
+		return e.grupListesi(w, h)
+	case u.asama != "":
+		baslik := "Gruba giriliyor" // adı daha öğrenilmedi
+		if u.grup.Ad != "" {
+			baslik = ui.Kalin(u.grup.Ad) + " grubuna giriliyor"
+		}
+		return orta(append(append([]string{baslik, ""}, sar(u.girisNotu(), min(w, 60), 0)...), "", ui.Soluk("Esc: gruplar"))...)
 	case !u.oturumVardi && u.durduruldu:
-		return orta(ui.Soluk("Bağlı değil · yeniden bağlanmak için komut konsolunda: bağlan"))
+		return orta(ui.Soluk("Bağlı değil · komut konsolunda: bağlan · gruplar"))
 	case !u.oturumVardi:
 		return orta(ui.Soluk("bağlanıyor…"))
 	case u.aktifKanal == "":
@@ -505,6 +547,9 @@ func (e *TamEkran) bilgiSatiri() string {
 		}
 		return s + ui.Soluk(" · Esc: en alta")
 	}
+	if !u.oturumVardi {
+		return " " + ui.Soluk(bolmeGecisi()+" komutlar · Ctrl+C kapat")
+	}
 	if y := u.yazanlar(); y != "" {
 		return " " + ui.Soluk(y)
 	}
@@ -529,6 +574,8 @@ func (e *TamEkran) girdiSatiri(g int) (string, int) {
 		istem += ui.Sari(e.soru.metin) + " "
 	case u.bekleyenIstek:
 		istem += ui.Sari("[izin bekleniyor]") + " "
+	case !u.oturumVardi && u.durduruldu:
+		istem += ui.Soluk("[bağlı değil]") + " "
 	case !u.oturumVardi:
 		istem += ui.Soluk("[bağlanıyor…]") + " "
 	}
@@ -592,6 +639,17 @@ func (e *TamEkran) bildir(metin string, hata bool) {
 func (e *TamEkran) kanalDegisti() {
 	e.kaydirma, e.yeniAltta = 0, 0
 	e.komutUyarisi = ""
+}
+
+// grupDegisti: eski gruba yazılmakta olan, oraya dönülünce geri gelir.
+func (e *TamEkran) grupDegisti(eski, yeni string) {
+	if e.soru != nil {
+		e.soruyuKapat()
+	}
+	e.taslaklar[eski] = string(e.girdi)
+	e.girdiKoy(e.taslaklar[yeni])
+	e.geriKonan = ""
+	e.kanalDegisti()
 }
 
 // yeriTut: geçmişe bakılırken mesajlar değişecek (yenisi, eskisi eklenir; silineni gider). Dönen işlev,
@@ -813,6 +871,8 @@ func (e *TamEkran) tus(ad string) {
 		e.gonder()
 	case "esc":
 		switch {
+		case e.soru != nil && e.soru.vazgec != nil:
+			e.soruyuKapat().vazgec()
 		case e.soru != nil:
 			e.soruyuKapat().cevap("")
 		case e.kaydirma > 0:

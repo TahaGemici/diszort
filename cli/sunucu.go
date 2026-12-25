@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,8 +13,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// Sunucuyla bağlantı (/rtc WebSocket'i). Bağlantı koparsa ses bağlantıları KAPATILMAZ (ses P2P akar);
-// yeniden bağlanınca sesli kanala "devam" denir.
+// Sunucuyla bağlantı (/rtc WebSocket'i; tek bir gruba açılır). Bağlantı koparsa ses bağlantıları KAPATILMAZ
+// (ses P2P akar); yeniden bağlanınca sesli kanala "devam" denir.
 
 type soket struct {
 	c       *websocket.Conn
@@ -84,10 +85,11 @@ func (s *soket) bosalt(sure time.Duration) {
 
 func (u *Uygulama) wsAdresi() string {
 	a := u.ayar.Sunucu
+	yol := "/rtc?grup=" + url.QueryEscape(u.grup.ID)
 	if strings.HasPrefix(a, "https://") {
-		return "wss://" + strings.TrimPrefix(a, "https://") + "/rtc"
+		return "wss://" + strings.TrimPrefix(a, "https://") + yol
 	}
-	return "ws://" + strings.TrimPrefix(a, "http://") + "/rtc"
+	return "ws://" + strings.TrimPrefix(a, "http://") + yol
 }
 
 func (u *Uygulama) baglan() {
@@ -128,7 +130,7 @@ func (u *Uygulama) baglan() {
 			u.ws = s
 			u.sonSunucu = time.Now()
 			u.girisSes = u.sesKanal
-			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.ayar.Anahtar, "ses": u.girisSes})
+			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.grupAyari().Anahtar, "davet": u.girisDaveti, "ses": u.girisSes})
 			go u.oku(s)
 		})
 	}()
@@ -202,8 +204,9 @@ func (u *Uygulama) yenidenBaglanmayiPlanla(bekle time.Duration) {
 	if !u.oturumVardi && u.yenidenDene > 3 {
 		u.durum("Sunucuya ulaşılamıyor; yeniden deneniyor…", true)
 	}
+	bu := u.baglanma
 	u.yenidenZaman = u.sonra(bekle, func() {
-		if !u.durduruldu {
+		if !u.durduruldu && bu == u.baglanma {
 			u.baglan()
 		}
 	})

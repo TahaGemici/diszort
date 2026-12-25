@@ -13,7 +13,7 @@ const yardimMetni = `%s — terminalden Diszort
 
   ./diszort                      tmux'ta açılır: solda sohbet (yazdığın mesaj olarak gider), sağda
                                  komutlar; ayar dosyasındaki sunucuya bağlanır (ilk açılışta sorulur)
-  ./diszort https://sunucu/…     o sunucuya bağlanır (giriş bağlantısı, #anahtar=… da olur)
+  ./diszort https://sunucu/…     o sunucuya bağlanır (grubun adresi, …/#grup da olur)
   ./diszort --guncelle           son sürüme günceller (açılışta zaten kendiliğinden güncellenir)
   ./diszort --surum              sürümü yazar
 

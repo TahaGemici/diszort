@@ -68,8 +68,6 @@ type konsolSunucu struct {
 	tamamla   func(girdi string) (string, []string)
 	tus       func(ad string)
 	cik       func()
-	// Sayi: bağlı konsol sayısı değişti (dinleyici goroutine'inden).
-	Sayi func(n int)
 
 	mu         sync.Mutex
 	istemciler map[*konsolIstemci]bool
@@ -140,14 +138,10 @@ func (k *konsolSunucu) kabulEt() {
 		if k.soru != nil {
 			ist.gonder(*k.soru)
 		}
-		n := len(k.istemciler)
 		k.yazicilar.Add(1)
 		k.mu.Unlock()
 		go k.yazici(ist)
 		go k.okuyucu(ist)
-		if k.Sayi != nil {
-			k.Sayi(n)
-		}
 	}
 }
 
@@ -195,14 +189,8 @@ func (k *konsolSunucu) okuyucu(ist *konsolIstemci) {
 func (k *konsolSunucu) cikar(ist *konsolIstemci) {
 	ist.kapat()
 	k.mu.Lock()
-	_, vardi := k.istemciler[ist]
+	defer k.mu.Unlock()
 	delete(k.istemciler, ist)
-	n := len(k.istemciler)
-	kapandi := k.kapandi
-	k.mu.Unlock()
-	if vardi && !kapandi && k.Sayi != nil {
-		k.Sayi(n)
-	}
 }
 
 // yayinla: bütün konsollara (kilit altında).

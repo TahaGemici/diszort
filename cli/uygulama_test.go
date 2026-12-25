@@ -100,6 +100,9 @@ func sayfa(bas, son int) string {
 	return string(b)
 }
 
+// yenidenHazir: aynı gruba yeniden bağlanıldı.
+const yenidenHazir = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`
+
 func mesajNolari(u *Uygulama) (l []int64) {
 	for _, m := range u.mesajlar {
 		l = append(l, m.ID)
@@ -279,8 +282,8 @@ func TestTemizleKomutu(t *testing.T) {
 		arg, kanal string
 		gun        int
 	}{
-		{"", "", 0}, {"30", "", 30}, {"#oyun", "k2", 0}, {"oyun 30", "k2", 30}, {"30 oyun", "k2", 30},
-		{"Film Gecesi", "k3", 0}, {"#Film Gecesi 7", "k3", 7}, {"Oda 5", "k5", 0}, {"Oda 7", "k4", 7}, {"Oda 5 90", "k5", 90},
+		{"", "", 0}, {"1", "", 1}, {"#oyun", "k2", 0}, {"oyun 1", "k2", 1}, {"1 oyun", "k2", 1},
+		{"Film Gecesi", "k3", 0}, {"#Film Gecesi 1", "k3", 1}, {"Oda 5", "k5", 0}, {"Oda 1", "k4", 1}, {"Oda 5 1", "k5", 1},
 	} {
 		u.ui.soru = nil
 		u.satirGeldi("/temizle " + d.arg)
@@ -297,7 +300,7 @@ func TestTemizleKomutu(t *testing.T) {
 	}
 	// Olmayan kanal; sunucunun kabul etmediği süre (onaydan sonra "geçersiz" demesin; -5 "bütün mesajlar"
 	// gibi soruluyordu).
-	for _, arg := range []string{"yokböylebirkanal 7", "-5", "3", "oyun 5", "5 oyun", "Oda 6"} {
+	for _, arg := range []string{"yokböylebirkanal 1", "-5", "7", "oyun 7", "7 oyun", "Oda 6"} {
 		u.ui.soru = nil
 		u.satirGeldi("/temizle " + arg)
 		if u.ui.soru != nil {
@@ -360,13 +363,13 @@ func TestBaglantilar(t *testing.T) {
 func TestKopukkenSilinenler(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
-	gelsin(t, u, `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`)
+	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":41,"mesajlar":%s,"bitti":true}`, sayfa(41, 60))
 	if !aralikMi(u, 41, 60) || !u.gecmisBitti {
 		t.Fatalf("kalan: %v, bitti %v", mesajNolari(u), u.gecmisBitti)
 	}
 	// Kanal tümüyle temizlenmiş.
-	gelsin(t, u, `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`)
+	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":0,"mesajlar":[],"bitti":true}`)
 	if len(u.mesajlar) != 0 {
 		t.Fatalf("kalan: %v", mesajNolari(u))
@@ -377,7 +380,7 @@ func TestKopukkenSilinenler(t *testing.T) {
 func TestKacirilanlarCanliyla(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
-	gelsin(t, u, `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`)
+	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"yazi","kanal":"k1","mesaj":{"id":71,"ad":"ali","metin":"canlı","zaman":%d}}`, time.Now().UnixMilli())
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(22, 71))
 	if !aralikMi(u, 1, 71) {
@@ -390,7 +393,7 @@ func TestKacirilanlarCok(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenler := gidenleriTut(u)
 	u.gecmisBitti = true
-	gelsin(t, u, `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`)
+	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(101, 150))
 	if !aralikMi(u, 101, 150) || u.gecmisBitti {
 		t.Fatalf("%v, bitti %v", mesajNolari(u), u.gecmisBitti)
@@ -407,21 +410,22 @@ func TestKacirilanlarCok(t *testing.T) {
 	}
 }
 
-// Kanalda tam bir sayfa (50) mesaj: başa gelindiği anlaşılır, geçmiş durmadan yeniden istenmez.
-func TestTamBirSayfa(t *testing.T) {
+// Eskisi var denmişken o arada silinmiş (1 haftayı doldurmuş): başa gelindiği anlaşılır, geçmiş durmadan
+// yeniden istenmez.
+func TestEskilerSilinince(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenler := gidenleriTut(u)
 	e := u.ekran
 	e.gen, e.yuk = 100, 120
 	u.kanalSec("k2")
-	gelsin(t, u, `{"type":"gecmis","kanal":"k2","mesajlar":%s,"bitti":false}`, sayfa(1, 50)) // eski sunucu: "bitti" kesin değil
+	gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(1, 50))
 	gidenler()
 	istek := 0
 	for i := 0; i < 5; i++ {
 		e.olustur()
 		if g := turleri(gidenler(), "gecmis"); len(g) > 0 {
 			istek++
-			gelsin(t, u, `{"type":"gecmis","kanal":"k2","mesajlar":[],"bitti":true}`)
+			gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":%v,"ilk":1,"mesajlar":[],"bitti":true}`, g[0]["once"])
 		}
 	}
 	if istek != 1 || !u.gecmisBitti {
@@ -454,7 +458,7 @@ func TestKaydirmaYeriKorunur(t *testing.T) {
 		return renksiz(strings.Join(s[1:len(s)-2], "\n"))
 	}
 	once := govde()
-	gelsin(t, u, `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`)
+	gelsin(t, u, yenidenHazir)
 	once = govde() // kenar çubuğu (kanallar, kişiler) değişti
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(31, 80))
 	if sonra := govde(); sonra != once {
@@ -553,7 +557,7 @@ func TestYoldaKopan(t *testing.T) {
 	e := u.ekran
 	yaz(e, "ulaşan")
 	yaz(e, "ulaşmayan")
-	gelsin(t, u, `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`)
+	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":[{"id":60,"ad":"zeynep","metin":"mesaj 60","zaman":1},{"id":61,"ad":"taha","metin":"ulaşan","zaman":2}],"bitti":false}`)
 	if s := string(e.girdi); s != "ulaşmayan" {
 		t.Fatalf("kutuda %q", s)
@@ -594,13 +598,6 @@ func TestSunulanDosyalar(t *testing.T) {
 	if u.dosyalar.paylasimlarim[yolda] != nil {
 		t.Fatal("reddedilen paylaşım sunuluyor sanılıyor")
 	}
-	// Eski sunucu ("red" yok): listede olmayanlar bırakılır.
-	son := paylas("son.txt")
-	gelsin(t, u, `{"type":"yazi","kanal":"k1","mesaj":{"id":901,"ad":"taha","zaman":1,"dosya":{"id":%q,"ad":"son.txt","boyut":7}}}`, son)
-	gelsin(t, u, `{"type":"dosya-sun","idler":[]}`)
-	if len(u.dosyalar.paylasimlarim) != 0 {
-		t.Fatal("eski sunucuda bırakılmadı")
-	}
 }
 
 // Uzun bir indirme, arada ilerledikçe kaç kez kopsa da bırakılmaz; hiç ilerlemezse 6 denemede bırakılır.
@@ -632,7 +629,7 @@ func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *
 	}
 	t.Cleanup(func() {
 		uzak.Close()
-		u.dosyalar.hepsiniKapat()
+		u.dosyalar.hepsiniKapat(u)
 	})
 	return uzak, func() {
 		for _, m := range turleri(gidenler(), "dosya-sinyal") {
@@ -759,13 +756,16 @@ func TestTemizlenenPaylasim(t *testing.T) {
 
 // ---------------------------------------------------------------- sunucu bağlantısı
 
-// sahteSunucu: /rtc: gelen iletileri verir, bağlantıları tutar.
+// sahteSunucu: /rtc: gelen iletileri verir, bağlantıları (hangi gruba açıldıklarını da) tutar; /gruplar:
+// verilen liste.
 type sahteSunucu struct {
-	adres  string
-	gelen  chan map[string]any
-	mu     sync.Mutex
-	baglar []*websocket.Conn
-	acik   int
+	adres    string
+	gelen    chan map[string]any
+	mu       sync.Mutex
+	baglar   []*websocket.Conn
+	gruplari []string
+	acik     int
+	gruplar  string // "" : /gruplar yanıt vermez (503)
 }
 
 func sahteSunucuAc(t *testing.T) *sahteSunucu {
@@ -773,12 +773,22 @@ func sahteSunucuAc(t *testing.T) *sahteSunucu {
 	s := &sahteSunucu{gelen: make(chan map[string]any, 256)}
 	yukselt := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gruplar" {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.gruplar == "" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			fmt.Fprintf(w, `{"gruplar":%s}`, s.gruplar)
+			return
+		}
 		c, err := yukselt.Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
 		s.mu.Lock()
 		s.baglar = append(s.baglar, c)
+		s.gruplari = append(s.gruplari, r.URL.Query().Get("grup"))
 		s.acik++
 		s.mu.Unlock()
 		for {
@@ -796,6 +806,19 @@ func sahteSunucuAc(t *testing.T) *sahteSunucu {
 	t.Cleanup(h.Close)
 	s.adres = h.URL
 	return s
+}
+
+func (s *sahteSunucu) grupListesi(json string) {
+	s.mu.Lock()
+	s.gruplar = json
+	s.mu.Unlock()
+}
+
+// grubu: i. bağlantı hangi gruba açıldı.
+func (s *sahteSunucu) grubu(i int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gruplari[i]
 }
 
 func (s *sahteSunucu) sayilar() (toplam, acik int) {
@@ -832,7 +855,7 @@ func (s *sahteSunucu) bekle(t *testing.T, u *Uygulama, tur string) map[string]an
 	return bulunan
 }
 
-const hazirIletisi = `{"type":"hazir","ad":"taha","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[]}`
+const hazirIletisi = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[]}`
 
 // Çıkarken sesli kanaldan ayrılındığı sunucuya ulaşır (yoksa kanaldakiler "bağlantısı koptu" görür).
 func TestCikarkenSesCik(t *testing.T) {
@@ -995,7 +1018,7 @@ func TestSunucuGuncellenince(t *testing.T) {
 	u.sunucuSurumu = "v0"
 	once := runtime.NumGoroutine()
 	for i := 1; i <= 20; i++ {
-		gelsin(t, u, `{"type":"hazir","ad":"taha","surum":"v%d","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`, i)
+		gelsin(t, u, `{"type":"hazir","ad":"taha","surum":"v%d","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`, i)
 	}
 	donene(t, u, "denetimler bitmedi", func() bool { return runtime.NumGoroutine() <= once+2 })
 }
@@ -1005,11 +1028,11 @@ func TestTemizlikteOkunmamislar(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
 	u.okunmamis["k2"], u.bahsedilen["k2"] = 3, true
-	gelsin(t, u, `{"type":"sohbet-temizlendi","kanal":"","gun":30,"ad":"ali","silinen":10}`)
+	gelsin(t, u, `{"type":"sohbet-temizlendi","kanal":"","once":1000,"ad":"ali","silinen":10}`)
 	if u.okunmamis["k2"] != 3 || !u.bahsedilen["k2"] {
-		t.Fatal("30 günden eskiler silinince okunmamışlar da silindi")
+		t.Fatal("eskiler silinince okunmamışlar da silindi")
 	}
-	gelsin(t, u, `{"type":"sohbet-temizlendi","kanal":"k2","gun":0,"ad":"ali","silinen":10}`)
+	gelsin(t, u, `{"type":"sohbet-temizlendi","kanal":"k2","once":0,"ad":"ali","silinen":10}`)
 	if u.okunmamis["k2"] != 0 || u.bahsedilen["k2"] {
 		t.Fatal("temizlenen kanalın okunmamışları duruyor")
 	}

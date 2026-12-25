@@ -131,8 +131,11 @@ func TestPaylasimZamani(t *testing.T) {
 	bas := time.Now().UnixMilli()
 	u.dosyalariPaylas([]string{yol})
 	a, err := ayarOku(u.ayar.yol)
-	if err != nil || len(a.Paylasilanlar) != 1 || a.Paylasilanlar[0].Zaman < bas {
-		t.Fatalf("%+v %v", a, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := a.grup("g1").Paylasilanlar; len(p) != 1 || p[0].Zaman < bas {
+		t.Fatalf("%+v", p)
 	}
 }
 
@@ -146,7 +149,7 @@ func TestKuyrukDoluykenIndirme(t *testing.T) {
 	}
 	akt := &gelenAktarim{id: "x", bilgi: &dosyaKaydi{}, kisi: "bora", hedef: filepath.Join(t.TempDir(), "x")}
 	u.dosyalar.indirmeler["x"] = akt
-	defer u.dosyalar.hepsiniKapat()
+	defer u.dosyalar.hepsiniKapat(u)
 	sureli(t, 5*time.Second, "indirme başlatma", func() { u.indirmeKanaliAc(akt) })
 	donene(t, u, "teklif gönderildi", func() bool {
 		for _, m := range turleri(gidenler(), "dosya-sinyal") {

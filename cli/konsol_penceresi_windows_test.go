@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/TahaGemici/diszort/yenisurum"
 	"github.com/mattn/go-runewidth"
 	"golang.org/x/sys/windows"
 )
@@ -370,7 +371,7 @@ func TestWindowsKonsolu(t *testing.T) {
 		case !yeniVar.Load():
 			http.NotFound(w, r)
 		case r.URL.Path == "/surum.json":
-			json.NewEncoder(w).Encode(surumBilgisi{Surum: "v99.01.01", Commit: "fffffff", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}})
+			json.NewEncoder(w).Encode(yenisurum.Bilgi{Surum: "v99.01.01_10_00", Commit: "fffffff", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}})
 		case r.URL.Path == "/"+varlikAdi():
 			w.Write(yeniIcerik)
 		default:
@@ -380,6 +381,7 @@ func TestWindowsKonsolu(t *testing.T) {
 	defer yayin.Close()
 
 	s := sahteSunucuAc(t)
+	s.grupListesi(`[{"id":"g0","ad":"Oyun","cevrimici":0,"davet":true},{"id":"g1","ad":"Arkadaşlar","cevrimici":1,"davet":false}]`)
 	al := func(tur string) map[string]any {
 		t.Helper()
 		son := time.After(20 * time.Second)
@@ -394,12 +396,11 @@ func TestWindowsKonsolu(t *testing.T) {
 			}
 		}
 	}
-	anahtar := strings.Repeat("ab", 64)
 	baglanti := 0
-	girsin := func() {
+	girsin := func(anahtar string) {
 		t.Helper()
-		if m := al("giris"); m["anahtar"] != anahtar {
-			t.Fatalf("giriş: %v", m)
+		if m := al("giris"); m["anahtar"] != anahtar || m["ad"] != "taha" && anahtar == "" || s.grubu(baglanti) != "g1" {
+			t.Fatalf("giriş (grup %q): %v", s.grubu(baglanti), m)
 		}
 		s.yolla(t, baglanti, hazirIletisi)
 		al("gecmis")
@@ -434,10 +435,16 @@ func TestWindowsKonsolu(t *testing.T) {
 	if cikti, err := ikinci.CombinedOutput(); err == nil || !strings.Contains(string(cikti), "zaten açık") {
 		t.Fatalf("ikinci Diszort: %v %s", err, cikti)
 	}
-	k.bas(s.adres + "/#anahtar=" + anahtar)
+	k.bas(s.adres)
 	k.bas("\r")
-	girsin()
-	k.gorunsun("#genel", "Komutlar", "Hoş geldin, çığ öşü ĞÜİ", "Girdin: taha")
+	k.gorunsun("Arkadaşlar · 1 çevrimiçi", "Hangi grup?")
+	k.tusla("arkadaşlar")
+	k.bas("\r")
+	k.gorunsun("Adın")
+	k.tusla("taha")
+	k.bas("\r")
+	girsin("")
+	k.gorunsun("#genel", "Komutlar", "Hoş geldin, çığ öşü ĞÜİ", "Girdin: Arkadaşlar · taha")
 
 	// Yazma: Türkçe harfler, AltGr'li harf, Shift+Enter, yapıştırılan satırlar.
 	k.tusla("Merhaba çığ öşü İı")
@@ -497,7 +504,7 @@ func TestWindowsKonsolu(t *testing.T) {
 	yeniVar.Store(true)
 	k.tusla("güncelle")
 	k.bas("\r")
-	girsin()
+	girsin("a")
 	ayri.gorunsun("yeniden başlıyor")
 	k.gorunsun("#genel", "Komutlar", "Hoş geldin")
 	k.tusla("0123456789 abcdefghijklmnopqrstuvwxyz 9876543210")
@@ -530,7 +537,7 @@ func TestWindowsKonsolu(t *testing.T) {
 		t.Helper()
 		k.tusla("diszort")
 		k.bas("\r")
-		girsin()
+		girsin("a")
 		k.gorunsun("#genel", "Komutlar", "Hoş geldin")
 	}
 	ilk := eskiler()

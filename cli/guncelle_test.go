@@ -14,14 +14,25 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TahaGemici/diszort/yenisurum"
 )
+
+// surumVer: deneme boyunca çalışan sürüm ve yayının adresi.
+func surumVer(t *testing.T, s, c, indirme string) {
+	t.Helper()
+	eskiSurum, eskiCommit, eskiDepo := surum, commit, depo
+	surum, commit, depo = s, c, "deneme/diszort"
+	t.Cleanup(func() { surum, commit, depo = eskiSurum, eskiCommit, eskiDepo })
+	t.Setenv("DISZORT_INDIRME", indirme)
+}
 
 // Güncelleme: sürüm bilgisi, dosyanın indirilmesi, özetin denetlenmesi ve yerine konması; özet
 // tutmazsa eski dosya yerinde kalır; aynı commit'te güncellenmez.
 func TestGuncelleme(t *testing.T) {
 	yeniIcerik := []byte("#!/bin/sh\necho yeni surum\n")
 	ozet := sha256.Sum256(yeniIcerik)
-	bilgi := surumBilgisi{Surum: "v99.1.1", Commit: "bbbbbbb", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
+	bilgi := yenisurum.Bilgi{Surum: "v99.01.01_10_00", Commit: "bbbbbbb", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
 	sunucu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch filepath.Base(r.URL.Path) {
 		case "surum.json":
@@ -33,18 +44,15 @@ func TestGuncelleme(t *testing.T) {
 		}
 	}))
 	defer sunucu.Close()
-	t.Setenv("DISZORT_INDIRME", sunucu.URL)
-	eskiSurum, eskiCommit, eskiDepo := surum, commit, depo
-	surum, commit, depo = "v1.1.1", "aaaaaaa", "deneme/diszort"
-	defer func() { surum, commit, depo = eskiSurum, eskiCommit, eskiDepo }()
+	surumVer(t, "v26.12.25_18_30", "aaaaaaa", sunucu.URL)
 
-	s, err := sonSurumSureli(5e9)
-	if err != nil || !yeniMi(s) || s.Surum != "v99.1.1" {
+	s, err := calisan().Son(5 * time.Second)
+	if err != nil || !calisan().Yeni(s) || s.Surum != "v99.01.01_10_00" {
 		t.Fatalf("sürüm bilgisi: %+v %v", s, err)
 	}
 	program := filepath.Join(t.TempDir(), "diszort")
 	os.WriteFile(program, []byte("eski"), 0o755)
-	if err := dosyayiGuncelle(s, program, func(string) {}); err != nil {
+	if err := dosyayiGuncelle(s, program); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(program); string(b) != string(yeniIcerik) {
@@ -56,8 +64,8 @@ func TestGuncelleme(t *testing.T) {
 	// Özet tutmazsa: eski dosya kalır, geçici dosya silinir.
 	os.WriteFile(program, []byte("eski"), 0o755)
 	bilgi.Sha256[varlikAdi()] = "00"
-	s, _ = sonSurumSureli(5e9)
-	if err := dosyayiGuncelle(s, program, func(string) {}); err == nil {
+	s, _ = calisan().Son(5 * time.Second)
+	if err := dosyayiGuncelle(s, program); err == nil {
 		t.Fatal("özet tutmadığı hâlde güncellendi")
 	}
 	if b, _ := os.ReadFile(program); string(b) != "eski" {
@@ -68,12 +76,14 @@ func TestGuncelleme(t *testing.T) {
 	}
 	// Aynı commit: güncellenecek bir şey yok.
 	commit = "bbbbbbb"
-	if s, _ := sonSurumSureli(5e9); yeniMi(s) {
+	if s, _ := calisan().Son(5 * time.Second); calisan().Yeni(s) {
 		t.Fatal("aynı commit yeni sayıldı")
 	}
-	surum = "v26.12.25"
-	for son, yeni := range map[string]bool{"v26.12.25": true, "v26.12.26": true, "v27.01.02": true, "v26.12.24": false, "v26.11.30": false} {
-		if yeniMi(&surumBilgisi{Surum: son, Commit: "ccccccc"}) != yeni {
+	for son, yeni := range map[string]bool{
+		"v26.12.25_18_31": true, "v26.12.25_23_05": true, "v26.12.26_00_10": true, "v27.01.02_09_00": true,
+		"v26.12.25_18_30": false, "v26.12.25_09_45": false, "v26.12.24_23_59": false, "v26.11.30_20_00": false,
+	} {
+		if calisan().Yeni(&yenisurum.Bilgi{Surum: son, Commit: "ccccccc"}) != yeni {
 			t.Errorf("çalışan %s, yayındaki %s (başka commit): yeni sayılması %v olmalıydı", surum, son, yeni)
 		}
 	}
@@ -83,7 +93,7 @@ func TestGuncelleme(t *testing.T) {
 func TestAyniAndaIkiGuncelleme(t *testing.T) {
 	icerik := bytes.Repeat([]byte("yeni sürüm\n"), 10000)
 	ozet := sha256.Sum256(icerik)
-	s := &surumBilgisi{Surum: "v99.1.1", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
+	s := &yenisurum.Bilgi{Surum: "v99.01.01_10_00", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
 	var kacinci atomic.Int32
 	geldi := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
 	birak := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
@@ -102,12 +112,12 @@ func TestAyniAndaIkiGuncelleme(t *testing.T) {
 		}
 	}))
 	defer sunucu.Close()
-	t.Setenv("DISZORT_INDIRME", sunucu.URL)
+	surumVer(t, "v26.12.25_18_30", "aaaaaaa", sunucu.URL)
 	program := filepath.Join(t.TempDir(), "diszort")
 	os.WriteFile(program, []byte("eski"), 0o755)
 	sonuc := [2]chan error{make(chan error, 1), make(chan error, 1)}
 	for i := range 2 {
-		go func() { sonuc[i] <- dosyayiGuncelle(s, program, func(string) {}) }()
+		go func() { sonuc[i] <- dosyayiGuncelle(s, program) }()
 		<-geldi[i]
 		time.Sleep(200 * time.Millisecond) // gelen diske yazılsın
 	}
@@ -134,15 +144,12 @@ func TestIkiKezGuncelle(t *testing.T) {
 	sunucu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		istek.Add(1)
 		<-birak
-		json.NewEncoder(w).Encode(surumBilgisi{Surum: "v1.1.1", Commit: "aaaaaaa"})
+		json.NewEncoder(w).Encode(yenisurum.Bilgi{Surum: "v26.12.25_18_30", Commit: "aaaaaaa"})
 	}))
 	defer sunucu.Close()
 	bitir := sync.OnceFunc(func() { close(birak) })
 	defer bitir() // deneme düşerse sunucu.Close() yanıtlanmamış isteği beklemesin
-	t.Setenv("DISZORT_INDIRME", sunucu.URL)
-	eskiSurum, eskiCommit := surum, commit
-	surum, commit = "v1.1.1", "aaaaaaa"
-	defer func() { surum, commit = eskiSurum, eskiCommit }()
+	surumVer(t, "v26.12.25_18_30", "aaaaaaa", sunucu.URL)
 	u := denemeUygulamasi(t)
 	u.satirGeldi("/güncelle")
 	donene(t, u, "sürüme bakıldı", func() bool { return istek.Load() == 1 })

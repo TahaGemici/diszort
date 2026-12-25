@@ -3,14 +3,14 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
-// Ayar dosyası: programın yanındaki diszort.json (giriş anahtarı da içinde: yalnızca kullanıcıya
-// açık, 0600). Başka bir yere bir şey yazılmaz.
+// Ayar dosyası: programın yanındaki diszort.json (grupların anahtarları da içinde: yalnızca kullanıcıya
+// açık, 0600). Başka bir yere bir şey yazılmaz; mesajlar hiçbir yere yazılmaz.
 
 type SesAyari struct {
 	Mik        string `json:"mik"`      // ses sunucusundaki adı ("" = varsayılan)
@@ -45,15 +45,21 @@ type PaylasilanDosya struct {
 	Zaman int64  `json:"zaman,omitempty"` // paylaşıldığı an (ms): çok dosyada en yeniler sunulur
 }
 
+// GrupAyari: her grubun kendi anahtarı, en son açık kanalı ve paylaşılan dosyaları vardır.
+type GrupAyari struct {
+	Anahtar       string            `json:"anahtar,omitempty"`
+	Kanal         string            `json:"kanal,omitempty"`
+	Paylasilanlar []PaylasilanDosya `json:"paylasilanlar,omitempty"`
+}
+
 type Ayar struct {
-	Sunucu        string                `json:"sunucu"`
-	Anahtar       string                `json:"anahtar,omitempty"`
-	Ad            string                `json:"ad,omitempty"`
-	Kanal         string                `json:"kanal,omitempty"`
-	Ses           SesAyari              `json:"ses"`
-	Kisiler       map[string]*KisiAyari `json:"kisiler,omitempty"`
-	Paylasilanlar []PaylasilanDosya     `json:"paylasilanlar,omitempty"`
-	EkranIzni     string                `json:"ekranIzni,omitempty"` // Wayland ekran seçiminin hatırlanması
+	Sunucu    string                `json:"sunucu"`
+	Grup      string                `json:"grup,omitempty"` // en son girilen grubun kimliği: açılışta oraya girilir
+	Gruplar   map[string]*GrupAyari `json:"gruplar,omitempty"`
+	Ad        string                `json:"ad,omitempty"` // en son yazılan ad (yeni gruba girerken önerilir)
+	Ses       SesAyari              `json:"ses"`
+	Kisiler   map[string]*KisiAyari `json:"kisiler,omitempty"`
+	EkranIzni string                `json:"ekranIzni,omitempty"` // Wayland ekran seçiminin hatırlanması
 	// OtoGuncellemeKapali: açılışta kendiliğinden güncellenmesin (öntanımlı: güncellenir).
 	OtoGuncellemeKapali bool `json:"otoGuncellemeKapali,omitempty"`
 
@@ -83,7 +89,7 @@ func ayarYolu() string {
 }
 
 func ayarOku(yol string) (*Ayar, error) {
-	a := &Ayar{Ses: varsayilanSes(), yol: yol, Kisiler: map[string]*KisiAyari{}}
+	a := &Ayar{Ses: varsayilanSes(), yol: yol}
 	b, err := os.ReadFile(yol)
 	if errors.Is(err, os.ErrNotExist) {
 		return a, nil
@@ -91,95 +97,11 @@ func ayarOku(yol string) (*Ayar, error) {
 	if err != nil {
 		return nil, err
 	}
-	var ham map[string]json.RawMessage
-	if err := json.Unmarshal(b, &ham); err != nil {
+	if err := json.Unmarshal(b, a); err != nil {
 		return nil, errors.New("ayar dosyası bozuk: " + err.Error())
-	}
-	if _, eski := ham["depo"]; eski {
-		eskidenGecir(a, ham)
-	} else if err := json.Unmarshal(b, a); err != nil {
-		return nil, errors.New("ayar dosyası bozuk: " + err.Error())
-	}
-	if a.Kisiler == nil {
-		a.Kisiler = map[string]*KisiAyari{}
 	}
 	a.duzelt()
 	return a, nil
-}
-
-// eskidenGecir: önceki (web sayfasını çalıştıran) CLI'ın ayar dosyası: sayfanın localStorage'ı "depo".
-func eskidenGecir(a *Ayar, ham map[string]json.RawMessage) {
-	json.Unmarshal(ham["sunucu"], &a.Sunucu)
-	depo := map[string]string{}
-	json.Unmarshal(ham["depo"], &depo)
-	a.Anahtar = depo["anahtar"]
-	a.Ad = depo["ad"]
-	a.Kanal = depo["kanal"]
-	if s := depo["ses-ayarlari"]; s != "" {
-		var e struct {
-			MikID      *string `json:"mikId"`
-			CikisID    *string `json:"cikisId"`
-			MikSeviye  *int    `json:"mikSeviye"`
-			Esik       *int    `json:"esik"`
-			Kalite     *int    `json:"kalite"`
-			YayinSes   *int    `json:"yayinSes"`
-			MikRed     *bool   `json:"mikRed"`
-			YayinRed   *bool   `json:"yayinRed"`
-			Sesler     *bool   `json:"sesler"`
-			MikKapali  *bool   `json:"mikKapali"`
-			Sagir      *bool   `json:"sagir"`
-			YankiEngel *bool   `json:"yankiEngel"`
-		}
-		if json.Unmarshal([]byte(s), &e) == nil {
-			al := func(h *string, k *string) {
-				if k != nil {
-					*h = *k
-				}
-			}
-			ali := func(h *int, k *int) {
-				if k != nil {
-					*h = *k
-				}
-			}
-			alb := func(h *bool, k *bool) {
-				if k != nil {
-					*h = *k
-				}
-			}
-			al(&a.Ses.Mik, e.MikID)
-			al(&a.Ses.Hoparlor, e.CikisID)
-			ali(&a.Ses.MikSeviye, e.MikSeviye)
-			ali(&a.Ses.Esik, e.Esik)
-			ali(&a.Ses.Kalite, e.Kalite)
-			ali(&a.Ses.YayinSes, e.YayinSes)
-			alb(&a.Ses.MikRed, e.MikRed)
-			alb(&a.Ses.YayinRed, e.YayinRed)
-			alb(&a.Ses.Sesler, e.Sesler)
-			alb(&a.Ses.MikKapali, e.MikKapali)
-			alb(&a.Ses.Sagir, e.Sagir)
-			alb(&a.Ses.YankiEngel, e.YankiEngel)
-		}
-	}
-	for k, v := range depo {
-		for _, on := range []string{"ses-seviye-", "ses-sustur-", "yayin-seviye-", "yayin-sustur-"} {
-			if !strings.HasPrefix(k, on) {
-				continue
-			}
-			ad := strings.TrimPrefix(k, on)
-			ka := a.kisi(ad)
-			n, _ := strconv.Atoi(v)
-			switch on {
-			case "ses-seviye-":
-				ka.Seviye = n
-			case "ses-sustur-":
-				ka.Sustur = v == "1"
-			case "yayin-seviye-":
-				ka.YayinSeviye = n
-			case "yayin-sustur-":
-				ka.YayinSustur = v == "1"
-			}
-		}
-	}
 }
 
 func (a *Ayar) duzelt() {
@@ -209,6 +131,19 @@ func (a *Ayar) duzelt() {
 	}
 }
 
+// grup: o grubun ayarları.
+func (a *Ayar) grup(id string) *GrupAyari {
+	if a.Gruplar == nil {
+		a.Gruplar = map[string]*GrupAyari{}
+	}
+	g := a.Gruplar[id]
+	if g == nil {
+		g = &GrupAyari{}
+		a.Gruplar[id] = g
+	}
+	return g
+}
+
 // kisi: o kişinin (yalnızca bende geçerli) ses ayarları.
 func (a *Ayar) kisi(ad string) *KisiAyari {
 	if a.Kisiler == nil {
@@ -224,11 +159,12 @@ func (a *Ayar) kisi(ad string) *KisiAyari {
 
 // Kaydet: önce geçici dosyaya, sonra yerine (yarım dosya kalmasın).
 func (a *Ayar) Kaydet() error {
-	for ad, k := range a.Kisiler {
-		if k.Seviye == 100 && !k.Sustur && k.YayinSeviye == 100 && !k.YayinSustur {
-			delete(a.Kisiler, ad)
-		}
-	}
+	maps.DeleteFunc(a.Kisiler, func(_ string, k *KisiAyari) bool {
+		return *k == KisiAyari{Seviye: 100, YayinSeviye: 100}
+	})
+	maps.DeleteFunc(a.Gruplar, func(id string, g *GrupAyari) bool {
+		return id == "" || g == nil || g.Anahtar == "" && g.Kanal == "" && len(g.Paylasilanlar) == 0
+	})
 	b, err := json.MarshalIndent(a, "", "\t")
 	if err != nil {
 		return err
@@ -240,8 +176,9 @@ func (a *Ayar) Kaydet() error {
 	return adDegistir(gecici, a.yol)
 }
 
-// adresDuzelt: "chat.ornek.com" → "https://chat.ornek.com"; "#anahtar=…" korunur.
-func adresDuzelt(girdi string) (koken, anahtar string, ok bool) {
+// adresDuzelt: "chat.ornek.com" → "https://chat.ornek.com". Tarayıcının adres çubuğundan kopyalanan
+// "https://chat.ornek.com/#grup/kanal" ise grubu da söyler.
+func adresDuzelt(girdi string) (koken, grup string, ok bool) {
 	s := strings.TrimSpace(girdi)
 	if s == "" {
 		return "", "", false
@@ -249,22 +186,14 @@ func adresDuzelt(girdi string) (koken, anahtar string, ok bool) {
 	if !strings.HasPrefix(strings.ToLower(s), "http://") && !strings.HasPrefix(strings.ToLower(s), "https://") {
 		s = "https://" + s
 	}
-	parca := ""
-	if i := strings.Index(s, "#"); i >= 0 {
-		parca = s[i+1:]
-		s = s[:i]
-	}
+	s, parca, _ := strings.Cut(s, "#")
+	grup, _, _ = strings.Cut(parca, "/")
 	u, err := urlCoz(s)
 	if err != nil || u.Host == "" {
 		return "", "", false
 	}
-	for _, p := range strings.Split(parca, "&") {
-		if strings.HasPrefix(p, "anahtar=") {
-			anahtar = urlAc(strings.TrimPrefix(p, "anahtar="))
-		}
-	}
 	// Aynı sunucu hep aynı yazılsın: büyük harf ya da öntanımlı port ayarda duranla fark etmesin
-	// (başka sunucu sanılır, anahtar unutulurdu).
+	// (başka sunucu sanılır, anahtarlar unutulurdu).
 	host := strings.TrimSuffix(strings.ToLower(u.Host), map[string]string{"https": ":443", "http": ":80"}[u.Scheme])
-	return u.Scheme + "://" + host, anahtar, true
+	return u.Scheme + "://" + host, urlAc(grup), true
 }
