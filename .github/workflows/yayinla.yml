@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: yayinla # sürümler sırayla çıksın
+  group: yayinla-${{ github.ref }} # main'de sürümler sırayla çıksın; başka dalın denemesi onları bekletmesin
   cancel-in-progress: false
 
 env:
