@@ -1,4 +1,4 @@
-# Geçici: Windows sürümünün sesi sanal bir ses kablosuyla, gerçek Windows'ta bir kez denenir (sonra silinir).
+# Geçici: güncellemeden sonra silinemeyen eski programı neyin tuttuğu aranır (sonra silinir).
 name: gecici-windows-ses
 
 on:
@@ -34,6 +34,71 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 dpkg-dev nasm make wabt
 
+      - name: Teşhis yaması
+        run: |
+          cat > /tmp/tani.diff <<'YAMASONU'
+          diff --git a/cli/konsol_penceresi_windows_test.go b/cli/konsol_penceresi_windows_test.go
+          index e04c4e6..526103a 100644
+          --- a/cli/konsol_penceresi_windows_test.go
+          +++ b/cli/konsol_penceresi_windows_test.go
+          @@ -538,6 +538,54 @@ func TestWindowsKonsolu(t *testing.T) {
+           	k.gorunsun("#genel", "Komutlar")
+           	if l, _ := filepath.Glob(filepath.Join(klasor, eskiKalibi)); len(l) != 0 {
+           		t.Errorf("eski sürüm silinmedi: %v (%v)", l, os.Remove(l[0]))
+          +		bas := time.Now()
+          +		sil := func(ne string) bool {
+          +			err := os.Remove(l[0])
+          +			t.Logf("TANI %5d ms %s: %v", time.Since(bas).Milliseconds(), ne, err)
+          +			return err == nil || os.IsNotExist(err)
+          +		}
+          +		t.Logf("TANI deneme pid %d, cmd pid %d, ayrı konsol pid %d, ikinci pid %d", os.Getpid(), k.surec, ayri.surec, ikinci.Process.Pid)
+          +		c, err := exec.Command("powershell", "-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*TestWindowsKonsolu*' -or $_.Name -match 'conhost|OpenConsole|cmd.exe|cli.test' } | ForEach-Object { "$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) $($_.ExecutablePath) | $($_.CommandLine)" }`).CombinedOutput()
+          +		t.Logf("TANI süreçler (%v):\n%s", err, c)
+          +		sil("süreç listesinden sonra")
+          +		c, err = exec.Command(os.Getenv("TANI_HANDLE"), "-accepteula", "-nobanner", "-a").CombinedOutput()
+          +		var baslik string
+          +		var cikan []string
+          +		for _, satir := range strings.Split(strings.ReplaceAll(string(c), "\r", ""), "\n") {
+          +			if strings.Contains(satir, " pid: ") {
+          +				baslik = satir
+          +			} else if d := strings.ToLower(satir); strings.Contains(d, "diszort") || strings.Contains(d, "non-exist") {
+          +				cikan = append(cikan, baslik+" || "+satir)
+          +			}
+          +		}
+          +		t.Logf("TANI tutamaçlar (%v, %d bayt):\n%s", err, len(c), strings.Join(cikan, "\n"))
+          +		oldu := false
+          +		for i := 0; i < 8 && !oldu; i++ {
+          +			oldu = sil("bekleyince")
+          +			time.Sleep(500 * time.Millisecond)
+          +		}
+          +		if !oldu {
+          +			ayri.kapat()
+          +			time.Sleep(300 * time.Millisecond)
+          +			oldu = sil("ayrı konsol kapanınca")
+          +		}
+          +		if !oldu {
+          +			k.bas("\x03")
+          +			k.gorunsun("HAZIR>")
+          +			time.Sleep(300 * time.Millisecond)
+          +			oldu = sil("yeni süreç de kapanınca")
+          +			k.tusla("exit")
+          +			k.bas("\r")
+          +			k.bitsin(5 * time.Second)
+          +			time.Sleep(300 * time.Millisecond)
+          +			oldu = sil("cmd de kapanınca")
+          +			yayin.CloseClientConnections()
+          +			for i := 0; i < 10 && !oldu; i++ {
+          +				oldu = sil("en sonda")
+          +				time.Sleep(500 * time.Millisecond)
+          +			}
+          +		}
+          +		t.FailNow()
+           	}
+           	k.bas(altSag)
+           	k.tusla("ses Sesli")
+          YAMASONU
+          git apply /tmp/tani.diff
+
       - name: CLI'ı ve denemelerini derle (tek dosya, Windows x64)
         run: |
           DENEME=1 SURUM="v26.12.25" COMMIT="abc1234" DEPO="$GITHUB_REPOSITORY" \
@@ -53,14 +118,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  ses:
+  tani:
     needs: windows-derle
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    runs-on: windows-2025
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,50 +137,24 @@ jobs:
           name: yayin-windows
           path: cikti
 
-      - name: Sanal ses kablosu
-        id: kablo
+      - name: Biten sürecin tutamacı açıkken programı silinir mi
         shell: pwsh
-        timeout-minutes: 4
         run: |
-          [Environment]::OSVersion.Version.ToString()
-          foreach ($y in 'HKLM:', 'HKCU:') {
-            $m = "$y\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
-            foreach ($k in $m, "$m\NonPackaged") { New-Item -Force $k | Out-Null; Set-ItemProperty $k Value Allow }
-          }
-          Start-Service AudioEndpointBuilder, audiosrv
-          curl.exe -fsSLo vb.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip
-          (Get-FileHash vb.zip).Hash
-          Expand-Archive vb.zip vb
-          Get-ChildItem vb | Select-Object Name, Length
-          foreach ($k in Get-ChildItem vb/*.cat) {
-            $i = Get-AuthenticodeSignature $k
-            "$($k.Name): $($i.Status) $($i.SignerCertificate.Subject)"
-            if ($i.Status -eq 'Valid') {
-              $d = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine')
-              $d.Open('ReadWrite'); $d.Add($i.SignerCertificate); $d.Close()
-            }
-          }
-          $p = Start-Process -PassThru -FilePath (Resolve-Path vb/VBCABLE_Setup_x64.exe) -ArgumentList '-i', '-h'
-          if (-not $p.WaitForExit(90000)) { 'kurulum bitmedi'; $p.Kill() } else { "kurulum: $($p.ExitCode)" }
-          Start-Sleep 5
-          Restart-Service audiosrv -Force
-          Start-Sleep 3
-          Get-CimInstance Win32_SoundDevice | Format-List Name, Status
-          Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Format-List FriendlyName, Status
+          $d = New-Item -ItemType Directory "$env:RUNNER_TEMP\tani1"
+          Copy-Item cikti\diszort-windows-x64.exe "$d\a.exe"
+          $b = New-Object Diagnostics.ProcessStartInfo "$d\a.exe", '--surum'
+          $b.UseShellExecute = $false
+          $p = [Diagnostics.Process]::Start($b); $p.WaitForExit()
+          try { [IO.File]::Delete("$d\a.exe"); "tutamaç açıkken: silindi (duruyor mu: $(Test-Path "$d\a.exe"))" } catch { "tutamaç açıkken: $($_.Exception.InnerException.Message)" }
+          $p.Close()
+          try { [IO.File]::Delete("$d\a.exe"); "tutamaç kapanınca: silindi (duruyor mu: $(Test-Path "$d\a.exe"))" } catch { "tutamaç kapanınca: $($_.Exception.InnerException.Message)" }
 
-      - name: Ses motoru (yankı, bilgisayarın sesi)
-        if: always()
-        env:
-          SES_ZORUNLU: '1'
-        run: cd cli/ses && ../../cikti/windows-deneme/ses.test.exe -test.v -test.run Windows -test.timeout 3m
-
-      - name: Program konsol penceresinde ve ötekiler
-        if: always()
+      - name: Konsol denemesi, teşhisle
         env:
           CLI_ZORUNLU: '1'
           CLI_IKILI: ${{ github.workspace }}\cikti\diszort-windows-x64.exe
+          TANI_HANDLE: ${{ github.workspace }}\handle\handle64.exe
         run: |
-          HATA=0
-          (cd cli && ../cikti/windows-deneme/cli.test.exe -test.v -test.timeout 5m) || HATA=1
-          (cd cli/ekran && ../../cikti/windows-deneme/ekran.test.exe -test.v -test.timeout 3m) || HATA=1
-          exit $HATA
+          curl -fsSLo handle.zip https://download.sysinternals.com/files/Handle.zip
+          mkdir handle && cd handle && unzip -q ../handle.zip && cd ..
+          cd cli && ../cikti/windows-deneme/cli.test.exe -test.v -test.run TestWindowsKonsolu -test.timeout 5m
