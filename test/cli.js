@@ -11,6 +11,7 @@
 //   - yankı engelleme: hoparlörden mikrofona dönen ses kanala geri gitmez
 //   - ekran paylaşımı (Xvfb varsa): CLI ekranını paylaşır, Chromium görüntüyü çözer
 //   - dosya: Chromium → CLI (indirilenin özeti aynı), CLI → Chromium (resim önizlemesi)
+//   - gruplar: liste, sesli kanaldan başka gruba geçiş ve dönüş
 //   - program: --surum, ayar dosyasıyla adres vermeden açılış
 //
 //   node test/cli.js                       sunucuyu ve CLI'ı depodan derler (sunucu: bkz. ortak.js)
@@ -527,20 +528,19 @@ const tarayiciHatalari = [];
 	await dene('/debug: iki yönde sayılan paketler, kayıp oranı, ping', async () => {
 		// Mikrofonu olmayan makineden ses gitmez: o yönde sayılacak paket yoktur.
 		const yonler = [[ADI, 'taha'], ...(sesVar ? [['taha', ADI]] : [])].map(([a, b]) => new RegExp(`${a} → ${b}: [\\d.]+ \\(%[\\d,]+\\)`));
-		const olculen = await kosul('yönler ölçüldü', async () => {
+		const sayi = (s) => Number(s.replaceAll('.', ''));
+		// Ölçümler birkaç saniyede bir bildirilir: kanala yeni girildiyse ilki yalnızca birkaç paketlidir.
+		const [satir, a, b, kayip, toplam] = await kosul('yönler ölçüldü, paketler sayılıyor', async () => {
 			const bas = cikti.length;
 			cliYaz('/debug');
 			await cliBekle(/^Debug · Sesli Sohbet · \d+:\d\d$/, 5000, bas);
 			await bekle(200);
 			const satirlar = cikti.slice(bas);
 			const ozet = satirlar.map((s) => s.match(/^ {2}(\S+) ↔ (\S+) · kayıp ([\d.]+) \/ ([\d.]+) \(%([\d,]+)\) · ping (\d+) ms$/)).find(Boolean);
-			return ozet && satirlar.some((s) => yonler.every((y) => y.test(s))) && ozet;
+			return ozet && sayi(ozet[4]) > 200 && satirlar.some((s) => yonler.every((y) => y.test(s))) && ozet;
 		}, 15000, 1000);
-		const [satir, a, b, kayip, toplam] = olculen;
 		console.log('    ' + satir);
 		assert.deepEqual([a, b].sort(), ['taha', ADI].sort());
-		const sayi = (s) => Number(s.replaceAll('.', ''));
-		assert.ok(sayi(toplam) > 200, 'paketler sayılmıyor: ' + satir);
 		assert.ok(sayi(kayip) < sayi(toplam) * 0.02, 'aynı makinede kayıp olmamalı: ' + satir);
 	});
 

@@ -310,15 +310,24 @@ func turnAc(t *testing.T) (*turnSunucusu, string) {
 	return s, fmt.Sprintf("127.0.0.1:%d", port)
 }
 
-func turnIstemcisi(t *testing.T, s *turnSunucusu, adres string) *turn.Client {
+func turnIstemcisi(t *testing.T, s *turnSunucusu, ag, adres string) *turn.Client {
 	t.Helper()
 	ice := s.iceSunuculari().(o)["iceServers"].([]any)[1].(o)
-	return turnIstemcisiYap(t, adres, ice["username"].(string), ice["credential"].(string))
+	return turnIstemcisiYap(t, ag, adres, ice["username"].(string), ice["credential"].(string))
 }
 
-func turnIstemcisiYap(t *testing.T, adres, kullanici, sifre string) *turn.Client {
+func turnIstemcisiYap(t *testing.T, ag, adres, kullanici, sifre string) *turn.Client {
 	t.Helper()
-	soket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	var soket net.PacketConn
+	var err error
+	if ag == "tcp" {
+		var c net.Conn
+		if c, err = net.Dial("tcp4", adres); err == nil {
+			soket = turn.NewSTUNConn(c)
+		}
+	} else {
+		soket, err = net.ListenPacket("udp4", "127.0.0.1:0")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,12 +354,18 @@ func alinan(t *testing.T, c net.PacketConn) (string, net.Addr) {
 }
 
 func TestTurnAktarimdanAktarima(t *testing.T) {
+	for _, ag := range []string{"udp", "tcp"} { // tcp: ağı UDP'yi engelleyenler
+		t.Run(ag, func(t *testing.T) { aktarimdanAktarima(t, ag) })
+	}
+}
+
+func aktarimdanAktarima(t *testing.T, ag string) {
 	s, adres := turnAc(t)
-	a, err := turnIstemcisi(t, s, adres).Allocate()
+	a, err := turnIstemcisi(t, s, ag, adres).Allocate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := turnIstemcisi(t, s, adres).Allocate()
+	b, err := turnIstemcisi(t, s, "udp", adres).Allocate()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +411,7 @@ func TestTurnSunucununKendisineUlasamaz(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hizmet.Close()
-	a, err := turnIstemcisi(t, s, adres).Allocate()
+	a, err := turnIstemcisi(t, s, "udp", adres).Allocate()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,20 +434,20 @@ func TestTurnSunucununKendisineUlasamaz(t *testing.T) {
 
 func TestTurnSifresiVeKotasi(t *testing.T) {
 	s, adres := turnAc(t)
-	if _, err := turnIstemcisiYap(t, adres, "9999999999:ab", "yanlis").Allocate(); err == nil {
+	if _, err := turnIstemcisiYap(t, "udp", adres, "9999999999:ab", "yanlis").Allocate(); err == nil {
 		t.Fatal("yanlış şifreyle aktarım alındı")
 	}
 	eski := "1000:ab"
-	if _, err := turnIstemcisiYap(t, adres, eski, s.sifre(eski)).Allocate(); err == nil {
+	if _, err := turnIstemcisiYap(t, "udp", adres, eski, s.sifre(eski)).Allocate(); err == nil {
 		t.Fatal("süresi geçmiş şifreyle aktarım alındı")
 	}
 	s.mu.Lock()
 	s.sayi["9999999999:ab"] = kullaniciAktarimi
 	s.mu.Unlock()
-	if _, err := turnIstemcisiYap(t, adres, "9999999999:ab", s.sifre("9999999999:ab")).Allocate(); err == nil {
+	if _, err := turnIstemcisiYap(t, "udp", adres, "9999999999:ab", s.sifre("9999999999:ab")).Allocate(); err == nil {
 		t.Fatal("kota aşıldı")
 	}
-	if _, err := turnIstemcisiYap(t, adres, "9999999999:cd", s.sifre("9999999999:cd")).Allocate(); err != nil {
+	if _, err := turnIstemcisiYap(t, "udp", adres, "9999999999:cd", s.sifre("9999999999:cd")).Allocate(); err != nil {
 		t.Fatal(err)
 	}
 }
