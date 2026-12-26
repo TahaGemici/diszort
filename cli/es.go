@@ -42,23 +42,22 @@ type Es struct {
 	goruntuIz               *goruntuIzi
 	izlerEklendi            bool
 
-	adaylar       []bekleyenAday
-	olusturma     time.Time
-	sorunBasi     time.Time
-	sonKurtarma   time.Time
-	sonYenile     time.Time
-	bekleniyor    time.Time
-	teklifZamani  time.Time
-	baglandiZaman time.Time
-	kurtarma      int
-	sonTeklif     string
-	redKapali     bool
-	izliyor       bool // o, benim ekranımı izliyor
-	turnYenile    bool
-	sonTip        string // "P2P" | "TURN" | ""
-	rtt           float64
-	durum         webrtc.PeerConnectionState
-	toplam        esToplami // bkz. debug.go
+	adaylar      []bekleyenAday
+	olusturma    time.Time
+	sorunBasi    time.Time
+	sonKurtarma  time.Time
+	sonYenile    time.Time
+	bekleniyor   time.Time
+	teklifZamani time.Time
+	kurtarma     int
+	sonTeklif    string
+	redKapali    bool
+	izliyor      bool // o, benim ekranımı izliyor
+	turnYenile   bool
+	sonTip       string // "P2P" | "TURN" | ""
+	rtt          float64
+	durum        webrtc.PeerConnectionState
+	toplam       esToplami // bkz. debug.go
 
 	mikKaynak, payKaynak *ses.Kaynak
 	remb                 atomic.Uint64 // görüntü için alıcının tahmini (bit/sn)
@@ -299,14 +298,8 @@ func (u *Uygulama) dosyaAPI() *webrtc.API {
 }
 
 func (u *Uygulama) pcAyari() webrtc.Configuration {
-	a := webrtc.Configuration{ICEServers: u.ice, BundlePolicy: webrtc.BundlePolicyMaxBundle, RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire}
-	if u.zorlaTurn() {
-		a.ICETransportPolicy = webrtc.ICETransportPolicyRelay
-	}
-	return a
+	return webrtc.Configuration{ICEServers: u.ice, BundlePolicy: webrtc.BundlePolicyMaxBundle, RTCPMuxPolicy: webrtc.RTCPMuxPolicyRequire}
 }
-
-func (u *Uygulama) zorlaTurn() bool { return getenvBool("DISZORT_ZORLA_TURN") }
 
 // pcKur: eşe yeni bir bağlantı. Teklif eden yeni bir oturum üretir ve kanalları açar; yanıtlayan
 // teklifteki oturumu alır, kanalları teklif kurar.
@@ -842,7 +835,6 @@ func (u *Uygulama) esDurumDegisti(es *Es) {
 	if d == webrtc.PeerConnectionStateConnected {
 		es.sorunBasi = time.Time{}
 		es.kurtarma = 0
-		es.baglandiZaman = time.Now()
 		u.redleriAyarla(es)
 		u.izleGerekiyorsa(es)
 		u.izleriKaydet()

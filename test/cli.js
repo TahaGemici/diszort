@@ -2,7 +2,8 @@
 //
 // CLI kendi süreci olarak çalışır; komutlar stdin'den yazılır, çıktısı okunur (terminal değilken satır
 // satır çalışır). Denenen:
-//   - giriş: grup seçimi, ad; ayar dosyası programın yanında (0600), grubun anahtarı içinde
+//   - giriş: grup seçimi, ad, sunucunun terminalinden kabul; ayar dosyası programın yanında (0600), grubun
+//     anahtarı içinde
 //   - kapıyı çalma: Chromium'daki kişinin isteği CLI'da görünür, /kabul ile içeri alınır
 //   - yazı: iki yönde
 //   - ses: CLI ↔ Chromium iki yönde (CLI hoparlöre gerçekten çalıyor), kayıplara karşı yedek (RED) iki yönde
@@ -411,6 +412,8 @@ const tarayiciHatalari = [];
 			await cliBekle(soru);
 			cliYaz(cevap);
 		}
+		await cliBekle(/Kapıyı çaldın; izin bekleniyor/);
+		await sunucu.yanitla('e', 'taha', 'Arkadaşlar');
 		await cliBekle(/^Girdin: Arkadaşlar · taha/);
 		await cliBekle(/── #genel ──/);
 		const ayar = ayarOku();
@@ -659,6 +662,7 @@ const tarayiciHatalari = [];
 		cliYaz('e');
 		await cliBekle(/^Adın \[taha\]/, 5000, bas);
 		cliYaz('');
+		await sunucu.yanitla('e', 'taha', 'Oyun');
 		await cliBekle(/^Girdin: Oyun · taha · 1 kişi/, 10000, bas);
 		await kosul('Chromium taha\'nın gittiğini gördü', () => sayfa.evaluate(() => document.querySelector('#cevrimici-sayac').textContent === '1' && !esler.has('taha')));
 		cliYaz('yalnızca oyun grubuna');

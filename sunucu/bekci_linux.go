@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -48,6 +49,15 @@ func bekciyeYaz() io.Writer {
 	return os.NewFile(3, "bekci")
 }
 
+// terminalSinyalleri: Ctrl+C ve terminalin kapanması bekçiye de gelir; çocuğu o kapatır. Arka planda (&)
+// terminali okumak programı durdurmasın, hata dönsün (konsol.go).
+func terminalSinyalleri() {
+	signal.Ignore(syscall.SIGTTIN)
+	if cocukMu() {
+		signal.Ignore(syscall.SIGINT, syscall.SIGHUP)
+	}
+}
+
 func ortam(ekle ...string) []string {
 	return append(slices.DeleteFunc(os.Environ(), func(s string) bool {
 		ad, _, _ := strings.Cut(s, "=")
@@ -70,10 +80,9 @@ func cocukBaslat(program, klasor string) (*cocuk, error) {
 	k := exec.Command("/proc/self/exe") // dosya elle değiştirilmiş olsa da bu sürüm
 	k.Args[0] = program
 	k.Env = ortam(ortamCocuk+"=1", "DISZORT_KLASOR="+klasor)
-	k.Stdout, k.Stderr = os.Stdout, os.Stderr
+	k.Stdin, k.Stdout, k.Stderr = os.Stdin, os.Stdout, os.Stderr
 	k.ExtraFiles = []*os.File{yaz}
-	// Terminalin sinyalleri yalnızca bekçiye gelsin; bekçi öldürülürse çocuk da kapansın.
-	k.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+	k.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM} // bekçi öldürülürse çocuk da kapansın
 	if err := k.Start(); err != nil {
 		oku.Close()
 		return nil, err

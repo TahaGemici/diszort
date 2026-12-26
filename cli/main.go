@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/pprof"
 	"strings"
 	"time"
 
@@ -89,16 +88,8 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// Geliştirme: işlemci profili (DISZORT_PROFIL=dosya).
-	if y := os.Getenv("DISZORT_PROFIL"); y != "" {
-		if f, err := os.Create(y); err == nil {
-			pprof.StartCPUProfile(f)
-			defer pprof.StopCPUProfile()
-		}
-	}
 	err := calistir(argv, ayarDosyasi, betik)
 	if errors.Is(err, errYenidenBaslat) {
-		pprof.StopCPUProfile()
 		err = yenidenBaslat()
 	}
 	if err != nil {

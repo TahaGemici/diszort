@@ -60,7 +60,6 @@ type dosyaBagi struct {
 	aktarimlar  map[any]bool
 	kapandi     bool
 	sonKullanim time.Time
-	turn        bool
 }
 
 type gelenAktarim struct {
@@ -98,7 +97,6 @@ type gidenAktarim struct {
 	bag        *dosyaBagi
 	bitti      atomic.Bool
 	uyandir    chan struct{}
-	baslangic  time.Time
 }
 
 type yerelDosya struct {
@@ -177,7 +175,7 @@ func (d *dosyaDurumu) oturumHazir(u *Uygulama, sunulan []string) {
 	}
 }
 
-func (d *dosyaDurumu) sunulanlarGeldi(u *Uygulama, liste []string) {
+func (d *dosyaDurumu) sunulanlarGeldi(liste []string) {
 	d.sunulanlar = map[string]bool{}
 	for _, id := range liste {
 		d.sunulanlar[id] = true
@@ -216,14 +214,12 @@ func (d *dosyaDurumu) birak(u *Uygulama, id string) {
 }
 
 // bilgiEkle: sohbette görülen bir dosya (numara alır: /indir 3).
-func (d *dosyaDurumu) bilgiEkle(b DosyaBilgi, sahip string) *dosyaKaydi {
-	if k := d.bilgiler[b.ID]; k != nil {
-		return k
+func (d *dosyaDurumu) bilgiEkle(b DosyaBilgi, sahip string) {
+	if d.bilgiler[b.ID] != nil {
+		return
 	}
 	d.numaralar = append(d.numaralar, b.ID)
-	k := &dosyaKaydi{DosyaBilgi: b, sahip: sahip, no: len(d.numaralar)}
-	d.bilgiler[b.ID] = k
-	return k
+	d.bilgiler[b.ID] = &dosyaKaydi{DosyaBilgi: b, sahip: sahip, no: len(d.numaralar)}
 }
 
 func (u *Uygulama) dosyaSatiri(id string) string {
@@ -321,7 +317,7 @@ func (u *Uygulama) dosyalariPaylas(yollar []string) {
 			tur = tur[:i]
 		}
 		ileti := map[string]any{"type": "dosya-paylas", "kanal": u.aktifKanal, "id": id, "ad": ad, "boyut": bilgi.Size(), "tur": tur}
-		u.dosyalar.paylasimlarim[id] = &yerelDosya{PaylasilanDosya{ID: id, Yol: yol, Ad: ad, Boyut: bilgi.Size(), Tur: tur, Zaman: time.Now().UnixMilli()}}
+		u.dosyalar.paylasimlarim[id] = &yerelDosya{PaylasilanDosya{ID: id, Yol: yol, Ad: ad, Boyut: bilgi.Size(), Zaman: time.Now().UnixMilli()}}
 		u.dosyalar.yoldaki[id] = ileti
 		u.gonder(ileti)
 		adet++
@@ -565,7 +561,7 @@ func (u *Uygulama) gidenKanal(bag *dosyaBagi, dc *webrtc.DataChannel) {
 					return
 				}
 				bas := min(p.Boyut, max(0, int64(v.Baslangic)))
-				akt := &gidenAktarim{id: p.ID, ad: p.Ad, kisi: bag.ad, yol: p.Yol, boyut: p.Boyut, kanal: dc, bag: bag, uyandir: make(chan struct{}, 1), baslangic: time.Now()}
+				akt := &gidenAktarim{id: p.ID, ad: p.Ad, kisi: bag.ad, yol: p.Yol, boyut: p.Boyut, kanal: dc, bag: bag, uyandir: make(chan struct{}, 1)}
 				akt.gonderilen.Store(bas)
 				akt.onaylanan.Store(bas)
 				suren.Store(akt)
@@ -620,7 +616,7 @@ func (u *Uygulama) gonderimDongusu(akt *gidenAktarim) {
 		default:
 		}
 	})
-	kanalaYaz(dc, map[string]any{"tamam": true, "boyut": akt.boyut, "baslangic": akt.gonderilen.Load()})
+	kanalaYaz(dc, map[string]any{"tamam": true, "boyut": akt.boyut})
 	blok := make([]byte, okumaBoyu)
 	for akt.gonderilen.Load() < akt.boyut {
 		if akt.bitti.Load() || dc.ReadyState() != webrtc.DataChannelStateOpen {

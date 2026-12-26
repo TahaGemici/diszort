@@ -17,4 +17,6 @@ func bekcilik(*ayarlar, error, yenisurum.Calisan) {}
 
 func bekciyeYaz() io.Writer { return nil }
 
+func terminalSinyalleri() {}
+
 func bosAlan(string) *int64 { return nil }

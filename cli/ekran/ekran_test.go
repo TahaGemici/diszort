@@ -45,10 +45,9 @@ func TestEkranYakala(t *testing.T) {
 
 // kesikKaynak: bir süre kare vermeyen yakalama (yavaş ya da takılan masaüstü).
 type kesikKaynak struct {
-	bas       time.Time
-	arada     [2]time.Duration
-	veri      []byte
-	birakilan int
+	bas   time.Time
+	arada [2]time.Duration
+	veri  []byte
 }
 
 func (k *kesikKaynak) kare() ([]byte, int, int, int, bool, error) {
@@ -58,7 +57,7 @@ func (k *kesikKaynak) kare() ([]byte, int, int, int, bool, error) {
 	k.veri[time.Now().UnixNano()%int64(len(k.veri))]++
 	return k.veri, 64 * 4, 64, 64, false, nil
 }
-func (k *kesikKaynak) birak()     { k.birakilan++ }
+func (k *kesikKaynak) birak()     {}
 func (k *kesikKaynak) ad() string { return "deneme" }
 func (k *kesikKaynak) kapat()     {}
 

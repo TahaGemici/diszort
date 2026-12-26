@@ -1,6 +1,6 @@
 // Gerçek tarayıcı denemesi: Playwright + Chromium, sahte mikrofon (konuşmaya benzeyen sentetik ses).
 // Arayüzün kendisiyle (tıklayarak) girer, sesli kanalda gerçek WebRTC bağlantılarını ölçer:
-//   - giriş: grup listesi, yeni gruba ilk giren, kapıyı çalma + kabul; başka gruba geçip dönmek
+//   - giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul; başka gruba geçip dönmek
 //   - üç kişilik mesh: herkes herkesi duyuyor mu (gelen sesin ENERJİSİ artıyor mu, yalnızca bayt değil);
 //     mert ayrı bir tarayıcıda başka bir sesle konuşur
 //   - gönderilen bit hızı (Opus tavanı), kayıplara karşı yedek (RED: mikrofon ve paylaşım kanalında, iki
@@ -171,16 +171,22 @@ async function kisiKapat(k) {
 
 const goruneneKadar = (k, secici, ms = 20000) => k.sayfa.locator(secici).first().waitFor({ state: 'visible', timeout: ms });
 
-// Listeden grubu seçip adını yazar: yeni gruba ilk gelen girer, sonrakiler kabul edilmeyi bekler.
-async function gruptanGir(k, grup) {
+// Listeden grubu seçip adını yazar: kapıyı çalar.
+async function kapiyiCal(k, grup) {
 	await k.sayfa.locator('#gruplar .grup-satir', { hasText: grup }).click();
 	await k.sayfa.fill('#ad', k.ad);
 	await k.sayfa.click('#gir');
 }
 
+// Yeni grubun ilk kişisi: sunucunun terminalinden kabul edilir.
+async function ilkGiren(k, grup) {
+	await kapiyiCal(k, grup);
+	await sunucu.yanitla('e', k.ad, grup);
+}
+
 async function kapidanGir(k, yonetici) {
 	await k.sayfa.goto(sunucu.adres);
-	await gruptanGir(k, 'lise');
+	await kapiyiCal(k, 'lise');
 	const kart = yonetici.sayfa.locator('#istekler .istek', { hasText: k.ad });
 	await kart.waitFor({ timeout: 30000 });
 	await kart.getByRole('button', { name: 'Kabul et' }).click();
@@ -331,9 +337,9 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 	const zeynep = await kisiAc('zeynep');
 	const mert = await kisiAc('mert', { ikinci: true });
 
-	await dene('giriş: grup listesi, yeni gruba ilk giren ve kapıyı çalma (arayüzden)', async () => {
+	await dene('giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul (arayüzden)', async () => {
 		await taha.sayfa.goto(sunucu.adres);
-		await gruptanGir(taha, 'lise');
+		await ilkGiren(taha, 'lise');
 		await goruneneKadar(taha, '#uygulama');
 		assert.equal(await taha.sayfa.textContent('#ben-ad'), 'taha');
 		assert.equal(await taha.sayfa.textContent('#grup-ad'), 'lise');
@@ -399,7 +405,7 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		await mesajYaz(deniz, 'yalnızca lisede');
 		await bekleKosul('mesaj lisede görüldü', async () => /yalnızca lisede/.test(await deniz.sayfa.textContent('#mesajlar')));
 		await deniz.sayfa.click('#grup-degistir');
-		await gruptanGir(deniz, 'aile');
+		await ilkGiren(deniz, 'aile');
 		await bekleKosul('aileye girdi', () => deniz.sayfa.evaluate(() => bagliyim && grup.ad === 'aile'));
 		await bekleKosul('ailede geçmiş geldi ve boş', async () => /Henüz mesaj yok/.test(await deniz.sayfa.textContent('#mesajlar')));
 		assert.equal(await deniz.sayfa.locator('#uye-listesi .uye').count(), 1, 'ailede yalnızca kendisi');
@@ -439,7 +445,7 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		assert.ok((await dipDurumu(taha)).fark <= 2, 'düğme dibe indirmeli');
 	});
 
-	await dene('resim büyüteci: uzun dikey resim tam genişlikte açılır, aşağı kaydırılabilir (eskiden altı kesiliyordu)', async () => {
+	await dene('resim büyüteci: uzun dikey resim tam genişlikte açılır, altına kadar kaydırılabilir', async () => {
 		const a0 = (await dipDurumu(taha)).adet;
 		await zeynep.sayfa.evaluate(async () => {
 			const c = document.createElement('canvas');
@@ -474,7 +480,7 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		await bekleKosul('büyüteç kapandı', () => taha.sayfa.evaluate(() => document.getElementById('buyutec').hidden), 5000);
 	});
 
-	await dene('ses kalitesi: Opus ~96 kbps gönderiliyor (varsayılan tarayıcıda ~30 kbps kalıyordu)', async () => {
+	await dene('ses kalitesi: Opus ~96 kbps gönderiliyor (tarayıcının kendi seçimi ~30 kbps)', async () => {
 		const o = await sesOlc(taha, 'zeynep', 4000);
 		console.log(`     taha → zeynep giden ${o.gidenKbps.toFixed(1)} kbps, zeynep → taha gelen ${o.gelenKbps.toFixed(1)} kbps (${o.tip})`);
 		assert.ok(o.gidenKbps > 70, 'giden bit hızı düşük: ' + o.gidenKbps.toFixed(1));
@@ -634,7 +640,7 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		const kart = (k) =>
 			k.sayfa.evaluate(() => {
 				const e = document.querySelector('#yayinlar .yayin-kart[data-ad="mert"]');
-				return e && { ekransiz: e.classList.contains('ekransiz'), sahneGizli: e.querySelector('.yayin-sahne').hidden, sesGizli: e.querySelector('.yayin-ses').hidden, isik: e.classList.contains('ses-var') };
+				return e && { ekransiz: /ekransız paylaşıyor/.test(e.textContent), sahneGizli: e.querySelector('.yayin-sahne').hidden, sesGizli: e.querySelector('.yayin-ses').hidden, isik: e.classList.contains('ses-var') };
 			});
 		for (const k of [taha, zeynep]) {
 			await bekleKosul(`${k.ad}: mert'in ekransız yayın kartı (görüntüsüz, ses satırlı)`, async () => {
@@ -748,7 +754,7 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		const kart = (k) =>
 			k.sayfa.evaluate(() => {
 				const e = document.querySelector('#yayinlar .yayin-kart[data-ad="zeynep"]');
-				return e && { ekransiz: e.classList.contains('ekransiz'), sesGizli: e.querySelector('.yayin-ses').hidden };
+				return e && { ekransiz: /ekransız paylaşıyor/.test(e.textContent), sesGizli: e.querySelector('.yayin-ses').hidden };
 			});
 		for (const k of [taha, mert]) {
 			await bekleKosul(`${k.ad}: zeynep'in ekransız yayın kartı`, async () => {

@@ -6,9 +6,8 @@ package main
 // İstemci -> sunucu:
 //
 //	{type:'giris', ad, id, anahtar, ses}       anahtar geçerliyse doğrudan girer, yoksa kapıyı çalar
-//	                                           (bekleniyor); yeni gruba ilk gelen doğrudan girer. id:
-//	                                           istemcinin sekmesi. ses: yeniden bağlanırken sürdürülecek
-//	                                           sesli kanal (askıdaki yer korunur)
+//	                                           (bekleniyor). id: istemcinin sekmesi. ses: yeniden
+//	                                           bağlanırken sürdürülecek sesli kanal (askıdaki yer korunur)
 //	{type:'giris-karari', id, kabul}           içerideki biri isteği kabul/red eder (kabulde anahtar üretilir)
 //	{type:'giris-iptal'}                       kapıyı çalan isteğini geri çeker
 //	{type:'at', ad}                            kişiyi beyaz listeden atar (anahtarı iptal, bağlantısı düşer)
@@ -60,11 +59,12 @@ package main
 //	                                           giriş kabul edildi. surum değişirse sayfa kendini yeniler;
 //	                                           turnNesli değişirse TURN yeniden başlamıştır (TURN üzerinden
 //	                                           akan bağlantılar yenilenir)
-//	{type:'bekleniyor', ad, anahtarGecersiz}   kapıyı çaldın, karar bekleniyor
+//	{type:'bekleniyor', anahtarGecersiz}       kapıyı çaldın; içeridekilerin ya da sunucunun terminalindekinin
+//	                                           kararı bekleniyor
 //	{type:'giris-red', message, kod, bekle?}   kod: grup-yok, fren (bekle: ms), anahtar, ad,
-//	                                           ad-kullaniliyor, dolu, kimse-yok, reddedildi, cok-istek,
-//	                                           zaman-asimi, yeni-istek (aynı adla sonradan gelen istek
-//	                                           bunun yerine geçti), kaydedilemedi
+//	                                           ad-kullaniliyor, dolu, reddedildi, cok-istek, zaman-asimi,
+//	                                           yeni-istek (aynı adla sonradan gelen istek bunun yerine
+//	                                           geçti)
 //	{type:'giris-istegi', id, ad, kayitli} / {type:'istek-kapandi', id, kabul, ad}
 //	                                           içeridekilere onay isteği ve sonucu (kayitli: ad zaten
 //	                                           beyaz listede)

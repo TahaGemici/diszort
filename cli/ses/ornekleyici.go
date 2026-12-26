@@ -68,7 +68,6 @@ type Ornekleyici struct {
 	kayma                int
 	kaymaBoyu, kaymaAdim int
 	kaymaBasi            float64
-	KaymaSayisi          int
 }
 
 func YeniOrnekleyici(kanal int) *Ornekleyici {
@@ -121,16 +120,6 @@ func (o *Ornekleyici) sikistir() {
 	o.kaymaBasi -= float64(at)
 }
 
-// At: en eski bekleyen girişten cerceve kadarını at (gecikme birikmesin).
-func (o *Ornekleyici) At(cerceve int) {
-	c := math.Floor(math.Min(float64(cerceve), o.Bekleyen()))
-	if c <= 0 {
-		return
-	}
-	o.konum += c
-	o.kaymaBasi += c
-}
-
 // Uret: hedef'e en çok enCok çerçeve üret; oran: çıkış örneği başına tüketilmek istenen giriş.
 func (o *Ornekleyici) Uret(hedef []float32, enCok int, oran float64) int {
 	k := o.kanal
@@ -151,7 +140,6 @@ func (o *Ornekleyici) Uret(hedef []float32, enCok int, oran float64) int {
 			}
 			o.kaymaAdim = 0
 			o.kaymaBasi = o.konum
-			o.KaymaSayisi++
 		}
 		if o.kayma == 0 {
 			i := int(o.konum)

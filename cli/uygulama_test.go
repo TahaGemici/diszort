@@ -457,9 +457,8 @@ func TestKaydirmaYeriKorunur(t *testing.T) {
 		s := e.olustur()
 		return renksiz(strings.Join(s[1:len(s)-2], "\n"))
 	}
+	gelsin(t, u, yenidenHazir) // kenar çubuğu (kanallar, kişiler) değişir
 	once := govde()
-	gelsin(t, u, yenidenHazir)
-	once = govde() // kenar çubuğu (kanallar, kişiler) değişti
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(31, 80))
 	if sonra := govde(); sonra != once {
 		t.Fatalf("görünen yer kaydı:\n%s\n---\n%s", once, sonra)
@@ -913,7 +912,7 @@ func TestGirmedenOlenBaglanti(t *testing.T) {
 
 	// Kapıda beklerken: istek düşmüştür, ad yeniden sorulur.
 	s.bekle(t, u, "giris")
-	s.yolla(t, 1, `{"type":"bekleniyor","ad":"taha"}`)
+	s.yolla(t, 1, `{"type":"bekleniyor","anahtarGecersiz":false}`)
 	donene(t, u, "kapıda", func() bool { return u.bekleyenIstek })
 	u.sonSunucu = time.Now().Add(-26 * time.Second)
 	u.canlilikDenetle()
@@ -986,7 +985,7 @@ func TestBaglanirkenAyrilan(t *testing.T) {
 	}
 }
 
-// Okunmamış mesajı olan kanal silinince sayısı da gider (sekme başlığındaki toplamda kalıyordu).
+// Okunmamış mesajı olan kanal silinince sayısı da gider (sekme başlığındaki toplamda kalmasın).
 func TestSilinenKanalinOkunmamislari(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)

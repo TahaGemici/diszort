@@ -25,7 +25,6 @@ import (
 
 type YayinBilgi struct {
 	Goruntu bool `json:"goruntu"`
-	Ses     bool `json:"ses"`
 }
 
 type SesKisi struct {
@@ -44,17 +43,14 @@ type Kanal struct {
 }
 
 type Kim struct {
-	Ad     string  `json:"ad"`
-	Sessiz bool    `json:"sessiz"`
-	Sagir  bool    `json:"sagir"`
-	Ses    *string `json:"ses"`
+	Ad  string  `json:"ad"`
+	Ses *string `json:"ses"`
 }
 
 type DosyaBilgi struct {
 	ID    string `json:"id"`
 	Ad    string `json:"ad"`
 	Boyut int64  `json:"boyut"`
-	Tur   string `json:"tur"`
 }
 
 type Mesaj struct {
@@ -126,10 +122,7 @@ type Gelen struct {
 
 // ---------------------------------------------------------------- uygulama
 
-type istek struct {
-	id, ad  string
-	kayitli bool
-}
+type istek struct{ id, ad string }
 
 // gecmisIstek: yanıtı beklenen geçmiş isteği (kanal "" = yok). sinir: yeniden bağlanınca, kopmadan
 // önce görülen en yeni mesaj.
@@ -1134,7 +1127,7 @@ func (u *Uygulama) istekEkle(id, ad string, kayitli bool) {
 			return
 		}
 	}
-	u.istekler = append(u.istekler, istek{id: id, ad: ad, kayitli: kayitli})
+	u.istekler = append(u.istekler, istek{id, ad})
 	satir := u.ui.Sari("! ") + u.ui.Ad(ad) + u.ui.Sari(" girmek istiyor") + u.ui.Soluk(" · /kabul "+ad+" · /reddet "+ad)
 	if kayitli {
 		satir += "\n  " + u.ui.Kirmizi("Bu ad beyaz listede kayıtlı. Kabul edersen eski cihazının anahtarı iptal olur; gerçekten o mu, emin ol.")
@@ -1168,14 +1161,14 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 		if m.AnahtarGecersiz {
 			u.durum("Anahtar geçersiz; izin bekleniyor… (vazgeçmek için /iptal)", false)
 		} else {
-			u.durum("İçeridekilere soruldu; izin bekleniyor… (vazgeçmek için /iptal)", false)
+			u.durum("Kapıyı çaldın; izin bekleniyor… (vazgeçmek için /iptal)", false)
 		}
 		u.istemGuncelle()
 	case "giris-red":
 		u.girisReddi(m)
 	case "oturum-devralindi":
 		u.durduruldu = true
-		u.oturumuBitir(firstNonEmpty(m.Message, "Bu hesapla başka bir yerde girildi.") + " Burada sürdürmek için /bağlan.")
+		u.oturumuBitir(m.Message + " Burada sürdürmek için /bağlan.")
 	case "atildi":
 		u.durduruldu = true
 		u.grupAyari().Anahtar = ""
@@ -1232,7 +1225,7 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 	case "izle":
 		u.izleGeldi(m.From, m.Izle)
 	case "dosya-durum":
-		u.dosyalar.sunulanlarGeldi(u, m.Sunulan)
+		u.dosyalar.sunulanlarGeldi(m.Sunulan)
 	case "dosya-sun":
 		u.dosyalar.sunduklarimOnaylandi(u, m.Idler, m.Red)
 	case "dosya-sinyal":
@@ -1343,7 +1336,6 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 }
 
 func (u *Uygulama) girisReddi(m Gelen) {
-	metin := firstNonEmpty(m.Message, "Giriş reddedildi.")
 	u.bagli = false
 	if u.ws != nil {
 		u.ws.kapat()
@@ -1352,11 +1344,7 @@ func (u *Uygulama) girisReddi(m Gelen) {
 	if m.Kod == "fren" {
 		u.frenDenemesi++
 		if u.frenDenemesi <= 30 {
-			bekle := m.Bekle
-			if bekle <= 0 {
-				bekle = 10000
-			}
-			u.yenidenBaglanmayiPlanla(time.Duration(bekle+150+rand.Float64()*1200) * time.Millisecond)
+			u.yenidenBaglanmayiPlanla(time.Duration(m.Bekle+150+rand.Float64()*1200) * time.Millisecond)
 			return
 		}
 	}
@@ -1364,15 +1352,15 @@ func (u *Uygulama) girisReddi(m Gelen) {
 	u.bekleyenIstek = false
 	switch {
 	case m.Kod == "grup-yok":
-		u.grupSor(metin)
+		u.grupSor(m.Message)
 	case u.oturumVardi:
-		u.oturumuBitir(metin + " (yeniden denemek: /bağlan · başka grup: /gruplar)")
+		u.oturumuBitir(m.Message + " (yeniden denemek: /bağlan · başka grup: /gruplar)")
 	default:
 		if m.Kod == "anahtar" {
 			u.grupAyari().Anahtar = ""
 			u.ayarKaydet()
 		}
-		u.adSor(metin)
+		u.adSor(m.Message)
 	}
 }
 

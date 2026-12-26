@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -39,10 +40,15 @@ func denemeSunucusu(t *testing.T) (*sunucu, *grup) {
 	return nil, nil
 }
 
-// kisiEkle: ağsız bağlantı; giden iletiler kuyrukta birikir.
-func kisiEkle(g *grup, ad string) *baglanti {
+// baglantiEkle: ağsız bağlantı; giden iletiler kuyrukta birikir.
+func baglantiEkle(g *grup) *baglanti {
 	b := &baglanti{g: g, uyan: make(chan struct{}, 1), bitti: make(chan struct{}), acilis: time.Now(), sayaclar: map[string]*sayac{}}
 	g.baglantilar[b] = true
+	return b
+}
+
+func kisiEkle(g *grup, ad string) *baglanti {
+	b := baglantiEkle(g)
 	g.uyeYap(b, ad, "eklendi")
 	return b
 }
@@ -93,6 +99,89 @@ func iletiTurleri(iletiler []ileti) (liste []string) {
 		liste = append(liste, m.metin("type"))
 	}
 	return
+}
+
+// Terminale yazılan yanıt sorulan kişiye gider; kimin için olduğu belli değilse kimse kabul edilmez.
+func TestKonsol(t *testing.T) {
+	s, g := denemeSunucusu(t)
+	var gunluk strings.Builder
+	log.SetOutput(&gunluk)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	yazildi := func(beklenen string) {
+		t.Helper()
+		if !strings.Contains(gunluk.String(), beklenen) {
+			t.Fatalf("%q bekleniyordu:\n%s", beklenen, gunluk.String())
+		}
+		gunluk.Reset()
+	}
+	cal := func(ad string) *baglanti {
+		b := baglantiEkle(g)
+		b.ip = ad
+		b.isle(gonderilen(o{"type": "giris", "ad": ad}))
+		if b.istek == nil {
+			t.Fatalf("%s kapıda değil: %s", ad, jsonYaz(gidenler(b)))
+		}
+		return b
+	}
+	okundu := func(b *baglanti) { b.istek.zaman = b.istek.zaman.Add(-konsolOkuma) }
+
+	cal("terminalsiz").isle(gonderilen(o{"type": "giris-iptal"}))
+	yazildi("terminalsiz girmek istiyor. Soracak kimse yok")
+	s.konsol = true
+
+	taha := cal("taha")
+	yazildi("[deneme] taha girmek istiyor. Kabul edilsin mi? (e/h)")
+	s.konsolSatiri("e") // soru daha yeni çıktı: okunmuş olamaz
+	yazildi("e2 / h2  [deneme] taha")
+	okundu(taha)
+	for _, satir := range []string{"", "help", "exit", "e taha", "e1", "e22"} {
+		s.konsolSatiri(satir)
+	}
+	if len(g.uyeler) != 0 || taha.istek == nil {
+		t.Fatal("yanıt olmayan satır karar sayıldı", g.uyeler)
+	}
+	gunluk.Reset()
+	s.konsolSatiri(" Evet ")
+	yazildi("[deneme] taha kabul edildi (terminalden)")
+	if taha.ad != "taha" || !g.uye("taha") {
+		t.Fatal("kabul edilen içeride değil")
+	}
+
+	// İki kişi bekliyor: yanıta numara gerekir.
+	ayse := cal("ayşe")
+	yazildi("ayşe girmek istiyor. Kabul edilsin mi? (e/h)")
+	ali := cal("ali")
+	yazildi("ali girmek istiyor. Kabul edilsin mi? (e4/h4)")
+	okundu(ayse)
+	okundu(ali)
+	s.konsolSatiri("e")
+	yazildi("e3 / h3  [deneme] ayşe")
+	// Yalın soru gidenindi; kalan numarasıyla sorulmuştu.
+	g.baglantiKoptu(ayse)
+	yazildi("ayşe girmekten vazgeçti")
+	s.konsolSatiri("e")
+	yazildi("e4 / h4  [deneme] ali")
+	s.konsolSatiri("H 4")
+	yazildi("ali reddedildi (terminalden)")
+	s.konsolSatiri("e4")
+	yazildi("Kapıda bekleyen yok")
+	if slices.Contains(g.uyeler, "ayşe") || slices.Contains(g.uyeler, "ali") {
+		t.Fatal(g.uyeler)
+	}
+
+	// Beyaz listedeki bir adla gelen ayrıca söylenir. Dolu listeye yeni kişi alınmaz.
+	g.kisiLimiti = 1
+	g.baglantiKoptu(taha)
+	gunluk.Reset()
+	okundu(cal("taha"))
+	yazildi("Bu ad beyaz listede kayıtlı")
+	s.konsolSatiri("e")
+	yazildi("taha kabul edildi (terminalden) (eski anahtarı iptal)")
+	g.kisiLimiti = 2
+	okundu(cal("veli"))
+	g.kisiLimiti = 1
+	s.konsolSatiri("e")
+	yazildi("veli: Beyaz liste dolu (1/1)")
 }
 
 func TestEskiMesajlarSaatteBirSilinir(t *testing.T) {

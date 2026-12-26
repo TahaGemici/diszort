@@ -7,8 +7,9 @@
 // test/sunucu.js.
 //
 //   node test/dene.js                     sunucuyu kendisi derleyip geçici bir klasörde açar
-//   node test/dene.js https://adres       çalışan bir sunucu; GRUP=<adı> (yoksa ilk grup) ve, grup yeni değilse,
-//                                         üyelerinden birinin ANAHTAR'ı ile. Gruba birkaç "(deneme)" mesajı bırakır.
+//   node test/dene.js https://adres       çalışan bir sunucu; GRUP=<adı> (yoksa ilk grup) ve üyelerinden birinin
+//                                         ANAHTAR'ı ile (yoksa sunucunun terminalinden kabul edilmesi beklenir).
+//                                         Gruba birkaç "(deneme)" mesajı bırakır.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -17,6 +18,7 @@ const dgram = require('node:dgram');
 const { sunucuAc, istemci: baglan, MAKINE_IP } = require('./ortak');
 
 let ADRES = (process.argv[2] || '').replace(/\/$/, '');
+let sunucu = null; // kendi açtığı
 const YAZI_KANAL = process.env.YAZI_KANAL || 'genel';
 const SES_KANAL = process.env.SES_KANAL || 'sesli-sohbet';
 let grup; // {id, ad}
@@ -71,8 +73,13 @@ async function girisGonder(ws, mesaj) {
 async function yoneticiGir() {
 	const ws = await istemci();
 	await girisGonder(ws, { type: 'giris', ad: 'taha', id: 'adm', anahtar: anahtari });
-	ws.hazir = await ws.bekle((m) => ['hazir', 'giris-red', 'bekleniyor'].includes(m.type));
-	if (ws.hazir.type !== 'hazir') throw new Error('doğrudan girilemedi (ANAHTAR gerekli): ' + JSON.stringify(ws.hazir));
+	const ilk = await ws.bekle((m) => ['hazir', 'giris-red', 'bekleniyor'].includes(m.type));
+	if (ilk.type === 'giris-red') throw new Error('girilemedi: ' + ilk.message);
+	if (ilk.type === 'bekleniyor') {
+		if (sunucu) await sunucu.yanitla('e', 'taha');
+		else console.log('     "taha" kapıda: sunucunun terminalinden kabul et');
+	}
+	ws.hazir = ilk.type === 'hazir' ? ilk : await ws.bekle('hazir', 120000);
 	anahtari = ws.anahtar = ws.hazir.anahtar;
 	return ws;
 }
@@ -236,8 +243,8 @@ async function turnAl(port, kullanici, sifre) {
 	const kimlik = 'deneme-' + crypto.randomBytes(4).toString('hex');
 	if (!ADRES) {
 		// DIS_IP: aktarım adresi de denetlensin. Beyaz liste küçük: dolu deneme kısa sürsün.
-		const s = await sunucuAc('dene', { ortam: { GIRIS_ARALIK_MS: 100, SES_ASKI_MS: 2000, MAX_KISI: 4 } }).acildi();
-		ADRES = s.adres;
+		sunucu = await sunucuAc('dene', { ortam: { GIRIS_ARALIK_MS: 100, SES_ASKI_MS: 2000, MAX_KISI: 4 } }).acildi();
+		ADRES = sunucu.adres;
 		process.env.DIS_IP = MAKINE_IP;
 	}
 
@@ -251,7 +258,7 @@ async function turnAl(port, kullanici, sifre) {
 		await ws.kapandi;
 	});
 
-	await dene('yeni gruba ilk gelen doğrudan (ANAHTAR verildiyse onunla) girer', async () => {
+	await dene('ilk kişi terminalden kabul edilir (ANAHTAR verildiyse onunla girer)', async () => {
 		yonetici = await yoneticiGir();
 		assert.deepEqual(yonetici.hazir.grup, { id: grup.id, ad: grup.ad });
 		// TURN şifresi yalnızca oturum açana: 'hazir' içinde gelir.
@@ -388,7 +395,7 @@ async function turnAl(port, kullanici, sifre) {
 		const bos = await kapiCal('\u200b\u2060 \u3164', 'g2');
 		assert.equal(bos.bekleniyor.kod, 'ad', 'yalnızca görünmez karakterden oluşan ad boş sayılır');
 		bos.close();
-		// 32. karakter boşluğa denk gelirse sonda kalmaz (eskiden kalıyordu ve o kişi atılamıyordu).
+		// 32. karakter boşluğa denk gelirse sonda kalmaz (sunucu adı kırparak arar: kalsa o kişi atılamazdı).
 		const uzun = ('u' + kimlik).padEnd(31, 'z');
 		const a = await kapiCal(uzun + '  \u202e son', 'g3');
 		const ia = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad.startsWith('u' + kimlik));
@@ -403,8 +410,7 @@ async function turnAl(port, kullanici, sifre) {
 		e.close();
 	});
 
-	await dene('beyaz liste: içeride kimse yokken kapı çalınamaz', async () => {
-		// Yönetici dışındaki herkesi at, sonra yöneticiyi de kapat → kimse kalmadığında red.
+	await dene('beyaz liste: içeride kimse yokken kapıyı çalan bekler, sonradan girene sorulur', async () => {
 		await kisileriTemizle();
 		yonetici.close();
 		// Sunucunun bağlantıyı kapatmasını bekle (çevrimiçi 0 olana kadar).
@@ -413,16 +419,15 @@ async function turnAl(port, kullanici, sifre) {
 			if (!s.cevrimici) break;
 			await new Promise((r) => setTimeout(r, 50));
 		}
-		try {
-			const ws = await istemci();
-			await girisGonder(ws, { type: 'giris', ad: 'gec-kalan-' + kimlik, id: 'g1' });
-			const red = await ws.bekle('giris-red');
-			assert.match(red.message, /kimse yok/);
-			assert.equal(red.kod, 'kimse-yok');
-			ws.close();
-		} finally {
-			yonetici = await yoneticiGir(); // geri al
-		}
+		const ad = 'erkenci-' + kimlik;
+		const ws = await kapiCal(ad, 'g1');
+		assert.equal(ws.bekleniyor.type, 'bekleniyor');
+		yonetici = await yoneticiGir();
+		const istek = await yonetici.bekle((m) => m.type === 'giris-istegi' && m.ad === ad);
+		yonetici.yolla({ type: 'giris-karari', id: istek.id, kabul: true });
+		await ws.bekle('hazir');
+		onaylananlar.add(ad);
+		ws.close();
 	});
 
 	await dene('beyaz liste: atılan kişinin anahtarı iptal edilir', async () => {
@@ -849,8 +854,8 @@ async function turnAl(port, kullanici, sifre) {
 		b.close();
 		const a2 = await gir('can-' + kimlik, 's1', a.anahtar); // aynı sekme + anahtar → doğrudan giriş
 		assert.equal(a2.hazir.ad, 'can-' + kimlik);
-		// Aynı anahtar BAŞKA sekmeden: son giren kazanır, eskisine haber verilir (eskiden "başka
-		// cihazdan bağlı" diye reddediliyordu; ağ değişince kopan bağlantı bir dakika kilitliyordu).
+		// Aynı anahtar BAŞKA sekmeden: son giren kazanır, eskisine haber verilir (reddedilseydi, ağ
+		// değişince kopan bağlantı kişiyi bir dakika dışarıda bırakırdı).
 		const a3 = await gir('can-' + kimlik, 's3', a.anahtar);
 		assert.equal(a3.hazir.ad, 'can-' + kimlik);
 		const devir = await a2.bekle('oturum-devralindi');
@@ -961,10 +966,6 @@ async function turnAl(port, kullanici, sifre) {
 
 	// Tampondaki eski 'kanallar' mesajları (ör. kanal eklenmeden önceki yayın) yanlışlıkla eşleşmesin:
 	// önce tampon boşaltılır, sonra yalnızca yeni gelen yayın beklenir.
-	const kanalBekle = (ws, kosul) => {
-		ws.topla();
-		return ws.bekle((m) => m.type === 'kanallar' && kosul(m.kanallar));
-	};
 	const kanalIslem = (ws, ileti, kosul) => {
 		ws.topla();
 		ws.yolla(ileti);

@@ -393,9 +393,8 @@ button:disabled { cursor: not-allowed; }
 .mini-avatar { width: 22px; height: 22px; font-size: 10px; }
 .orta-avatar { width: 44px; height: 44px; font-size: 17px; }
 /* Konuşan kişinin avatarı yeşil halkayla yanar. Halka ayrı bir katman: avatarın kutusundan tam
-   piksel uzakta (2 px boşluk + 2 px halka) çizilir, her ekranda ve tarayıcıda tam ortalı kalır;
-   aradaki boşluk şeffaftır. Eskiden kesirli (3,5 px) gölgeydi ve kesirli konumlarda bazı ekranlarda
-   bir yana kayık görünüyordu. */
+   piksel uzakta (2 px boşluk + 2 px halka) çizilir, her ekranda ve tarayıcıda tam ortalı kalır (kesirli
+   bir gölge bazı ekranlarda bir yana kayık görünür); aradaki boşluk şeffaftır. */
 .ses-uyesi .avatar::after, .ses-kisi .avatar::after, .ben-kart .avatar::after {
 	content: "";
 	position: absolute;
@@ -1262,8 +1261,8 @@ audio.onizleme { width: min(400px, 100%); }
 	padding: 16px;
 	cursor: zoom-out;
 }
-/* margin:auto küçük resmi ortalar ama büyüğü kesmez (eskiden place-items:center taşan resmin
-   altını görünmez ve kaydırılamaz yapıyordu). */
+/* margin:auto küçük resmi ortalar ama büyüğü kesmez (place-items:center taşan resmin altını görünmez
+   ve kaydırılamaz yapar). */
 .buyutec img {
 	display: block;
 	flex: none;

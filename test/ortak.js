@@ -52,14 +52,15 @@ const MAKINE_IP = Object.values(os.networkInterfaces()).flat().find((a) => a.fam
 let siradakiPort = 20000 + (process.pid % 200) * 60;
 
 // ad: geçici klasördeki yeri (aynı adla açılan sunucu öncekinin verisiyle açılır). bekci: gerçek kullanımdaki
-// gibi, başında bekçiyle. ortam: ayarlar (PORT gibi, öneksiz).
-function sunucuAc(ad, { gruplar = ['deneme'], ortam = {}, bekci = false, program = sunucuProgrami(), port = (siradakiPort += 2) } = {}) {
+// gibi, başında bekçiyle. ortam: ayarlar (PORT gibi, öneksiz). terminal: false ise yanıt yazılamaz (nohup, cron).
+function sunucuAc(ad, { gruplar = ['deneme'], ortam = {}, bekci = false, terminal = true, program = sunucuProgrami(), arg = [], port = (siradakiPort += 2) } = {}) {
 	const klasor = path.join(GECICI, ad);
 	for (const g of gruplar) fs.mkdirSync(path.join(klasor, 'gruplar', g), { recursive: true });
 	const ayar = { HOST: '127.0.0.1', PORT: port, TURN_PORT: port + 1, DIS_IP: MAKINE_IP, GIRIS_ARALIK_MS: 0, TANI: 0, KLASOR: klasor, BEKCI: bekci ? 1 : 0, ...ortam };
 	const cevre = { ...process.env, ...Object.fromEntries(Object.entries(ayar).map(([a, d]) => ['DISZORT_' + a, String(d)])) };
 	const s = { port, klasor, adres: `http://127.0.0.1:${port}`, gunluk: '', gruplar: path.join(klasor, 'gruplar') };
-	s.surec = spawn(program, [], { env: cevre, stdio: ['ignore', 'pipe', 'pipe'] });
+	s.surec = spawn(program, arg, { env: cevre, stdio: [terminal ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+	s.surec.stdin?.on('error', () => {}); // kapanan sunucuya yazılan
 	surecler.add(s.surec);
 	for (const akis of [s.surec.stdout, s.surec.stderr]) {
 		akis.setEncoding('utf8');
@@ -98,8 +99,25 @@ function sunucuAc(ad, { gruplar = ['deneme'], ortam = {}, bekci = false, program
 		}
 		return b;
 	};
-	// Yeni gruba ilk gelen: kapı çalmadan girer (anahtarı: baglanti.giris.anahtar).
-	s.ilkKisi = (kisi = 'taha', grupAdi) => s.baglan({ ad: kisi }, grupAdi);
+	// Kapıyı çalana sunucunun terminalinden yanıt verir (e: kabul, h: ret). Numarası, anlaşılmayan bir satır
+	// yazılınca çıkan listededir.
+	s.yanitla = async (yanit, kisi, grupAdi = gruplar[0]) => {
+		const no = await kosul(() => `${kisi} kapıda\n${s.gunluk}`, async () => {
+			const bas = s.gunluk.length;
+			s.surec.stdin.write('?\n');
+			await kosul('kapıdakiler yazıldı', () => /Kapıda bekleyen.*\n/.test(s.gunluk.slice(bas)));
+			await bekle(20);
+			return s.gunluk.slice(bas).split('\n').find((x) => x.endsWith(` [${grupAdi}] ${kisi}`))?.match(/ e(\d+) /)[1];
+		});
+		s.surec.stdin.write(yanit + no + '\n');
+	};
+	// Yeni grubun ilk kişisi: içeride kimse olmadığı için terminalden kabul edilir (anahtarı: baglanti.giris.anahtar).
+	s.ilkKisi = async (kisi = 'taha', grupAdi) => {
+		const b = await s.baglan({ ad: kisi }, grupAdi);
+		await s.yanitla('e', kisi, grupAdi);
+		b.giris = await b.bekle('hazir');
+		return b;
+	};
 	return s;
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -37,6 +36,8 @@ type sunucu struct {
 	// tek başına işlenir. Kilit tutulurken ağ beklenmez (baglanti.yaz).
 	kilit     sync.Mutex
 	gruplar   map[string]*grup // kimlik → grup
+	konsol    bool             // terminalden yanıt yazılabiliyor (konsol.go)
+	istekNo   int              // kapıyı son çalanın numarası
 	kapaniyor bool
 
 	birKezler struct {
@@ -224,7 +225,7 @@ func nabizYokla(g *grup) {
 
 // calistir: sunucu; kapanana kadar dönmez.
 func calistir(a *ayarlar) error {
-	s := &sunucu{a: a, gruplar: map[string]*grup{}, dosyalar: webDosyalari(), grupKlasoru: cmp.Or(os.Getenv("DISZORT_GRUPLAR"), filepath.Join(a.klasor, "gruplar"))}
+	s := &sunucu{a: a, gruplar: map[string]*grup{}, dosyalar: webDosyalari(), grupKlasoru: filepath.Join(a.klasor, "gruplar")}
 	s.birKezler.son = map[string]string{}
 	s.taniGunlugu = log.New(&sinirliDosya{yol: filepath.Join(a.klasor, "tani.log")}, "", log.LstdFlags)
 	if _, err := os.Stat(s.grupKlasoru); errors.Is(err, fs.ErrNotExist) {
@@ -241,10 +242,13 @@ func calistir(a *ayarlar) error {
 		return fmt.Errorf("STUN/TURN açılamadı: %w (başka bir Diszort ya da coturn çalışıyor olabilir)", err)
 	}
 	s.turn.disIPHazirla(a.disIP)
+	terminalSinyalleri()
 	if f := bekciyeYaz(); f != nil {
 		s.bekci = f
 	}
 
+	s.konsol = true
+	go s.konsoluOku()
 	s.klasoreBak()
 	h := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 	go h.Serve(dinleyici)
@@ -279,10 +283,12 @@ func calistir(a *ayarlar) error {
 }
 
 func kapanmaSinyalleri(c chan os.Signal) {
-	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
-	// nohup ile başlatıldıysa terminalin kapanması yok sayılmaya devam etsin.
-	if !signal.Ignored(syscall.SIGHUP) {
-		signal.Notify(c, syscall.SIGHUP)
+	signal.Notify(c, syscall.SIGTERM)
+	// Ctrl+C ve terminalin kapanması, yok sayılacaksa (nohup; bekçinin çocuğu) öyle kalsın.
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signal.Notify(c, s)
+		}
 	}
 }
 

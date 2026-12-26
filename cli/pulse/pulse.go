@@ -53,16 +53,13 @@ const (
 	kCalmaListesi  = 30
 	kAbone         = 35
 	kIstek         = 61
-	kTasma         = 62
 	kBosalma       = 63
 	kCalmaOldu     = 64
 	kKayitOldu     = 65
 	kAboneOlayi    = 66
-	kCalmaAskida   = 76
 	kKayitAskida   = 77
 	kCalmaTasindi  = 78
 	kKayitTasindi  = 79
-	kBasladi       = 86
 
 	bicimFloat32 = 5
 )
@@ -80,7 +77,6 @@ const (
 // Olay tesisleri.
 const (
 	TesisCikis      = 0
-	TesisGiris      = 1
 	TesisCalmaAkisi = 2
 	TesisSunucu     = 7
 )
@@ -237,35 +233,6 @@ func (r *okur) metin() string {
 	r.i += son + 1
 	return s
 }
-func (r *okur) mantik() bool {
-	if r.h != nil || r.i >= len(r.b) {
-		r.hata("yarım")
-		return false
-	}
-	t := r.b[r.i]
-	r.i++
-	if t != '1' && t != '0' {
-		r.hata("mantık değil")
-	}
-	return t == '1'
-}
-func (r *okur) usec() uint64 {
-	if !r.bekle('U') || !r.yeter(8) {
-		return 0
-	}
-	v := binary.BigEndian.Uint64(r.b[r.i:])
-	r.i += 8
-	return v
-}
-func (r *okur) ornekBicimi() (kanal uint8, hiz uint32) {
-	if !r.bekle('a') || !r.yeter(6) {
-		return
-	}
-	kanal = r.b[r.i+1]
-	hiz = binary.BigEndian.Uint32(r.b[r.i+2:])
-	r.i += 6
-	return
-}
 func (r *okur) ozellikler() map[string]string {
 	o := map[string]string{}
 	if !r.bekle('P') {
@@ -408,9 +375,8 @@ type bekleyenKomut struct {
 
 // Olay: abonelik olayı (aygıt/akış eklendi, değişti, silindi).
 type Olay struct {
-	Tesis  int    // TesisCikis, TesisGiris, TesisCalmaAkisi, TesisSunucu...
-	Tur    string // "yeni", "degisti", "silindi"
-	Indeks uint32
+	Tesis int    // TesisCikis, TesisCalmaAkisi, TesisSunucu...
+	Tur   string // "yeni", "degisti", "silindi"
 }
 
 // Baglanti: ses sunucusuyla bir bağlantı. Komutlar her goroutine'den güvenle çağrılır.
@@ -423,9 +389,7 @@ type Baglanti struct {
 	calmalar    map[uint32]*Calma
 	kayitlar    map[uint32]*Kayit
 	esleme      uint32
-	surum       uint32
 	IstemciNo   uint32
-	Yol         string
 	kapali      atomic.Bool
 	kapandi     chan struct{}
 	kimlikGitti bool
@@ -448,13 +412,12 @@ func Baglan(ad string) (*Baglanti, error) {
 			son = err
 			continue
 		}
-		b := &Baglanti{soket: s, bekleyen: map[uint32]bekleyenKomut{}, calmalar: map[uint32]*Calma{}, kayitlar: map[uint32]*Kayit{}, esleme: 1, surum: surum, kapandi: make(chan struct{}), Yol: yol}
+		b := &Baglanti{soket: s, bekleyen: map[uint32]bekleyenKomut{}, calmalar: map[uint32]*Calma{}, kayitlar: map[uint32]*Kayit{}, esleme: 1, kapandi: make(chan struct{})}
 		go b.okumaDongusu()
 		r, err := b.komut(kKimlik, func(w *yazar) { w.u32(surum).bayt(kimlikAnahtari()) })
 		if err == nil {
-			b.surum = min(uint32(surum), r.u32()&0xffff)
-			if b.surum < 13 {
-				err = fmt.Errorf("ses sunucusu çok eski (protokol %d)", b.surum)
+			if v := r.u32() & 0xffff; v < surum {
+				err = fmt.Errorf("ses sunucusu çok eski (protokol %d)", v)
 			}
 		}
 		if err == nil {
@@ -626,10 +589,9 @@ func (b *Baglanti) komutGeldi(r *okur) {
 		return
 	case kAboneOlayi:
 		olay := r.u32()
-		indeks := r.u32()
 		tur := []string{"yeni", "degisti", "silindi", ""}[(olay&0x30)>>4]
 		if b.OlayGeldi != nil && r.h == nil {
-			b.OlayGeldi(Olay{Tesis: int(olay & 0x0f), Tur: tur, Indeks: indeks})
+			b.OlayGeldi(Olay{Tesis: int(olay & 0x0f), Tur: tur})
 		}
 		return
 	}
@@ -685,65 +647,40 @@ func (b *Baglanti) komutGeldi(r *okur) {
 
 // ---------------------------------------------------------------- bilgi
 
-// SunucuBilgisi: sunucunun adı ve varsayılan aygıtlar.
-type SunucuBilgisi struct {
-	Ad, Surum                        string
-	Hiz                              uint32
-	VarsayilanCikis, VarsayilanGiris string
-}
+// SunucuBilgisi: varsayılan aygıtlar.
+type SunucuBilgisi struct{ VarsayilanCikis, VarsayilanGiris string }
 
 func (b *Baglanti) SunucuBilgisi() (SunucuBilgisi, error) {
 	r, err := b.komut(kSunucuBilgisi, nil)
 	if err != nil {
 		return SunucuBilgisi{}, err
 	}
-	s := SunucuBilgisi{Ad: r.metin(), Surum: r.metin()}
-	r.atla(2)
-	_, s.Hiz = r.ornekBicimi()
-	s.VarsayilanCikis = r.metin()
-	s.VarsayilanGiris = r.metin()
+	r.atla(5) // adı, sürümü, kullanıcı, makine, örnek biçimi
+	s := SunucuBilgisi{VarsayilanCikis: r.metin(), VarsayilanGiris: r.metin()}
 	return s, r.h
 }
 
 // Aygit: bir çıkış (hoparlör) ya da giriş (mikrofon, monitör).
 type Aygit struct {
-	Indeks     uint32
-	Ad         string // sunucudaki adı (kimlik)
-	Aciklama   string // görünen adı
-	Kanal      uint8
-	Hiz        uint32
-	Monitor    string // çıkışta: monitör girişinin adı
-	MonitorMu  bool   // girişte: bir çıkışın monitörü mü
-	Ozellikler map[string]string
+	Indeks    uint32
+	Ad        string // sunucudaki adı (kimlik)
+	Aciklama  string // görünen adı
+	MonitorMu bool   // girişte: bir çıkışın monitörü mü
 }
 
-func (b *Baglanti) aygitOku(r *okur) Aygit {
+func aygitOku(r *okur) Aygit {
 	a := Aygit{Indeks: r.u32(), Ad: r.metin(), Aciklama: r.metin()}
-	a.Kanal, a.Hiz = r.ornekBicimi()
-	r.atla(4)
-	es := r.u32()
-	esAd := r.metin()
-	r.atla(3)
-	a.Ozellikler = r.ozellikler()
-	r.atla(1)
-	if b.surum >= 15 {
+	r.atla(5) // örnek biçimi, kanal haritası, modül, ses düzeyleri, sessiz
+	a.MonitorMu = r.u32() != gecersiz
+	// Onun adı, gecikme, sürücü, bayraklar, özellikler, istenen gecikme, temel düzey, durum, düzey
+	// adımları, kart.
+	r.atla(10)
+	kapi := r.u32()
+	for i := uint32(0); i < kapi && r.h == nil; i++ {
 		r.atla(4)
 	}
-	if b.surum >= 16 {
-		kapi := r.u32()
-		for i := uint32(0); i < kapi && r.h == nil; i++ {
-			r.atla(3)
-			if b.surum >= 24 {
-				r.atla(1)
-			}
-			if b.surum >= 34 {
-				r.atla(2)
-			}
-		}
-		r.atla(1)
-	}
-	a.Monitor = esAd
-	a.MonitorMu = es != gecersiz
+	r.atla(1) // seçili kapı
+	r.bicimleriAtla()
 	if a.Aciklama == "" {
 		a.Aciklama = a.Ad
 	}
@@ -759,18 +696,14 @@ func (r *okur) bicimleriAtla() {
 	r.atla(n)
 }
 
-// Cikislar: hoparlörler (Monitor: o çıkışta çalanı veren girişin adı).
-func (b *Baglanti) Cikislar() ([]Aygit, error) {
-	r, err := b.komut(kCikisListesi, nil)
+func (b *Baglanti) aygitlar(kod uint32) ([]Aygit, error) {
+	r, err := b.komut(kod, nil)
 	if err != nil {
 		return nil, err
 	}
 	var liste []Aygit
 	for !r.bitti() {
-		a := b.aygitOku(r)
-		if b.surum >= 21 {
-			r.bicimleriAtla()
-		}
+		a := aygitOku(r)
 		if r.h == nil {
 			liste = append(liste, a)
 		}
@@ -778,28 +711,11 @@ func (b *Baglanti) Cikislar() ([]Aygit, error) {
 	return liste, r.h
 }
 
+// Cikislar: hoparlörler.
+func (b *Baglanti) Cikislar() ([]Aygit, error) { return b.aygitlar(kCikisListesi) }
+
 // Girisler: mikrofonlar ve çıkışların monitörleri.
-func (b *Baglanti) Girisler() ([]Aygit, error) {
-	r, err := b.komut(kGirisListesi, nil)
-	if err != nil {
-		return nil, err
-	}
-	var liste []Aygit
-	for !r.bitti() {
-		a := b.aygitOku(r)
-		if b.surum >= 22 {
-			r.bicimleriAtla()
-		}
-		if r.h == nil {
-			a.Monitor = ""
-			if a.MonitorMu {
-				// girişte eş ad: monitörü olduğu çıkış
-			}
-			liste = append(liste, a)
-		}
-	}
-	return liste, r.h
-}
+func (b *Baglanti) Girisler() ([]Aygit, error) { return b.aygitlar(kGirisListesi) }
 
 // CalmaAkisi: bir uygulamanın çalma akışı (sink input).
 type CalmaAkisi struct {
@@ -807,7 +723,6 @@ type CalmaAkisi struct {
 	Ad         string
 	Istemci    uint32
 	Cikis      uint32 // çaldığı çıkışın dizini
-	Durdu      bool   // duraklatılmış (corked)
 	Ozellikler map[string]string
 }
 
@@ -837,22 +752,9 @@ func (b *Baglanti) CalmaAkislari() ([]CalmaAkisi, error) {
 		c.Istemci = r.u32()
 		c.Cikis = r.u32()
 		r.atla(3) // biçim, kanal haritası, ses düzeyleri
-		r.atla(4) // tampon gecikmesi, çıkış gecikmesi, örnekleme yöntemi, sürücü
-		if b.surum >= 11 {
-			r.atla(1) // sessiz
-		}
-		if b.surum >= 13 {
-			c.Ozellikler = r.ozellikler()
-		}
-		if b.surum >= 19 {
-			c.Durdu = r.mantik()
-		}
-		if b.surum >= 20 {
-			r.atla(2)
-		}
-		if b.surum >= 21 {
-			r.atla(1) // biçim bilgisi
-		}
+		r.atla(5) // tampon gecikmesi, çıkış gecikmesi, örnekleme yöntemi, sürücü, sessiz
+		c.Ozellikler = r.ozellikler()
+		r.atla(4) // duraklatılmış mı, ses düzeyi var mı, yazılabilir mi, biçim bilgisi
 		if r.h == nil {
 			liste = append(liste, c)
 		}
@@ -885,7 +787,6 @@ type Calma struct {
 	no      uint32
 	Indeks  uint32
 	Kanal   int
-	Hiz     int
 	aygit   string       // çaldığı çıkışın adı (kullanıcı taşıyınca değişir; b.mu)
 	hedef   atomic.Int64 // sunucunun kabul ettiği hedef uzunluk (bayt; başka çıkışa taşınınca değişir)
 	kredi   atomic.Int64
@@ -895,24 +796,20 @@ type Calma struct {
 }
 
 // CalmaAc: çalma akışı aç. hedefMs: sunucuda tutulacak ses. Akış hemen çalar (ön tampon yok).
-func (b *Baglanti) CalmaAc(aygit string, kanal int, hedefMs int, ad string, ozellik map[string]string) (*Calma, error) {
+func (b *Baglanti) CalmaAc(aygit string, kanal int, hedefMs int, ad string) (*Calma, error) {
 	const hiz = 48000
 	cerceve := kanal * 4
 	bayt := func(ms int) uint32 { return uint32(max(cerceve, hiz*ms/1000*cerceve)) }
-	o := map[string]string{"media.name": ad, "media.role": "phone"}
-	for k, v := range ozellik {
-		o[k] = v
-	}
 	b.mu.Lock()
 	esleme := b.esleme
 	b.esleme++
 	b.mu.Unlock()
-	a := &Calma{b: b, Kanal: kanal, Hiz: hiz, Bitti: make(chan struct{})}
+	a := &Calma{b: b, Kanal: kanal, Bitti: make(chan struct{})}
 	_, err := b.komutIsle(kCalmaAc, func(w *yazar) {
 		akisBasi(w, uint8(kanal), hiz, aygit)
 		w.u32(gecersiz).mantik(false).u32(bayt(hedefMs)).u32(0).u32(bayt(min(10, max(1, hedefMs/2)))).u32(esleme).sesDuzeyleri(uint8(kanal))
 		akisBayraklari(w)
-		w.mantik(false).mantik(true).ozellikler(o)
+		w.mantik(false).mantik(true).ozellikler(map[string]string{"media.name": ad, "media.role": "phone"})
 		w.mantik(false).mantik(false).mantik(false).mantik(false).mantik(false).mantik(false).mantik(false).u8(0)
 	}, func(r *okur) {
 		a.no = r.u32()
@@ -987,8 +884,6 @@ func (a *Calma) Kapat() {
 type Kayit struct {
 	b      *Baglanti
 	no     uint32
-	Indeks uint32
-	Kanal  int
 	Aygit  string // açıldığı girişin adı
 	Veri   func([]float32)
 	kapali atomic.Bool
@@ -1000,25 +895,20 @@ type Kayit struct {
 func (b *Baglanti) KayitAc(aygit string, kanal int, parcaMs int, calmaAkisi uint32, ad string, veri func([]float32)) (*Kayit, error) {
 	const hiz = 48000
 	cerceve := kanal * 4
-	a := &Kayit{b: b, Kanal: kanal, Veri: veri, Bitti: make(chan struct{})}
+	a := &Kayit{b: b, Veri: veri, Bitti: make(chan struct{})}
 	_, err := b.komutIsle(kKayitAc, func(w *yazar) {
 		akisBasi(w, uint8(kanal), hiz, aygit)
 		w.u32(gecersiz).mantik(false).u32(uint32(max(cerceve, hiz*parcaMs/1000*cerceve)))
 		akisBayraklari(w)
 		w.mantik(false).mantik(true).ozellikler(map[string]string{"media.name": ad, "media.role": "phone"}).u32(calmaAkisi)
 		w.mantik(false).mantik(false).mantik(false)
-		if b.surum >= 22 {
-			w.u8(0).sesDuzeyleri(uint8(kanal))
-			for i := 0; i < 5; i++ {
-				w.mantik(false)
-			}
+		w.u8(0).sesDuzeyleri(uint8(kanal))
+		for i := 0; i < 5; i++ {
+			w.mantik(false)
 		}
 	}, func(r *okur) {
 		a.no = r.u32()
-		a.Indeks = r.u32()
-		r.atla(2)
-		r.atla(2)
-		r.atla(1)
+		r.atla(6) // akışın dizini, en uzun, parça, örnek biçimi, kanal haritası, girişin dizini
 		a.Aygit = r.metin()
 		if r.h == nil {
 			b.mu.Lock()

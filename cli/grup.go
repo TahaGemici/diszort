@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Gruplar: sunucudaki grupların listesi herkese açıktır (GET /gruplar); girmek için ad ve içeridekilerin izni
+// Gruplar: sunucudaki grupların listesi herkese açıktır (GET /gruplar); girmek için ad yazıp kapıyı çalmak
 // gerekir. Her grubun anahtarı ayrıdır; aynı anda tek bir grupta olunur. Grup buradan açılamaz: sunucudaki
 // gruplar klasörünün içindeki her klasör bir gruptur.
 
@@ -268,7 +268,7 @@ func (u *Uygulama) gruplariTazele(ulasilamadi bool) {
 	})
 }
 
-const girisNotu = "İçeridekilere sorulacak; biri kabul edince girersin." // ad sorulurken
+const girisNotu = "Kapıyı çalacaksın; kabul edilince girersin." // ad sorulurken
 
 // adSor: grupta anahtarım yok: adım sorulur, kapı çalınır.
 func (u *Uygulama) adSor(not string) {
@@ -284,7 +284,7 @@ func (u *Uygulama) adSor(not string) {
 		}
 		u.girisAdi, u.ayar.Ad = s, s
 		u.ayarKaydet()
-		u.kapiyiCal("İçeridekilere soruluyor…")
+		u.kapiyiCal("Kapı çalınıyor…")
 	})
 }
 

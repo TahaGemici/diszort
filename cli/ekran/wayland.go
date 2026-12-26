@@ -79,12 +79,8 @@ typedef struct {
 	struct spa_video_info_raw bilgi;
 } pwa;
 
-static int pw_iz = -1;
-static int iz_acik(void) { if (pw_iz < 0) pw_iz = getenv("DISZORT_PW_IZ") != NULL; return pw_iz; }
-
 static void pw_durum(void *v, enum pw_stream_state eski, enum pw_stream_state yeni, const char *hata) {
 	pwa *a = v;
-	if (iz_acik()) fprintf(stderr, "pw: durum %d -> %d %s\n", eski, yeni, hata ? hata : "");
 	if (yeni == PW_STREAM_STATE_ERROR) {
 		pthread_mutex_lock(&a->mu);
 		snprintf(a->hata, sizeof(a->hata), "%s", hata ? hata : "PipeWire akışı hata verdi");
@@ -99,13 +95,11 @@ static void pw_durum(void *v, enum pw_stream_state eski, enum pw_stream_state ye
 
 static void pw_param(void *v, uint32_t id, const struct spa_pod *param) {
 	pwa *a = v;
-	if (iz_acik()) fprintf(stderr, "pw: param %u %p\n", id, (void *)param);
 	if (param == NULL || id != SPA_PARAM_Format) return;
 	uint32_t tur, alt;
 	if (spa_format_parse(param, &tur, &alt) < 0 || tur != SPA_MEDIA_TYPE_video || alt != SPA_MEDIA_SUBTYPE_raw) return;
 	struct spa_video_info_raw b;
 	if (spa_format_video_raw_parse(param, &b) < 0) return;
-	if (iz_acik()) fprintf(stderr, "pw: biçim %u %ux%u\n", b.format, b.size.width, b.size.height);
 	pthread_mutex_lock(&a->mu);
 	a->bilgi = b;
 	pthread_mutex_unlock(&a->mu);
@@ -123,7 +117,6 @@ static void pw_param(void *v, uint32_t id, const struct spa_pod *param) {
 static void pw_isle(void *v) {
 	pwa *a = v;
 	struct pw_buffer *b = p_dequeue(a->akis);
-	if (iz_acik()) { static int n = 0; if (n++ < 3) fprintf(stderr, "pw: kare %p\n", (void *)b); }
 	if (!b) return;
 	struct spa_buffer *sb = b->buffer;
 	struct spa_data *d = &sb->datas[0];

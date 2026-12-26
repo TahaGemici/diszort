@@ -41,7 +41,6 @@ type PaylasilanDosya struct {
 	Yol   string `json:"yol"`
 	Ad    string `json:"ad"`
 	Boyut int64  `json:"boyut"`
-	Tur   string `json:"tur"`
 	Zaman int64  `json:"zaman,omitempty"` // paylaşıldığı an (ms): çok dosyada en yeniler sunulur
 }
 

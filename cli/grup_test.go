@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,7 +53,7 @@ func TestGrupBul(t *testing.T) {
 	}
 }
 
-// İlk açılış: gruplar görünür, seçilir, ad sorulur; kapıyı açacak kimse yoksa nedeni yazar, yeniden sorulur.
+// İlk açılış: gruplar görünür, seçilir, ad sorulur; kapıyı açan olmazsa nedeni yazar, yeniden sorulur.
 // Sonraki açılışta doğrudan o gruba, anahtarıyla.
 func TestGrubaIlkGiris(t *testing.T) {
 	s := sahteSunucuAc(t)
@@ -90,8 +89,8 @@ func TestGrubaIlkGiris(t *testing.T) {
 	if g := s.bekle(t, u, "giris"); s.grubu(0) != "g2" || g["ad"] != "taha" || g["anahtar"] != "" {
 		t.Fatalf("grup %q, giriş %v", s.grubu(0), g)
 	}
-	s.yolla(t, 0, `{"type":"giris-red","kod":"kimse-yok","message":"Şu an içeride kimse yok; biraz sonra tekrar dene."}`)
-	gorunsun(t, u, "Şu an içeride kimse yok")
+	s.yolla(t, 0, `{"type":"giris-red","kod":"zaman-asimi","message":"Kimse yanıt vermedi; biraz sonra tekrar dene."}`)
+	gorunsun(t, u, "Kimse yanıt vermedi")
 	gorunsun(t, u, "Adın [taha]")
 	yaz(e, "")
 	if g := s.bekle(t, u, "giris"); g["ad"] != "taha" {
@@ -133,7 +132,7 @@ func TestGrupAdresten(t *testing.T) {
 	gorunsun(t, u, "2  Oyun Gecesi")
 }
 
-// Kapı çalınır, içeridekiler kabul edince girilir; beklerken vazgeçilebilir.
+// Kapı çalınır, kabul edilince girilir; beklerken vazgeçilebilir.
 func TestKapidaBekleyen(t *testing.T) {
 	s := sahteSunucuAc(t)
 	s.grupListesi(ikiGrup)
@@ -143,7 +142,7 @@ func TestKapidaBekleyen(t *testing.T) {
 	yaz(u.ekran, "2")
 	yaz(u.ekran, "taha")
 	s.bekle(t, u, "giris")
-	s.yolla(t, 0, `{"type":"bekleniyor","ad":"taha"}`)
+	s.yolla(t, 0, `{"type":"bekleniyor","anahtarGecersiz":false}`)
 	gorunsun(t, u, "izin bekleniyor")
 	// Vazgeçilir: sunucuya söylenir; yeniden istenebilir.
 	u.konsolSatiri("iptal")
@@ -153,7 +152,7 @@ func TestKapidaBekleyen(t *testing.T) {
 	gorunsun(t, u, "Adın [taha]")
 	yaz(u.ekran, "")
 	s.bekle(t, u, "giris")
-	s.yolla(t, 1, `{"type":"bekleniyor","ad":"taha"}`)
+	s.yolla(t, 1, `{"type":"bekleniyor","anahtarGecersiz":false}`)
 	s.yolla(t, 1, hazirG2)
 	gorunsun(t, u, "Girdin: Oyun Gecesi")
 }
@@ -332,6 +331,6 @@ func TestTabGrup(t *testing.T) {
 	u := denemeUygulamasi(t)
 	u.gruplar = []Grup{{ID: "a", Ad: "Arkadaşlar"}, {ID: "c", Ad: "Oyun Gecesi"}}
 	if y, _ := u.tamamlaIc("/grup oyun g"); y != "/grup Oyun Gecesi" {
-		t.Fatal(fmt.Sprintf("%q", y))
+		t.Fatalf("%q", y)
 	}
 }

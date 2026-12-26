@@ -1,4 +1,4 @@
-// Sunucunun, protokolünün (test/dene.js) dışında kalan davranışları: gruplar/ klasörü, yeni gruba ilk giren,
+// Sunucunun, protokolünün (test/dene.js) dışında kalan davranışları: gruplar/ klasörü, terminalden kabul,
 // eski mesajların silinmesi, açılış ve kapanış, bekçi, kendini güncelleme. Her deneme sunucuyu kendi geçici
 // klasöründe, kendi portlarında açar.
 //
@@ -108,19 +108,28 @@ const DENEMELER = {
 		await s.kapat();
 	},
 
-	'yeni gruba ilk gelen doğrudan girer, sonrakiler kapıyı çalar; sohbet.db silinince grup baştan başlar': async () => {
+	'kapıyı çalan terminalde sorulur: yeni grubun ilk kişisi oradan kabul edilir, sonrakileri içeridekiler de alır; sohbet.db silinince grup baştan başlar': async () => {
 		const s = await sunucuAc('ilk-giren').acildi();
 		const yol = path.join(s.gruplar, 'deneme', 'sohbet.db');
 		const { id } = await s.grup();
-		assert.equal((await s.baglan({ ad: ' ' })).giris.kod, 'ad');
-		// Kaydedilemeyen girmiş sayılmaz, grup yeni kalır.
+		const a = await s.baglan({ ad: ' ' });
+		assert.equal(a.giris.kod, 'ad');
+		const cal = async () => {
+			a.yolla({ type: 'giris', id: 'a', ad: 'ayşe' });
+			await a.bekle('bekleniyor');
+		};
+		await cal();
+		await kosul('terminalde soruldu', () => /\[deneme\] ayşe girmek istiyor\. Kabul edilsin mi\? \(e\/h\)\n/.test(s.gunluk));
+		await s.yanitla('h', 'ayşe');
+		assert.equal((await a.bekle('giris-red')).kod, 'reddedildi');
+		// Kaydedilemeyen kabul edilmiş sayılmaz, isteği durur.
 		const kilit = new DatabaseSync(yol);
 		kilit.exec('BEGIN IMMEDIATE');
-		const a = await s.baglan();
-		a.yolla({ type: 'giris', id: 'a', ad: 'ayşe' });
-		assert.equal((await a.bekle('giris-red', 10000)).kod, 'kaydedilemedi');
+		await cal();
+		await s.yanitla('e', 'ayşe');
+		await kosul('kaydedilemedi', () => /ayşe: Kişi kaydedilemedi/.test(s.gunluk));
 		kilit.close();
-		a.yolla({ type: 'giris', id: 'a', ad: 'ayşe' });
+		await s.yanitla('e', 'ayşe');
 		const { anahtar, beyazListeAdlari } = await a.bekle('hazir');
 		assert.deepEqual(beyazListeAdlari, ['ayşe']);
 
@@ -128,20 +137,49 @@ const DENEMELER = {
 		assert.equal(b.giris.type, 'bekleniyor');
 		a.yolla({ type: 'giris-karari', id: (await a.bekle('giris-istegi')).id, kabul: true });
 		await b.bekle('hazir');
+		assert.match(s.gunluk, /bora girmek istiyor[\s\S]*bora kabul edildi \(ayşe\)/);
 		a.close();
 		b.close();
 		await kosul('ikisi de çıktı', async () => (await s.grup()).cevrimici === 0);
-		for (const ad of ['yabancı', 'ayşe']) assert.equal((await s.baglan({ ad })).giris.kod, 'kimse-yok', 'içeride kimse olmasa da grup yeni sayılmaz');
 
-		// Kimsede anahtar kalmadıysa sunucunun sahibi sohbet.db'yi siler (sunucu çalışırken de olur).
-		const c = await s.baglan({ anahtar });
-		assert.equal(c.giris.type, 'hazir');
+		// Herkes anahtarını kaybettiyse de terminalden: eski anahtar iptal olur.
+		const yeni = await s.ilkKisi('ayşe');
+		assert.match(s.gunluk, /ayşe girmek istiyor\. Bu ad beyaz listede kayıtlı/);
+		assert.deepEqual(yeni.giris.beyazListeAdlari, ['ayşe', 'bora']);
+		assert.equal((await s.baglan({ anahtar })).giris.kod, 'anahtar');
+
 		fs.rmSync(yol);
-		await c.kapandi;
+		await yeni.kapandi;
 		await kosul('grup baştan açıldı', async () => ((await s.grup())?.id ?? id) !== id);
-		assert.equal((await s.baglan({ anahtar })).giris.kod, 'anahtar', 'eski anahtar geçmez');
+		assert.equal((await s.baglan({ anahtar: yeni.giris.anahtar })).giris.kod, 'anahtar', 'eski anahtar geçmez');
 		assert.deepEqual((await s.ilkKisi('deniz')).giris.beyazListeAdlari, ['deniz']);
 		await s.kapat();
+
+		const t = await sunucuAc('terminalsiz', { terminal: false }).acildi();
+		assert.equal((await t.baglan({ ad: 'ayşe' })).giris.type, 'bekleniyor');
+		await kosul('soracak kimse yok', () => /ayşe girmek istiyor\. Soracak kimse yok/.test(t.gunluk));
+		await t.kapat();
+	},
+
+	'gerçek terminalde (tmux gibi): yalın "e" kabul eder, Ctrl+D bir şeyi bozmaz, Ctrl+C her şeyi kapatır': async () => {
+		// script: programı kendi terminalinde çalıştırır, stdin'ine yazılanlar klavyeden yazılmış gibi gider.
+		const s = await sunucuAc('uctaki', { bekci: true, program: 'script', arg: ['-qfec', sunucuProgrami(), '/dev/null'] }).acildi();
+		const tus = (x) => s.surec.stdin.write(x);
+		const bekciNo = cocugu(s.surec.pid);
+		const surecler = [bekciNo, cocugu(bekciNo)];
+		assert.ok(surecler.every((p) => p && yasiyor(p)), 'bekçi ve çocuğu: ' + surecler);
+		tus('\x04');
+		const a = await s.baglan({ ad: 'ayşe' });
+		assert.equal(a.giris.type, 'bekleniyor');
+		await bekle(1200); // yeni çıkan soru okunmamış sayılır
+		tus('e\r');
+		assert.equal((await a.bekle('hazir')).ad, 'ayşe');
+		tus('\x03');
+		assert.equal(await a.kapandi, 1001);
+		assert.equal(await s.bitti, 0, s.gunluk);
+		assert.ok(!surecler.some(yasiyor));
+		assert.match(s.gunluk, /ayşe kabul edildi \(terminalden\)/);
+		assert.ok(!/beklenmedik/.test(s.gunluk), s.gunluk);
 	},
 
 	'açılamayan grup ötekileri etkilemez: nedeni günlüğe bir kez düşer, düzelince açılır': async () => {
@@ -179,7 +217,6 @@ const DENEMELER = {
 
 		s = await sunucuAc('eskiler', { port: s.port }).acildi();
 		assert.match(s.gunluk, /bir haftadan eski 2 mesaj silindi/);
-		assert.equal((await s.baglan({ ad: 'yabancı' })).giris.kod, 'kimse-yok', 'yeniden başlayınca da grup yeni sayılmaz');
 		const b = await s.baglan({ anahtar: a.giris.anahtar });
 		b.yolla({ type: 'gecmis', kanal: 'genel' });
 		const g = await b.bekle('gecmis');

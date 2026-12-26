@@ -88,15 +88,10 @@ func baslat(argv []string, ayarDosyasi string) error {
 		}
 		return b.String()
 	}
-	boy := []string{"-l", "35%"}
-	if eskiTmux(tmux) {
-		boy = []string{"-p", "35"}
-	}
 	if os.Getenv("TMUX") != "" {
 		// Kullanıcının tmux'u: sağa komut konsolu açılır, bu bölmede sohbet sürer.
 		konsol := bolmeKomutu([]string{"DISZORT_BOLME=komut", "DISZORT_TMUX=kullanici"}, "komut")
-		bol := append(append([]string{"split-window", "-h", "-d", "-P", "-F", "#{pane_id}"}, boy...), konsol)
-		out, err := exec.Command(tmux, bol...).Output()
+		out, err := exec.Command(tmux, "split-window", "-h", "-d", "-P", "-F", "#{pane_id}", "-l", "35%", konsol).Output()
 		if err != nil {
 			return fmt.Errorf("tmux bölünemedi: %v", err)
 		}
@@ -115,8 +110,8 @@ func baslat(argv []string, ayarDosyasi string) error {
 		"bind-key", "-n", "M-Left", "select-pane", "-L", ";",
 		"bind-key", "-n", "M-Right", "select-pane", "-R", ";",
 		"new-session", "-s", oturum, "-n", "diszort", sohbet, ";",
+		"split-window", "-h", "-d", "-l", "35%", konsol,
 	)
-	k = append(k, append(append([]string{"split-window", "-h", "-d"}, boy...), konsol)...)
 	return syscall.Exec(tmux, append([]string{"tmux"}, k...), os.Environ())
 }
 
@@ -158,7 +153,7 @@ func tmuxOrtami() string {
 		"XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "PULSE_COOKIE",
 		"PULSE_RUNTIME_PATH", "PIPEWIRE_REMOTE", "LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "COLORTERM",
 		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
-		"DISZORT_AYAR", "DISZORT_GUNLUK", "DISZORT_INDIRME", "DISZORT_ZORLA_TURN", "HOME"} {
+		"DISZORT_AYAR", "DISZORT_GUNLUK", "DISZORT_INDIRME", "HOME"} {
 		if v, ok := os.LookupEnv(ad); ok && v != "" {
 			b.WriteString(ad + "=" + kabukTirnak(v) + " ")
 		}
@@ -167,16 +162,3 @@ func tmuxOrtami() string {
 }
 
 func kabukTirnak(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
-// eskiTmux: 3.1'den eski tmux bölme boyunu yüzdeyle -l'de değil -p'de alır.
-func eskiTmux(tmux string) bool {
-	out, err := exec.Command(tmux, "-V").Output()
-	if err != nil {
-		return false
-	}
-	var ana, alt int
-	if _, err := fmt.Sscanf(strings.TrimPrefix(strings.TrimSpace(string(out)), "tmux "), "%d.%d", &ana, &alt); err != nil {
-		return false
-	}
-	return ana < 3 || (ana == 3 && alt < 1)
-}

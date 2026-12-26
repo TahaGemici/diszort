@@ -27,7 +27,7 @@ func sureli(t *testing.T, sure time.Duration, ne string, f func()) {
 }
 
 // İndirilen dosyanın adı: var olanın (ya da süren bir indirmenin) üstüne yazılmaz; dosya sistemine
-// sığmayan ad kısalır, uzantısı kalır; klasöre bakılamıyorsa hata döner (eskiden sonsuz döngüydü).
+// sığmayan ad kısalır, uzantısı kalır; klasöre bakılamıyorsa hata döner.
 func TestIndirilenDosyaninAdi(t *testing.T) {
 	klasor := t.TempDir()
 	for _, ad := range []string{"a.txt", "b.txt.part"} {

@@ -234,12 +234,6 @@ func (k *konsolSunucu) sorBitti() {
 	k.yayinla(konsolIleti{T: "sorbitti"})
 }
 
-func (k *konsolSunucu) sayi() int {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return len(k.istemciler)
-}
-
 // kapat: konsollara neden ("bitti": program kapandı, "yeniden": güncellenip yeniden başlıyor) söylenir,
 // gidenler en çok yarım saniye beklenir.
 func (k *konsolSunucu) kapat(neden string) {

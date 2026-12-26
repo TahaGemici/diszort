@@ -459,7 +459,7 @@ func (e *TamEkran) sohbet(w, h int) []string {
 	}
 	switch {
 	case u.bekleyenIstek:
-		return orta(ui.Sari("İçeridekilere soruldu; izin bekleniyor…") + ui.Soluk(" (vazgeçmek: komut konsolunda iptal)"))
+		return orta(ui.Sari("Kapıyı çaldın; izin bekleniyor…") + ui.Soluk(" (vazgeçmek: komut konsolunda iptal)"))
 	case u.asama == "grup":
 		return e.grupListesi(w, h)
 	case u.asama != "":

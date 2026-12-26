@@ -35,7 +35,7 @@ func olayNe(o sesOlayi) (uygulamalar, aygitlar bool) {
 }
 
 func calmaAc(b *sesBaglantisi, aygit string, kanal, hedefMs int) (*calmaAkisi, error) {
-	return b.CalmaAc(aygit, kanal, hedefMs, "Diszort", nil)
+	return b.CalmaAc(aygit, kanal, hedefMs, "Diszort")
 }
 
 // kayitAc: 10 ms'lik parçalarla kayıt: aygıt ("" = varsayılan) ya da (akis tumAkislar değilse) bir

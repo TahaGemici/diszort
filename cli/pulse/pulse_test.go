@@ -26,7 +26,7 @@ func TestGercekSunucu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("sunucu %s %s, varsayılan çıkış %s, giriş %s, istemci %d", bilgi.Ad, bilgi.Surum, bilgi.VarsayilanCikis, bilgi.VarsayilanGiris, b.IstemciNo)
+	t.Logf("varsayılan çıkış %s, giriş %s, istemci %d", bilgi.VarsayilanCikis, bilgi.VarsayilanGiris, b.IstemciNo)
 	cik, err := b.Cikislar()
 	if err != nil || len(cik) == 0 {
 		t.Fatal("çıkış yok", err)
@@ -39,7 +39,7 @@ func TestGercekSunucu(t *testing.T) {
 		t.Logf("giriş %q (%s) monitör=%v", a.Ad, a.Aciklama, a.MonitorMu)
 	}
 	// Kendi çalmamız: 1000 Hz.
-	calma, err := b.CalmaAc("", 2, 60, "Diszort deneme", nil)
+	calma, err := b.CalmaAc("", 2, 60, "Diszort deneme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestTasinanCalma(t *testing.T) {
 	defer b.Kapat()
 	var kuyruk [2]int
 	for i, ad := range []string{"hoparlor", "kisa"} {
-		c, err := b.CalmaAc(ad, 2, 150, "Diszort deneme", nil)
+		c, err := b.CalmaAc(ad, 2, 150, "Diszort deneme")
 		if err != nil {
 			t.Fatal(err)
 		}

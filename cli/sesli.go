@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -16,8 +15,6 @@ import (
 
 // Sesli kanal: giriş/çıkış, mikrofon, sağırlık, eşler, kurtarma döngüsü, bit hızları.
 // Bkz. web/ana.js "sesli kanal".
-
-func getenvBool(ad string) bool { v := os.Getenv(ad); return v == "1" || v == "true" }
 
 // mikSessizMi: kanaldakilere ses gitmiyor (kapalı, sağır ya da mikrofon yok).
 func (u *Uygulama) mikSessizMi() bool {

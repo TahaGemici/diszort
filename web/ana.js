@@ -70,15 +70,6 @@ function dugme(sinif, metin, tikla, baslik) {
 	return d;
 }
 const hataYazi = (h) => String((h && h.message) || h || '');
-// play() bazı ortamlarda söz döndürmez ya da hemen hata atar; hep söz döndür.
-function oynat(ses) {
-	try {
-		const p = ses.play();
-		return p && typeof p.then === 'function' ? p : Promise.resolve();
-	} catch (h) {
-		return Promise.reject(h);
-	}
-}
 
 // ---------------------------------------------------------------- simgeler (satır içi SVG)
 
@@ -194,8 +185,7 @@ const RED_SIGAN_HIZ = 192;
 const AYAR_VARSAYILAN = {
 	mikId: '', // seçili mikrofon ('' = sistemin varsayılanı)
 	cikisId: '', // seçili hoparlör ('' = varsayılan)
-	// Yankı engelleme: varsayılan kapalı, çıkış aygıtından bağımsız (hoparlörle konuşan açar). Eski
-	// "yanki" anahtarı (varsayılanı açıktı) okunmaz: yeni varsayılan herkese bir kez uygulanır.
+	// Yankı engelleme: varsayılan kapalı, çıkış aygıtından bağımsız (hoparlörle konuşan açar).
 	yankiEngel: false,
 	mikSeviye: 100, // gönderilen mikrofon seviyesi (%; mikrofonun yolunda, RNNoise'dan sonra)
 	// Konuşma eşiği (%, 0 = kapalı): mikrofonun seviyesi bunun altındayken ses gönderilmez. Ayarlardaki
@@ -235,7 +225,7 @@ let ws = null; // geçerli WebSocket (eskilerinin işleyicileri kendini yok saya
 let bagliyim = false; // sunucuya girildi ('hazir') ve bağlantı açık
 let oturumVardi = false; // bu sayfada girildi: koparsa uygulama ekranında kalıp kendiliğinden döner
 let durduruldu = false; // kalıcı durum (atıldın, başka sekme, red): kendiliğinden bağlanma
-let bekleyenIstek = false; // kapıyı çaldık, içeridekilerin kararı bekleniyor
+let bekleyenIstek = false; // kapıyı çaldık, karar bekleniyor
 let yenidenZamanlayici = null;
 let yenidenDene = 0;
 let frenDenemesi = 0;
@@ -258,7 +248,7 @@ let gecmisIstegi = { kanal: '', zaman: 0 }; // yanıtı beklenen geçmiş isteğ
 let gidenYazilar = []; // gönderilen, sunucudan yankısı gelmeyen mesajlar: { kanal, metin, sinir, kopuk }
 const okunmamis = new Map(); // kanal id -> okunmamış mesaj sayısı
 const yaziyorlar = new Map(); // ad -> son "yazıyor" zamanı
-const istekler = new Map(); // giriş isteği id -> { ad, kart }
+const istekler = new Map(); // giriş isteği id -> kartı
 
 // Ses
 let sesKanal = ''; // içinde olduğum sesli kanal
@@ -508,18 +498,18 @@ function mesaj(m) {
 			oturumHazir(m);
 			break;
 		case 'bekleniyor':
-			// Kapıyı çaldık: içeridekiler karar verene kadar bekle.
+			// Kapıyı çaldık: içeridekilerden biri ya da sunucunun terminalindeki karar verene kadar bekle.
 			bekleyenIstek = true;
 			girisBekliyor(true);
 			ekran('giris');
-			girisDurum(m.anahtarGecersiz ? 'Anahtar geçersiz; izin bekleniyor…' : 'İçeridekilere soruldu; izin bekleniyor…', false, true);
+			girisDurum(m.anahtarGecersiz ? 'Anahtar geçersiz; izin bekleniyor…' : 'Kapıyı çaldın; izin bekleniyor…', false, true);
 			break;
 		case 'giris-red':
 			girisReddi(m);
 			break;
 		case 'oturum-devralindi':
 			durduruldu = true;
-			oturumuBitir(m.message || 'Bu hesapla başka bir sekmede girildi.');
+			oturumuBitir(m.message);
 			$('gir').hidden = true;
 			$('burada-devam').hidden = false;
 			$('ad').disabled = true;
@@ -527,15 +517,15 @@ function mesaj(m) {
 		case 'atildi':
 			durduruldu = true;
 			anahtarSil();
-			oturumuBitir(m.message || 'Gruptan atıldın; tekrar izin iste.');
+			oturumuBitir(m.message);
 			break;
 		case 'kanallar':
-			kanallarGeldi(m.kanallar || []);
+			kanallarGeldi(m.kanallar);
 			break;
 		case 'kimler':
-			kimlerListesi = m.kimler || [];
-			if (m.beyazListeAdlari) beyazListeAdlari = m.beyazListeAdlari;
-			if (m.maxKullanici) maxKullanici = m.maxKullanici;
+			kimlerListesi = m.kimler;
+			beyazListeAdlari = m.beyazListeAdlari;
+			maxKullanici = m.maxKullanici;
 			uyeleriCiz();
 			break;
 		case 'giris-istegi':
@@ -620,7 +610,7 @@ function mesaj(m) {
 
 let sunucuSurumu = '';
 let turnNesli = '';
-let girisAraligi = 10000; // sunucunun giriş freni (hazir'den)
+let girisAraligi = 10000; // sunucunun giriş freni (hazir'den gelene kadar bu)
 let girisKovasi = 1;
 // Sunucu yeni sürüme geçti (yeniden bağlanınca 'hazir.surum' değişti): eski arayüz yeni sunucuyla
 // konuşmasın diye sayfa yenilenir, sesli kanala yenilemeden sonra dönülür. Mesaj tarayıcıya yazılmaz:
@@ -652,8 +642,8 @@ function oturumHazir(m) {
 	// taze şifreyle yenile. Doğrudan (P2P) bağlantılara dokunulmaz.
 	const turnYenilendi = !!turnNesli && m.turnNesli !== turnNesli;
 	turnNesli = m.turnNesli;
-	if (Number(m.girisAralikMs) >= 0) girisAraligi = Number(m.girisAralikMs);
-	if (Number(m.girisKova) >= 1) girisKovasi = Number(m.girisKova);
+	girisAraligi = m.girisAralikMs;
+	girisKovasi = m.girisKova;
 	bagliyim = true;
 	oturumVardi = true;
 	durduruldu = false;
@@ -661,7 +651,7 @@ function oturumHazir(m) {
 	bekleyenIstek = false;
 	yenidenDene = 0;
 	frenDenemesi = 0;
-	if (m.ice) iceAyarla(m.ice);
+	iceAyarla(m.ice);
 	grup = m.grup;
 	sayfaninGrubu = grup.id;
 	depoYaz('grup', grup.id); // sonraki açılışta doğrudan bu gruba
@@ -671,12 +661,12 @@ function oturumHazir(m) {
 	depoYaz('anahtar-' + grup.id, anahtar);
 	benimAdim = girisAdi = $('ad').value = m.ad;
 	depoYaz('ad', m.ad);
-	beyazListeAdlari = m.beyazListeAdlari || [];
-	maxKullanici = m.maxKullanici || maxKullanici;
-	sunucu = { max: m.max || 10 };
-	kimlerListesi = m.kimler || [];
+	beyazListeAdlari = m.beyazListeAdlari;
+	maxKullanici = m.maxKullanici;
+	sunucu = { max: m.max };
+	kimlerListesi = m.kimler;
 	// Bu sekmenin sunduğu dosyaları (yeniden) bildir; kimin neyi sunduğu listesi hazir'de gelir.
-	sunulanlar = new Set(Array.isArray(m.sunulanDosyalar) ? m.sunulanDosyalar : []);
+	sunulanlar = new Set(m.sunulanDosyalar);
 	if (paylasimlarim.size) sunduklarimiBildir();
 	girisBekliyor(false);
 	girisDurum('');
@@ -688,7 +678,7 @@ function oturumHazir(m) {
 	$('ben-ad').textContent = m.ad;
 	$('ben-avatar').textContent = basHarf(m.ad);
 	$('ben-avatar').style.setProperty('--renk', renkBul(m.ad));
-	kanallarGeldi(m.kanallar || []);
+	kanallarGeldi(m.kanallar);
 	uyeleriCiz();
 	mikDugmeleriCiz();
 	if (ilk) {
@@ -715,23 +705,20 @@ function oturumHazir(m) {
 }
 
 function girisReddi(m) {
-	const metin = m.message || 'Giriş reddedildi.';
-	const kod = m.kod || '';
 	bagliyim = false;
 	if (ws) soketBirak(ws);
-	if (kod === 'fren' && ++frenDenemesi <= 30) {
+	if (m.kod === 'fren' && ++frenDenemesi <= 30) {
 		// Sunucu yoğun (giriş freni, ör. güncellemeden sonra herkes aynı anda dönüyor): söylenen
 		// süre kadar bekleyip kendiliğinden yeniden dene. Uygulama ekranındaysak orada kal.
-		const bekle = (Number(m.bekle) || 10000) + 150 + Math.random() * 1200;
-		yenidenBaglanmayiPlanla(bekle);
+		yenidenBaglanmayiPlanla(m.bekle + 150 + Math.random() * 1200);
 		return;
 	}
 	durduruldu = true;
-	if (kod === 'anahtar') anahtarSil();
-	oturumuBitir(metin);
-	if (kod === 'grup-yok') {
+	if (m.kod === 'anahtar') anahtarSil();
+	oturumuBitir(m.message);
+	if (m.kod === 'grup-yok') {
 		grup = { id: '', ad: '' };
-		return gruplariAc(metin);
+		return gruplariAc(m.message);
 	}
 	$('ad').focus();
 }
@@ -750,7 +737,7 @@ $('giris').addEventListener('submit', (e) => {
 	girisAdi = ad;
 	depoYaz('ad', ad);
 	frenDenemesi = 0;
-	girisDurum('İçeridekilere soruluyor…', false, true);
+	girisDurum('Kapı çalınıyor…', false, true);
 	$('ad').disabled = $('gir').disabled = true;
 	baglan();
 });
@@ -797,7 +784,7 @@ function iceTazeMi() {
 
 // ---------------------------------------------------------------- gruplar
 //
-// Grupların listesi herkese açıktır; girmek için ad ve içeridekilerin izni gerekir.
+// Grupların listesi herkese açıktır; girmek için ad yazıp kapıyı çalmak gerekir.
 // Adresin sonu grubu ve kanalı taşır: #<grup>/<kanal>. Her grubun anahtarı ayrıdır.
 
 function adresOku() {
@@ -880,7 +867,6 @@ $('gruplar').addEventListener('click', (e) => {
 	pencereAc({
 		baslik: 'Grup değiştir',
 		metin: `Başka gruba geçince ${sonuclar.join(' ve ')}. İkisinde birden kalmak için grubu yeni sekmede aç.`,
-		girdi: false,
 		tamam: 'Geç',
 		onay: () => grubaGec(id),
 	});
@@ -1110,7 +1096,7 @@ function baslikGuncelle() {
 // ---------------------------------------------------------------- giriş istekleri (kapıyı çalanlar)
 
 function istekEkle(id, ad, kayitli) {
-	if (!id || istekler.has(id)) return;
+	if (istekler.has(id)) return;
 	const kart = el('div', 'istek');
 	const ust = el('div', 'istek-ust');
 	const yazi = el('div');
@@ -1132,14 +1118,12 @@ function istekEkle(id, ad, kayitli) {
 	dugmeler.append(dugme(null, 'Kabul et', karar(true)), dugme('red', 'Reddet', karar(false)));
 	kart.append(dugmeler, el('div', 'istek-sure'));
 	$('istekler').append(kart);
-	istekler.set(id, { ad, kart });
+	istekler.set(id, kart);
 	sesCal('kapi');
 }
 
 function istekSil(id) {
-	const k = istekler.get(id);
-	if (!k) return;
-	k.kart.remove();
+	istekler.get(id)?.remove();
 	istekler.delete(id);
 }
 function istekleriTemizle() {
@@ -1150,7 +1134,6 @@ function kisiAtIste(ad) {
 	pencereAc({
 		baslik: 'Gruptan at',
 		metin: `"${ad}" beyaz listeden çıkarılacak ve anahtarı iptal edilecek. Tekrar girmek için izin istemesi gerekir.`,
-		girdi: false,
 		tamam: 'At',
 		tehlike: true,
 		onay: () => istekGonder({ type: 'at', ad }),
@@ -1161,29 +1144,20 @@ function kisiAtIste(ad) {
 
 let pencereOnay = null;
 let pencereOncekiOdak = null;
-let pencereBosOlabilir = false;
 
-// girdi: tek satırlık metin alanı (deger: başlangıç, yerTutucu, etiket: erişilebilir ad, uzunluk:
-// en fazla karakter, bosOlabilir: boş bırakılınca da onaylanır).
-function pencereAc({ baslik, metin, girdi, tamam, tehlike, onay, deger = '', yerTutucu = '', etiket = 'Kanal adı', uzunluk = 24, bosOlabilir = false }) {
+// girdi: kanal adı sorulur (boş bırakılamaz), onay onu alır.
+function pencereAc({ baslik, metin, girdi, tamam, tehlike, onay }) {
 	pencereOncekiOdak = document.activeElement;
 	$('pencere-baslik').textContent = baslik;
-	$('pencere-metin').textContent = metin || '';
+	$('pencere-metin').textContent = metin;
 	const g = $('pencere-girdi');
 	g.hidden = !girdi;
-	g.value = deger;
-	g.maxLength = uzunluk;
-	g.placeholder = yerTutucu;
-	g.setAttribute('aria-label', etiket);
-	pencereBosOlabilir = !!bosOlabilir;
-	$('pencere-tamam').textContent = tamam || 'Tamam';
+	g.value = '';
+	$('pencere-tamam').textContent = tamam;
 	$('pencere-tamam').classList.toggle('tehlike', !!tehlike);
 	pencereOnay = onay;
 	$('pencere').hidden = false;
-	if (girdi) {
-		g.focus();
-		g.select();
-	} else $('pencere-tamam').focus();
+	(girdi ? g : $('pencere-tamam')).focus();
 }
 
 function pencereKapat() {
@@ -1211,7 +1185,6 @@ function kanalSilIste(kanal) {
 		metin:
 			`"${kanal.ad}" kanalı silinecek` +
 			(kanal.tur === 'yazi' ? ' ve içindeki mesajlar ile dosyalar da silinecek.' : dolu ? '; içindeki kişiler kanaldan çıkarılacak.' : '.'),
-		girdi: false,
 		tamam: 'Sil',
 		tehlike: true,
 		onay: () => istekGonder({ type: 'kanal-sil', kanal: kanal.id }),
@@ -1226,7 +1199,7 @@ $('pencere-form').addEventListener('submit', (e) => {
 	e.preventDefault();
 	const girdiVar = !$('pencere-girdi').hidden;
 	const girdi = girdiVar ? $('pencere-girdi').value.trim() : '';
-	if (girdiVar && !girdi && !pencereBosOlabilir) {
+	if (girdiVar && !girdi) {
 		$('pencere-girdi').focus();
 		return;
 	}
@@ -1293,19 +1266,18 @@ function gecmisGeldi(m) {
 	gidenleriDenetle(m);
 	// Yalnızca beklenen sayfa işlenir: kanaldan çıkıp dönünce eski isteğin geç gelen sayfası araya
 	// girseydi, onunla son sayfa arasında görünmeyen bir boşluk kalabilirdi.
-	if (m.kanal !== aktifKanal || (m.once != null && (gecmisIstegi.kanal !== m.kanal || gecmisIstegi.once !== m.once))) return;
-	const sinir = gecmisIstegi.kanal === m.kanal ? gecmisIstegi.sinir || 0 : 0;
+	if (m.kanal !== aktifKanal || gecmisIstegi.kanal !== m.kanal || gecmisIstegi.once !== m.once) return;
+	const sinir = gecmisIstegi.sinir || 0;
 	gecmisIstegi = { kanal: '', zaman: 0 };
-	const gelen = m.mesajlar || [];
-	let eldeki = mesajVerisi;
-	// m.ilk: kanalda duran en eski mesaj. Ondan eskiler biz bağlı değilken silinmiş (sohbet temizlendi).
-	if (m.ilk != null) eldeki = eldeki.filter((x) => m.ilk && x.id >= m.ilk);
+	const gelen = m.mesajlar;
+	// m.ilk: kanalda duran en eski mesaj (0: yok). Ondan eskiler biz bağlı değilken silinmiş (sohbet temizlendi).
+	let eldeki = mesajVerisi.filter((x) => m.ilk && x.id >= m.ilk);
 	// Kopukken bir sayfadan çok mesaj gelmiş: arada görünmeyen bir boşluk kalmasın, eskiler bırakılır.
 	if (sinir && gelen.length && gelen[0].id > sinir) eldeki = eldeki.filter((x) => x.id >= gelen[0].id);
 	const bilinen = new Set(eldeki.map((x) => x.id));
 	const yeniler = gelen.filter((x) => !bilinen.has(x.id));
 	// Bu sayfa eldekilerin başına kadar uzanıyorsa kanalın başına gelinip gelinmediğini o söyler.
-	const bitti = !gelen.length || !eldeki.length || gelen[0].id <= eldeki[0].id ? !!m.bitti : gecmisBitti;
+	const bitti = !gelen.length || !eldeki.length || gelen[0].id <= eldeki[0].id ? m.bitti : gecmisBitti;
 	if (mesajVerisi.length && !yeniler.length && eldeki.length === mesajVerisi.length && bitti === gecmisBitti) return;
 	const yakin = dibeYapisik || dibeYakin();
 	const eskiSayfa = !!eldeki.length && yeniler.every((x) => x.id < eldeki[0].id);
@@ -1816,7 +1788,7 @@ function dosyalariPaylas(liste) {
 }
 
 function sunulanlarGeldi(liste) {
-	const yeni = new Set(Array.isArray(liste) ? liste : []);
+	const yeni = new Set(liste);
 	// Paylaşanı geri gelen dosyanın önizlemesi (önceden alınamadıysa) yeniden denenebilir.
 	for (const id of yeni) if (!sunulanlar.has(id)) onizlemeHatalari.delete(id);
 	sunulanlar = yeni;
@@ -1834,8 +1806,8 @@ function sunduklarimiBildir() {
 // (red) bırak. Yalnızca onları: bu yanıt yoldayken paylaşılan dosya sorulanlar arasında yoktu.
 // Bağlantı koptuğu için sunucuya hiç ulaşmamış paylaşım yeniden gönderilir.
 function sunduklarimOnaylandi(m) {
-	for (const id of Array.isArray(m.idler) ? m.idler : []) yoldakiPaylasimlar.delete(id); // sohbette (yankısı kopukken kaçmış olabilir)
-	for (const id of Array.isArray(m.red) ? m.red : []) {
+	for (const id of m.idler) yoldakiPaylasimlar.delete(id); // sohbette (yankısı kopukken kaçmış olabilir)
+	for (const id of m.red) {
 		const ileti = yoldakiPaylasimlar.get(id);
 		if (ileti && kanalBilgi(ileti.kanal)) gonder(ileti);
 		else paylasimiBirak(id, false);
@@ -1922,7 +1894,7 @@ function aliciBagi(ad) {
 			if (bag.kapandi) return;
 			await bag.pc.setLocalDescription(teklif);
 			dosyaSinyali(ad, { tur: 'teklif', bag: bag.id, sdp: bag.pc.localDescription });
-		} catch (h) {
+		} catch {
 			bagKapat(bag, 'Bağlantı kurulamadı');
 		}
 	}, 0);
@@ -2091,7 +2063,7 @@ async function gonderimDongusu(akt) {
 			kanal.onbufferedamountlow = () => akt.uyandir && akt.uyandir();
 		});
 	try {
-		kanalaYaz(kanal, { tamam: true, boyut: dosya.size, baslangic: akt.gonderilen });
+		kanalaYaz(kanal, { tamam: true, boyut: dosya.size });
 		while (akt.gonderilen < dosya.size) {
 			if (akt.bitti || kanal.readyState !== 'open') return;
 			// Tampon doluysa ya da alan diske yazmakta geride kaldıysa bekle.
@@ -2297,7 +2269,7 @@ function indirmeKanaliAc(akt) {
 	let kanal;
 	try {
 		kanal = bag.pc.createDataChannel('dosya', { ordered: true });
-	} catch (h) {
+	} catch {
 		return indirmeBitti(akt, 'Bağlantı kurulamadı.');
 	}
 	akt.bag = bag;
@@ -2399,10 +2371,10 @@ function yenidenIste(akt) {
 async function indirmeyiTamamla(akt) {
 	if (akt.bitti) return;
 	if (akt.yazilan !== akt.boyut) return indirmeBitti(akt, 'Dosya eksik geldi.');
-	let dosya = null;
+	let dosya;
 	try {
 		dosya = await akt.yazici.bitir();
-	} catch (h) {
+	} catch {
 		return indirmeBitti(akt, 'Dosya kaydedilemedi.');
 	}
 	if (akt.bitti) return; // son parça yazılırken iptal edildi
@@ -2838,11 +2810,11 @@ function mikKisitlari(kip = null) {
 // headset", "Wired headset" ya da "USB audio" varsa) yankı engellemesi kapalı istenir (kulaklıkta
 // hoparlör yok, yankı olmaz); yalnızca Bluetooth kulaklık varsa ses telefonun kendi mikrofonundan
 // ("Speakerphone") alınır, kulaklık müzik profilinde kalır. Ses ayarlarında bir mikrofon seçildiyse
-// ona dokunulmaz. Aygıt adları mikrofon izni verilmeden gizlidir: o zaman eskisi gibi açılır.
+// ona dokunulmaz. Aygıt adları mikrofon izni verilmeden gizlidir: o zaman varsayılan mikrofon açılır.
 let telefonKulaklik = null; // son açılışta: { kulaklik: 'bluetooth' | 'kablolu', deviceId }
 async function telefonKulaklikKipi() {
 	if (!androidMi() || !dokunmatik() || ayar.mikId) return null;
-	let liste = [];
+	let liste;
 	try {
 		liste = await navigator.mediaDevices.enumerateDevices();
 	} catch {
@@ -3322,7 +3294,7 @@ function sesKatil(m) {
 	const kanal = m.kanal;
 	if (kanal === sesVazgecilen) return; // sunucu arkasından gelen 'ses-cik' ile çıkardı
 	const devam = !!m.devam && sesKanal === kanal;
-	if (m.ice) iceAyarla(m.ice);
+	iceAyarla(m.ice);
 	const yeniGiris = !devam && sesKanal !== kanal;
 	sesGiriliyor = false;
 	sesHedef = '';
@@ -3332,7 +3304,7 @@ function sesKatil(m) {
 		konusanlar.clear();
 	}
 	sesKanal = kanal;
-	const liste = new Set((m.kisiler || []).filter((a) => a && a !== benimAdim));
+	const liste = new Set(m.kisiler.filter((a) => a !== benimAdim));
 	if (devam) {
 		// Listede olmayanlar belki birazdan geri dönecek (sunucu yeniden başladı): hemen kapatma.
 		for (const es of esler.values()) if (!liste.has(es.ad) && !es.bekleniyor) es.bekleniyor = Date.now();
@@ -3498,7 +3470,6 @@ function sesOgesi(sinif) {
 	const a = el('audio', sinif);
 	a.autoplay = true;
 	a.setAttribute('playsinline', '');
-	a.setAttribute('webkit-playsinline', '');
 	$('ses-akislari').append(a);
 	return a;
 }
@@ -4215,7 +4186,7 @@ function opusHedefleriniYenile() {
 
 function uzakSesBagla(es, iz) {
 	if (!iz) return;
-	let akis = null;
+	let akis;
 	try {
 		akis = new MediaStream([iz]);
 	} catch {
@@ -4290,7 +4261,7 @@ function esSesUygula(es) {
 function calmayiDene(es) {
 	const liste = gelenSesler(es);
 	if (!liste.length) return;
-	Promise.all(liste.map((a) => oynat(a).catch(() => {}))).then(sesAcDugmesiGuncelle);
+	Promise.all(liste.map((a) => a.play().catch(() => {}))).then(sesAcDugmesiGuncelle);
 }
 function sesAcDugmesiGuncelle() {
 	let bekleyen = 0;
@@ -4299,13 +4270,13 @@ function sesAcDugmesiGuncelle() {
 }
 
 // Telefon tarayıcıları sesi ancak bir kullanıcı etkileşiminden SONRA başlatır. Yalnızca sesli
-// kanaldayken ve çalmayan ses varken dene (eskiden her tuşta sessiz bir ses çalınıyordu: CSP onu
-// zaten engelliyordu ve iOS'ta arka plandaki müziği durdurabilirdi).
+// kanaldayken ve çalmayan ses varken dene: her dokunuşta bir şey çalmak iOS'ta arka plandaki müziği
+// durdurabilir.
 function sesleriAc() {
 	if (!sesKanal) return;
 	sesBaglami();
-	for (const es of esler.values()) for (const a of gelenSesler(es)) if (a.paused && !a.muted) oynat(a).catch(() => {});
-	for (const v of document.querySelectorAll('#yayinlar video')) if (v.paused && v.srcObject) oynat(v).catch(() => {});
+	for (const es of esler.values()) for (const a of gelenSesler(es)) if (a.paused && !a.muted) a.play().catch(() => {});
+	for (const v of document.querySelectorAll('#yayinlar video')) if (v.paused && v.srcObject) v.play().catch(() => {});
 	setTimeout(sesAcDugmesiGuncelle, 300);
 }
 $('ses-ac').addEventListener('click', sesleriAc);
@@ -4413,7 +4384,7 @@ function arkaPlandaTut(ilk = false) {
 			medyaOturumuKur();
 		}
 		const k = arkaPlanSesi;
-		if (k.oge.paused && (ilk || !k.sistemDurdurdu)) oynat(k.oge).catch(() => {});
+		if (k.oge.paused && (ilk || !k.sistemDurdurdu)) k.oge.play().catch(() => {});
 	} catch {}
 }
 function arkaPlanBirak() {
@@ -4477,20 +4448,18 @@ function sesUyandir() {
 	const iz = mikrofon && mikrofon.getAudioTracks()[0];
 	const mikMesgul = !mikrofon && (mikHatasi === 'Mikrofon başka bir uygulamada kullanılıyor' || mikHatasi === 'Mikrofon açılamadı');
 	if ((iz && iz.readyState === 'ended') || mikMesgul) mikrofonBitti();
-	for (const es of esler.values()) for (const a of gelenSesler(es)) if (a.paused && !a.muted) oynat(a).catch(() => {});
+	for (const es of esler.values()) for (const a of gelenSesler(es)) if (a.paused && !a.muted) a.play().catch(() => {});
 	setTimeout(sesAcDugmesiGuncelle, 300);
 	kurtarmaTuru();
 }
 
 // Ses bağlamı: seviye ölçümü, mikrofon kazancı ve bildirim sesleri için tek bir AudioContext
-// (her katılımcıya ayrı bağlam açmak tarayıcının bağlam sınırına takılıyordu).
+// (her katılımcıya ayrı bağlam açılsa tarayıcının bağlam sınırına takılırdı).
 let baglam = null;
 function sesBaglami() {
 	try {
-		const Yapici = window.AudioContext || window.webkitAudioContext;
-		if (!Yapici) return null;
 		if (!baglam || baglam.state === 'closed') {
-			baglam = new Yapici();
+			baglam = new AudioContext();
 			baglam.onstatechange = baglamDurumuDegisti;
 		}
 		if (baglam.state === 'suspended' || baglam.state === 'interrupted') baglam.resume().catch(() => {});
@@ -4523,17 +4492,13 @@ function seviyeOlcer(akis, geri) {
 	} catch {
 		return { dur() {} };
 	}
-	const veri = new Float32Array(analiz.fftSize || 1024);
+	const veri = new Float32Array(analiz.fftSize);
 	let sonSes = 0;
 	const zaman = setInterval(() => {
-		let rms = 0;
-		if (typeof analiz.getFloatTimeDomainData === 'function') {
-			analiz.getFloatTimeDomainData(veri);
-			let t = 0;
-			for (let i = 0; i < veri.length; i++) t += veri[i] * veri[i];
-			rms = Math.sqrt(t / veri.length);
-		}
-		const db = rms > 0 ? 20 * Math.log10(rms) : -100;
+		analiz.getFloatTimeDomainData(veri);
+		let t = 0;
+		for (const x of veri) t += x * x;
+		const db = t > 0 ? 10 * Math.log10(t / veri.length) : -100;
 		const simdi = Date.now();
 		if (db > -48) sonSes = simdi;
 		geri(simdi - sonSes < 350, Math.max(0, Math.min(1, (db + 60) / 50)));
@@ -5611,7 +5576,7 @@ function videoyaBagla(v, iz) {
 		return;
 	}
 	if (mevcut !== iz) dene(() => (v.srcObject = new MediaStream([iz])));
-	if (v.paused) oynat(v).catch(() => {});
+	if (v.paused) v.play().catch(() => {});
 }
 function tamEkran(kap, v) {
 	if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
@@ -5679,7 +5644,6 @@ function yayinKarti(es) {
 		const y = (sesDurumlari.get(es.ad) || {}).yayin || {};
 		const ekranli = !!y.goruntu;
 		const izliyorum = es.izliyorum;
-		kok.classList.toggle('ekransiz', !ekranli);
 		aciklama.textContent = ekranli ? ' ekranını paylaşıyor' : ' ekransız paylaşıyor · yalnızca ses';
 		sahne.hidden = !ekranli || !izliyorum;
 		tam.hidden = sahne.hidden;
@@ -5719,7 +5683,6 @@ function benimYayinKartim() {
 	const guncelle = () => {
 		const kisi = esSayisi();
 		const izleyen = [...esler.values()].filter((e) => !e.bekleniyor && e.izliyor).length;
-		kok.classList.toggle('ekransiz', yayin.ekransiz);
 		if (yayin.ekransiz) metin.textContent = 'Ekransız paylaşıyorsun · yalnızca ses gidiyor' + (kisi ? '' : ' · kanalda yalnızsın');
 		else metin.textContent = 'Ekranını paylaşıyorsun' + (kisi ? ` · ${izleyen}/${kisi} kişi izliyor` : ' · kanalda yalnızsın');
 		metin.title = yayin.aygitAdi ? 'Ses: ' + yayin.aygitAdi : '';
@@ -5839,7 +5802,7 @@ function sesCal(tur) {
 // ---------------------------------------------------------------- gözcü, istatistik, teşhis
 
 // Ses gözcüsü: çalmayan eş varsa her saniye yeniden dener ve görünen düğmeyi açar (bazı mobil
-// tarayıcılarda play() sözü hiç sonuçlanmıyor, hata yolundaki düğme hiç çıkmıyordu).
+// tarayıcılarda play() sözü hiç sonuçlanmaz: düğme yalnızca hataya bağlı olsa çıkmazdı).
 let sesGozcu = null;
 function sesGozcuBaslat() {
 	if (sesGozcu) return;
@@ -5855,7 +5818,7 @@ function sesGozcuBaslat() {
 			}
 			es.calmaDenemesi = (es.calmaDenemesi || 0) + 1;
 			if (es.calmaDenemesi >= 2) bekleyen++;
-			if (es.calmaDenemesi % 3 === 0) for (const a of bekleyenler) oynat(a).catch(() => {});
+			if (es.calmaDenemesi % 3 === 0) for (const a of bekleyenler) a.play().catch(() => {});
 		}
 		$('ses-ac').hidden = !bekleyen;
 	}, 1000);
@@ -5870,14 +5833,12 @@ function sesGozcuDurdur() {
 //
 // Ses kalitesi: paket kaybı değil DUYULAN bozulma ölçülür (kısa kayıpları Opus'un yedek verisi ve kayıp
 // gizleme duyulmaz kılar): alıcının kayıp yüzünden uydurmak zorunda kaldığı ses (concealedSamples;
-// sessiz olanlar hariç) son ~10 saniyede toplam sesin ne kadarı? (Bu ölçü yoksa — eski tarayıcı — 10
-// sn'lik kayıp oranı.) Bağlantı yeni kurulduysa ya da karşı taraf ses göndermiyorsa karar verilmez.
+// sessiz olanlar hariç) son ~10 saniyede toplam sesin ne kadarı? Bağlantı yeni kurulduysa, karşı taraf
+// ses göndermiyorsa ya da gelen ses çalınmıyorsa karar verilmez.
 // Yalnızca mikrofon kanalının istatistikleri kullanılır (yayın sesi ve görüntü ayrı kanallardadır).
 const KALITE_PENCERESI = 5; // ölçüm (2 sn'de bir) → ~10 sn
 const GIZLEME_ORTA = 0.03;
 const GIZLEME_KOTU = 0.1;
-const KAYIP_ORTA = 0.04;
-const KAYIP_KOTU = 0.12;
 
 let istatistikZamanlayici = null;
 function istatistikBaslat() {
@@ -5888,23 +5849,13 @@ function istatistikDurdur() {
 	istatistikZamanlayici = null;
 }
 
-// RTCRtpReceiver/Sender.getStats yalnızca o kanalın raporunu verir (yoksa bağlantınınki).
-async function kanalRaporu(nesne, pc) {
-	try {
-		if (nesne && typeof nesne.getStats === 'function') return await nesne.getStats();
-	} catch {}
-	return pc.getStats();
-}
-// Rapordaki ses kaydı: birden çok varsa izin kimliği tutan, yoksa ilki.
-function sesKaydi(rapor, tur, iz) {
-	let ilk = null;
-	let eslesen = null;
+// Bir kanalın raporundaki (receiver.getStats, sender.getStats: yalnızca o kanalınki) kayıt.
+function raporKaydi(rapor, tur) {
+	let kayit = null;
 	rapor.forEach((r) => {
-		if (r.type !== tur || (r.kind && r.kind !== 'audio') || (r.mediaType && r.mediaType !== 'audio')) return;
-		if (!ilk) ilk = r;
-		if (iz && r.trackIdentifier === iz.id) eslesen = r;
+		if (r.type === tur) kayit = r;
 	});
-	return eslesen || ilk;
+	return kayit;
 }
 function seciliCift(rapor) {
 	let cift = null;
@@ -5921,7 +5872,7 @@ function seciliCift(rapor) {
 
 // Son ~10 saniyenin ölçümlerinden kalite sınıfı: '' (iyi), 'orta', 'kotu'.
 function kaliteHesapla(pencere) {
-	const ornekler = pencere.filter((d) => d.alinan > 0 && !d.erken);
+	const ornekler = pencere.filter((d) => d.alinan > 0 && d.ornek > 0 && !d.erken);
 	let alinan = 0;
 	let kayip = 0;
 	for (const d of pencere) {
@@ -5932,20 +5883,12 @@ function kaliteHesapla(pencere) {
 	if (ornekler.length < 2) return { sinif: '', kayip: kayipOrani, gizleme: null, olculdu: false };
 	let ornek = 0;
 	let gizli = 0;
-	let gizlemeVar = true;
 	for (const d of ornekler) {
-		if (d.ornek == null || d.ornek <= 0) gizlemeVar = false;
-		else {
-			ornek += d.ornek;
-			gizli += d.gizli;
-		}
+		ornek += d.ornek;
+		gizli += d.gizli;
 	}
-	if (gizlemeVar && ornek > 0) {
-		const g = gizli / ornek;
-		return { sinif: g >= GIZLEME_KOTU ? 'kotu' : g >= GIZLEME_ORTA ? 'orta' : '', kayip: kayipOrani, gizleme: g, olculdu: true };
-	}
-	const k = kayipOrani || 0;
-	return { sinif: k >= KAYIP_KOTU ? 'kotu' : k >= KAYIP_ORTA ? 'orta' : '', kayip: kayipOrani, gizleme: null, olculdu: true };
+	const g = gizli / ornek;
+	return { sinif: g >= GIZLEME_KOTU ? 'kotu' : g >= GIZLEME_ORTA ? 'orta' : '', kayip: kayipOrani, gizleme: g, olculdu: true };
 }
 const yuzdeYaz = (x) => '%' + (Math.round(x * 1000) / 10).toLocaleString('tr-TR');
 
@@ -5956,14 +5899,14 @@ function gelenFark(es, olcumAd, gelen, simdi) {
 	const onceki = es[olcumAd];
 	const o = {
 		zaman: simdi,
-		alinan: gelen.packetsReceived || 0,
-		kayip: gelen.packetsLost || 0,
-		bayt: gelen.bytesReceived || 0,
+		alinan: gelen.packetsReceived,
+		kayip: gelen.packetsLost,
+		bayt: gelen.bytesReceived,
 		ornek: gelen.totalSamplesReceived,
-		gizli: gelen.concealedSamples != null ? gelen.concealedSamples - (gelen.silentConcealedSamples || 0) : null,
+		gizli: gelen.concealedSamples - gelen.silentConcealedSamples,
 		gizliTum: gelen.concealedSamples,
 		// Alıcı tamponu: çalınan her örnek tamponda toplam ne kadar bekledi (sesin gecikmesine eklenen)
-		// ve tarayıcının hedeflediği bekleme.
+		// ve tarayıcının hedeflediği bekleme (Safari vermiyor).
 		yayilan: gelen.jitterBufferEmittedCount,
 		tampon: gelen.jitterBufferDelay,
 		hedef: gelen.jitterBufferTargetDelay,
@@ -5975,21 +5918,21 @@ function gelenFark(es, olcumAd, gelen, simdi) {
 	};
 	es[olcumAd] = o;
 	if (!onceki || simdi - onceki.zaman <= 400) return null;
-	const fark = (a) => (o[a] != null && onceki[a] != null ? Math.max(0, o[a] - onceki[a]) : null);
+	const fark = (a) => Math.max(0, o[a] - onceki[a]);
 	const yayilan = fark('yayilan');
-	const tamponMs = (a) => (yayilan > 0 && fark(a) != null ? Math.round((1000 * fark(a)) / yayilan) : null);
+	const tamponMs = (a) => (yayilan > 0 && o[a] != null ? Math.round((1000 * fark(a)) / yayilan) : null);
 	return {
 		alinan: o.alinan - onceki.alinan,
-		kayip: Math.max(0, o.kayip - onceki.kayip),
-		ornek: o.ornek != null && onceki.ornek != null ? o.ornek - onceki.ornek : null,
+		kayip: fark('kayip'),
+		ornek: o.ornek - onceki.ornek,
 		gizli: fark('gizli'),
 		gizliTum: fark('gizliTum'),
 		kbps: Math.max(0, Math.round(((o.bayt - onceki.bayt) * 8) / (simdi - onceki.zaman))),
 		sn: (simdi - onceki.zaman) / 1000,
 		tamponMs: tamponMs('tampon'),
 		hedefMs: tamponMs('hedef'),
-		hizlandirmaMs: fark('hizlandirma') != null ? Math.round(fark('hizlandirma') / 48) : null,
-		yavaslatmaMs: fark('yavaslatma') != null ? Math.round(fark('yavaslatma') / 48) : null,
+		hizlandirmaMs: Math.round(fark('hizlandirma') / 48),
+		yavaslatmaMs: Math.round(fark('yavaslatma') / 48),
 		gizlemeOlayi: fark('gizlemeOlayi'),
 		// Bağlantı yeni kurulduysa (alıcı tamponu dolarken biraz ses uydurulur) sayılmaz.
 		erken: simdi - (es.baglandiZaman || 0) < 6000,
@@ -6000,7 +5943,7 @@ function gelenFark(es, olcumAd, gelen, simdi) {
 // yazılır; o kanalda RED anlaşılmışsa o eşte RED bırakılır (düz Opus'la yeniden anlaşılır).
 function cozumGozcusu(es, kanal, tr, d) {
 	if (!es.cozulemeyen) es.cozulemeyen = {};
-	const bozuk = !d.erken && d.kbps >= 8 && d.ornek > 0 && d.gizliTum != null && d.gizliTum / d.ornek > 0.9;
+	const bozuk = !d.erken && d.kbps >= 8 && d.ornek > 0 && d.gizliTum / d.ornek > 0.9;
 	es.cozulemeyen[kanal] = bozuk ? (es.cozulemeyen[kanal] || 0) + 1 : 0;
 	if (es.cozulemeyen[kanal] !== 3) return;
 	const red = !!tr && redAnlasildi(tr, 'gelen');
@@ -6012,7 +5955,7 @@ function cozumGozcusu(es, kanal, tr, d) {
 // çözer. Paketler geldiği halde çözülen örnek sayısı (totalSamplesReceived) artmıyorsa öğenin ses
 // çıkışı ölmüştür (telefonda arka plandan dönünce: ses gelmiyor, kanaldan çıkıp girince düzeliyordu).
 // İki ölçüm (~4 sn) üst üste sürerse öğe akışa yeniden bağlanır (yeni ses çıkışı açılır); sürerse
-// ~16 sn'de bir yinelenir. Örnek sayısını vermeyen tarayıcıda (d.ornek null) bir şey yapılmaz.
+// ~16 sn'de bir yinelenir.
 function calmaGozcusu(es, kanal, oge, d) {
 	if (!es.calmaTakildi) es.calmaTakildi = {};
 	const takildi = !!oge && !!oge.srcObject && !oge.paused && !oge.muted && oge.volume > 0 && d.ornek === 0 && d.alinan >= 20;
@@ -6060,9 +6003,9 @@ function oynatmaOlc(rapor, simdi) {
 	oynatmaOkundu = simdi;
 	let o = null;
 	rapor.forEach((x) => {
-		if (x.type === 'media-playout' && (x.kind || 'audio') === 'audio') o = x;
+		if (x.type === 'media-playout') o = x;
 	});
-	if (!o || o.totalSamplesCount == null || o.totalPlayoutDelay == null) return;
+	if (!o) return; // Firefox ve Safari vermiyor
 	const a = oynatmaOlcumu;
 	oynatmaOlcumu = { zaman: simdi, ornek: o.totalSamplesCount, gecikme: o.totalPlayoutDelay };
 	if (a && simdi - a.zaman > 400 && o.totalSamplesCount > a.ornek) oynatmaGecikmesiMs = Math.round(((o.totalPlayoutDelay - a.gecikme) / (o.totalSamplesCount - a.ornek)) * 1000);
@@ -6077,9 +6020,9 @@ function aliciOzeti(d, gelen, oge) {
 		hizlandirmaMs: d.hizlandirmaMs,
 		yavaslatmaMs: d.yavaslatmaMs,
 		gizlemeOlayi: d.gizlemeOlayi,
-		titresimMs: gelen.jitter != null ? Math.round(gelen.jitter * 1000) : null,
+		titresimMs: Math.round(gelen.jitter * 1000),
 		paketSn: Math.round(d.alinan / Math.max(0.4, d.sn)),
-		cozuluyor: d.ornek == null ? null : d.ornek > 0,
+		cozuluyor: d.ornek > 0,
 		caliyor: oge && oge.srcObject ? !oge.paused && !oge.muted : null,
 	};
 }
@@ -6090,7 +6033,7 @@ function ogeyiYenidenBagla(oge) {
 		oge.srcObject = null;
 		oge.srcObject = akis;
 	});
-	oynat(oge).catch(() => {});
+	oge.play().catch(() => {});
 	setTimeout(sesAcDugmesiGuncelle, 300);
 }
 
@@ -6100,46 +6043,38 @@ async function istatistikTuru() {
 	let turnVar = false;
 	for (const es of [...esler.values()]) {
 		const pc = es.pc;
-		if (!pc || pc.connectionState !== 'connected') continue;
-		let gelenRapor;
-		let gidenRapor;
-		let yayinRapor = null;
+		if (!es.tr || pc.connectionState !== 'connected') continue;
 		// Paylaşımın sesi yalnızca o kişi sesli bir paylaşım yaparken ölçülür (kanal ayrı).
-		const yayinSesVar = !!((sesDurumlari.get(es.ad) || {}).yayin || {}).ses && !!es.trSes;
+		const yayinSesVar = !!((sesDurumlari.get(es.ad) || {}).yayin || {}).ses;
 		// Paylaştığım ses bu eşe ne hızla gidiyor (teşhis: gönderim düzenli mi).
-		const yayinGidiyor = !!yayin.ses && !!es.trSes && !!es.trSes.sender && !!es.trSes.sender.track;
+		const yayinGidiyor = !!yayin.ses && !!es.trSes.sender.track;
 		// Paylaştığım ekran bu eşe: çözünürlük, kare hızı, bit hızı ve neyin sınırladığı (teşhis).
-		const goruntuGidiyor = !!es.trGoruntu && !!es.trGoruntu.sender && !!es.trGoruntu.sender.track;
-		let yayinGidenRapor = null;
-		let goruntuGidenRapor = null;
-		let genelRapor;
+		const goruntuGidiyor = !!es.trGoruntu.sender.track;
+		let genelRapor, gelenRapor, gidenRapor, yayinRapor, yayinGidenRapor, goruntuGidenRapor;
 		try {
 			[genelRapor, gelenRapor, gidenRapor, yayinRapor, yayinGidenRapor, goruntuGidenRapor] = await Promise.all([
 				pc.getStats(),
-				kanalRaporu(es.tr && es.tr.receiver, pc),
-				kanalRaporu(es.tr && es.tr.sender, pc),
-				yayinSesVar ? kanalRaporu(es.trSes.receiver, pc) : null,
-				yayinGidiyor ? kanalRaporu(es.trSes.sender, pc) : null,
-				goruntuGidiyor ? kanalRaporu(es.trGoruntu.sender, pc) : null,
+				es.tr.receiver.getStats(),
+				es.tr.sender.getStats(),
+				yayinSesVar ? es.trSes.receiver.getStats() : null,
+				yayinGidiyor ? es.trSes.sender.getStats() : null,
+				goruntuGidiyor ? es.trGoruntu.sender.getStats() : null,
 			]);
 		} catch {
 			continue;
 		}
 		if (es.pc !== pc) continue;
 		const simdi = Date.now();
-		const yayinGiden = yayinGidenRapor ? sesKaydi(yayinGidenRapor, 'outbound-rtp', null) : null;
+		const yayinGiden = yayinGidenRapor && raporKaydi(yayinGidenRapor, 'outbound-rtp');
 		if (yayinGiden) {
-			const o = { zaman: simdi, bayt: yayinGiden.bytesSent || 0, paket: yayinGiden.packetsSent || 0 };
+			const o = { zaman: simdi, bayt: yayinGiden.bytesSent, paket: yayinGiden.packetsSent };
 			const a = es.yayinGidenOlcum;
 			if (a && simdi - a.zaman > 400) es.yayinGiden = { kbps: Math.round(((o.bayt - a.bayt) * 8) / (simdi - a.zaman)), paketSn: Math.round(((o.paket - a.paket) * 1000) / (simdi - a.zaman)) };
 			es.yayinGidenOlcum = o;
 		} else es.yayinGidenOlcum = es.yayinGiden = null;
-		let goruntuGiden = null;
-		if (goruntuGidenRapor) goruntuGidenRapor.forEach((r) => {
-			if (r.type === 'outbound-rtp' && (r.kind || r.mediaType) === 'video' && !goruntuGiden) goruntuGiden = r;
-		});
+		const goruntuGiden = goruntuGidenRapor && raporKaydi(goruntuGidenRapor, 'outbound-rtp');
 		if (goruntuGiden) {
-			const o = { zaman: simdi, bayt: goruntuGiden.bytesSent || 0 };
+			const o = { zaman: simdi, bayt: goruntuGiden.bytesSent };
 			const a = es.goruntuGidenOlcum;
 			es.goruntuGiden = {
 				kbps: a && simdi - a.zaman > 400 ? Math.round(((o.bayt - a.bayt) * 8) / (simdi - a.zaman)) : null,
@@ -6151,12 +6086,12 @@ async function istatistikTuru() {
 			};
 			es.goruntuGidenOlcum = o;
 		} else es.goruntuGidenOlcum = es.goruntuGiden = null;
-		const gelen = sesKaydi(gelenRapor, 'inbound-rtp', es.tr && es.tr.receiver && es.tr.receiver.track);
+		const gelen = raporKaydi(gelenRapor, 'inbound-rtp');
 		oynatmaOlc(genelRapor, simdi);
 		toplamBiriktir(es, genelRapor);
-		const giden = sesKaydi(gidenRapor, 'outbound-rtp', es.tr && es.tr.sender && es.tr.sender.track);
+		const giden = raporKaydi(gidenRapor, 'outbound-rtp');
 		// Paylaşımın sesi: kendi penceresinde kayıp ve uydurulan ses (teşhis ve ipucu için).
-		const yayinGelen = yayinRapor ? sesKaydi(yayinRapor, 'inbound-rtp', es.trSes.receiver.track) : null;
+		const yayinGelen = yayinRapor && raporKaydi(yayinRapor, 'inbound-rtp');
 		if (yayinGelen) {
 			const d = gelenFark(es, 'yayinOlcum', yayinGelen, simdi);
 			if (d) {
@@ -6199,7 +6134,7 @@ async function istatistikTuru() {
 			}
 		}
 		if (gelen) {
-			if (gelen.jitter != null) es.jitter = Math.round(gelen.jitter * 1000);
+			es.jitter = Math.round(gelen.jitter * 1000);
 			const d = gelenFark(es, 'olcum', gelen, simdi);
 			if (d) {
 				if (d.kbps > 0) {
@@ -6233,11 +6168,11 @@ async function istatistikTuru() {
 				'paylaşım ' + es.yayinSonKbps + ' kbps' + (es.yayinSonKayip != null ? ', ' + yuzdeYaz(es.yayinSonKayip / 100) + ' kayıp' : '') + (es.yayinSonGizleme != null ? ', ' + yuzdeYaz(es.yayinSonGizleme / 100) + ' ses uyduruldu' : ''),
 			);
 		}
-		if (es.tr && redAnlasildi(es.tr, 'giden')) ayrinti.push('kayıplara karşı yedekli (RED)');
+		if (redAnlasildi(es.tr, 'giden')) ayrinti.push('kayıplara karşı yedekli (RED)');
 		// Giden ses: mikrofon gerçekten karşıya gidiyor mu? (Tek yönlü ses şüphesinde kanıt.)
 		if (giden) {
 			const onceki = es.gidenOlcum;
-			const bayt = giden.bytesSent || 0;
+			const bayt = giden.bytesSent;
 			if (onceki && simdi - onceki.zaman > 400) {
 				const kbps = Math.round(((bayt - onceki.bayt) * 8) / (simdi - onceki.zaman));
 				es.sonGiden = kbps;
@@ -6249,7 +6184,7 @@ async function istatistikTuru() {
 						parcalar.push('mikrofon gitmiyor');
 						sinif = 'kotu';
 						ozet.mikSorun = true;
-						if (es.sifirGiden === 3) taniGonder({ olay: 'mik-gitmiyor', es: es.ad, iz: !!(es.tr && es.tr.sender && es.tr.sender.track), yon: es.tr ? es.tr.currentDirection || null : null });
+						if (es.sifirGiden === 3) taniGonder({ olay: 'mik-gitmiyor', es: es.ad, iz: !!es.tr.sender.track, yon: es.tr.currentDirection });
 					}
 				} else es.sifirGiden = 0;
 			}
@@ -6285,11 +6220,11 @@ function toplamBiriktir(es, rapor) {
 	rapor.forEach((r, id) => {
 		if (r.type === 'inbound-rtp') {
 			const onceki = es.sayaclar.get(id) || { alinan: 0, kayip: 0 };
-			const simdiki = { alinan: r.packetsReceived || 0, kayip: r.packetsLost || 0 };
+			const simdiki = { alinan: r.packetsReceived, kayip: r.packetsLost };
 			t.alinan += simdiki.alinan - onceki.alinan;
 			t.kayip += simdiki.kayip - onceki.kayip;
 			es.sayaclar.set(id, simdiki);
-		} else if (r.type === 'remote-inbound-rtp') gecikme ??= r.roundTripTime; // eski Firefox adres çiftinde vermiyor
+		} else if (r.type === 'remote-inbound-rtp') gecikme ??= r.roundTripTime; // Safari adres çiftinde vermiyor
 	});
 	if (gecikme != null) {
 		t.ping += gecikme * 1000;
@@ -6328,7 +6263,7 @@ function debugSor() {
 }
 function olcumlerGeldi(m) {
 	if (!sesKanal || m.kanal !== sesKanal) return;
-	const ciftler = m.ciftler || [];
+	const { ciftler } = m;
 	const benimki = (c) => c.a === benimAdim || c.b === benimAdim;
 	$('debug-durum').textContent = `${kanalAdi(sesKanal)} · ${sureYaz((Date.now() - sesGirisZamani) / 1000)}` + (ciftler.length ? '' : ' · kanalda yalnızsın');
 	$('debug-tablo').hidden = !ciftler.length;
@@ -6336,10 +6271,10 @@ function olcumlerGeldi(m) {
 }
 const kayipOrani = (y) => (y.alinan + y.kayip > 0 ? y.kayip / (y.alinan + y.kayip) : 0);
 const kayipYaz = (y) => '%' + (kayipOrani(y) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
-const sayiYaz = (n) => Number(n).toLocaleString('tr-TR');
+const sayiYaz = (n) => n.toLocaleString('tr-TR');
 function debugSatiri(c) {
 	const satir = el('tr');
-	const kim = el('td', 'debug-kim');
+	const kim = el('td');
 	kim.append(el('b', null, `${c.a} ↔ ${c.b}`));
 	const yonler = [c.ab && [c.a, c.b, c.ab], c.ba && [c.b, c.a, c.ba]].filter(Boolean);
 	for (const [gonderen, alan, y] of yonler) kim.append(el('small', null, `${gonderen} → ${alan}: ${sayiYaz(y.kayip)} (${kayipYaz(y)})`));
@@ -6757,12 +6692,11 @@ function grupAyariKapat() {
 	if (grupAyarOncekiOdak && grupAyarOncekiOdak.focus) grupAyarOncekiOdak.focus();
 }
 function grupBilgisiGeldi(m) {
-	const sayi = (n) => Number(n || 0).toLocaleString('tr-TR');
 	$('vt-boyut').textContent = boyutYaz(m.veritabani);
-	$('vt-mesaj').textContent = sayi(m.mesaj);
-	$('vt-dosya').textContent = sayi(m.dosya);
+	$('vt-mesaj').textContent = sayiYaz(m.mesaj);
+	$('vt-dosya').textContent = sayiYaz(m.dosya);
 	$('vt-bos').textContent = m.bosAlan == null ? 'bilinmiyor' : boyutYaz(m.bosAlan);
-	$('vt-surum').textContent = m.surum || '—';
+	$('vt-surum').textContent = m.surum;
 	$('temizle').disabled = false;
 }
 $('grup-ayar-ac').addEventListener('click', grupAyariAc);
@@ -6779,7 +6713,6 @@ $('temizle').addEventListener('click', () => {
 	pencereAc({
 		baslik: 'Sohbeti temizle',
 		metin: `${kapsam} ${ne} ve paylaşılan dosyaların kayıtları kalıcı olarak silinecek. Beyaz liste, kanallar ve ayarlar değişmez. Bu geri alınamaz.`,
-		girdi: false,
 		tamam: 'Temizle',
 		tehlike: true,
 		onay: () => {
@@ -6795,7 +6728,7 @@ function sohbetTemizlendi(m) {
 	const ilgili = (kanal) => !m.kanal || m.kanal === kanal;
 	if (m.ad) {
 		$('temizle').disabled = false;
-		durum(`${m.ad} sohbeti temizledi (${m.kanal ? '#' + kanalAdi(m.kanal) : 'tüm kanallar'}${m.once ? ', 1 günden eski' : ''}): ${Number(m.silinen || 0).toLocaleString('tr-TR')} mesaj silindi.`);
+		durum(`${m.ad} sohbeti temizledi (${m.kanal ? '#' + kanalAdi(m.kanal) : 'tüm kanallar'}${m.once ? ', 1 günden eski' : ''}): ${sayiYaz(m.silinen)} mesaj silindi.`);
 	}
 	if (!m.once) for (const id of [...okunmamis.keys()]) if (ilgili(id)) okunmamis.delete(id);
 	kanalListesiCiz();

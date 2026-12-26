@@ -29,7 +29,9 @@ var (
 
 const yardim = `Diszort sunucusu %s
 
-Çalıştır, http://127.0.0.1:8080'i aç. Durdurmak: Ctrl+C.
+Çalıştır, http://127.0.0.1:8080'i aç. Bir gruba girmek isteyen bu terminalde sorulur (e/h); ilk kişi
+buradan kabul edilir. Durdurmak: Ctrl+C.
+
 Bu dosyanın yanında durur:
   gruplar/       her klasör bir gruptur; grup açmak: mkdir "gruplar/Grubun Adı"
   ayarlar.txt    isteğe bağlı ayarlar (AD=değer)

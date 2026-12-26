@@ -12,8 +12,9 @@ Dosyalar da sunucuya yüklenmez, paylaşandan doğrudan alınır. Sunucu tek bir
 - **Gruplar:** sunucudaki `gruplar` klasörünün içindeki her klasör bir gruptur; kanalları, mesajları ve beyaz
   listesi kendisine aittir. Siteyi açan herkes grupların listesini görür, gireceğini seçip adını yazar. İçeriden
   kimse grup açamaz, adını değiştiremez, silemez: bunlar yalnızca [sunucudaki klasörle](#gruplar) olur.
-- **Beyaz liste:** her grubun kendisinin. Yeni gelen adını yazar; içeridekilerden biri onaylarsa cihazına o grup
-  için kişisel bir anahtar kaydedilir ve sonraki girişlerde soru sorulmaz. İçeridekiler birbirini atabilir.
+- **Beyaz liste:** her grubun kendisinin. Yeni gelen adını yazar; içeridekilerden biri ya da sunucuyu çalıştıran
+  ([kendi terminalinden](#sunucu)) kabul ederse cihazına o grup için kişisel bir anahtar kaydedilir ve sonraki
+  girişlerde soru sorulmaz. İçeridekiler birbirini atabilir.
 - **Yazılı kanallar:** mesajlar yalnızca sunucuda durur (girenlerin cihazına kaydedilmez), bir haftadan eskiler
   kendiliğinden silinir; bahsetme, tıklanabilir bağlantılar, resim büyüteci.
 - **P2P dosya paylaşımı, boyut sınırı yok:** dosya sunucuya yüklenmez; sohbete yalnızca adı ve boyutu
@@ -37,9 +38,9 @@ Dosyalar da sunucuya yüklenmez, paylaşandan doğrudan alınır. Sunucu tek bir
   seviye çubuğuyla aynı ölçek, çubukta çizgi olarak görünür): ses eşiğin altındayken gönderilmez; eşiği
   geçince hemen açılır, altında 300 ms kalınca kapanır (kelime sonları kesilmez). Konuşurken de
   değiştirilebilir. Otomatik kazanç (AGC) yok (hep kapalı istenir). **Yankı engelleme** aç/kapa,
-  varsayılan kapalı (çıkış aygıtından bağımsız; eski sürümlerin "açık" kaydı taşınmaz): hoparlörle
-  konuşan açar, yoksa kanaldakiler kendi seslerini geri duyar. RNNoise yankıyı silmez: yankı da konuşma.
-  Bilgisayar sesi (paylaşım) bu yoldan geçmez.
+  varsayılan kapalı (çıkış aygıtından bağımsız): hoparlörle konuşan açar, yoksa kanaldakiler kendi
+  seslerini geri duyar. RNNoise yankıyı silmez: yankı da konuşma. Bilgisayar sesi (paylaşım) bu yoldan
+  geçmez.
 - **Susturunca mikrofon tamamen kapanır** (her cihazda; sağırlaştırınca da): tarayıcının kayıt
   göstergesi söner. Telefonda açık mikrofon telefonu görüşme kipinde tutar (Bluetooth kulaklık tek
   kanallı, boğuk görüşme sesine geçer; çalan ses telefonun görüşme işlemlerinden geçer): susturulmuş
@@ -163,20 +164,28 @@ mkdir -p "gruplar/Arkadaşlar"
 ./diszort-sunucu-linux-x64
 ```
 
-Site http://127.0.0.1:8080 adresinde açılır; durdurmak `Ctrl+C`. Her şeyi programın yanında durur: `gruplar/`
-(mesajlar, beyaz listeler), isteğe bağlı [`ayarlar.txt`](#ayarlar) ve ses teşhisinin günlüğü `tani.log`. Taşımak,
-yedeklemek ya da geri yüklemek: sunucuyu durdurup klasörü kopyala.
+Site http://127.0.0.1:8080 adresinde açılır. Bir gruba girmek isteyen bu terminalde de sorulur:
+
+```
+[Arkadaşlar] taha girmek istiyor. Kabul edilsin mi? (e/h)
+```
+
+`e` yazıp Enter'a basınca girer. İlk kişi (kendin) böyle girer; sonrakileri içeridekiler siteden de kabul edebilir.
+
+Durdurmak `Ctrl+C`. Her şeyi programın yanında durur: `gruplar/` (mesajlar, beyaz listeler), isteğe bağlı
+[`ayarlar.txt`](#ayarlar) ve ses teşhisinin günlüğü `tani.log`. Taşımak, yedeklemek ya da geri yüklemek: sunucuyu
+durdurup klasörü kopyala.
 
 ### Gruplar
 
 `gruplar` içindeki her klasör bir gruptur, klasörün adı grubun adıdır. Sunucu çalışırken de değiştirilebilir;
 birkaç saniyede görür.
 
-- **Açmak:** `mkdir "gruplar/Oyun Gecesi"`. Yeni gruba ilk gelen adını yazıp doğrudan girer, çünkü kapıyı açacak
-  kimse yoktur; sonrakiler kapıyı çalar, içeridekilerden biri kabul eder. Klasörü açınca hemen gir.
-- **Sıfırlamak:** klasördeki `sohbet.db`'yi sil. Beyaz liste, mesajlar ve kanallar gider, ilk gelen yine doğrudan
-  girer. Herkes anahtarını kaybettiyse (içeride kabul edecek kimse kalmadı) ya da yeni gruba senden önce bir
-  yabancı girdiyse gerekir.
+- **Açmak:** `mkdir "gruplar/Oyun Gecesi"`. İçeride kimse olmadığından ilk kişi sunucunun terminalinden kabul edilir.
+- **Kabul etmek:** kapıyı çalan hem içeridekilere hem sunucunun terminalinde sorulur, ilk yanıt geçerlidir. Birden
+  çok kişi bekliyorsa yanıta kişinin numarası da yazılır (`e3`, `h3`); `?` bekleyenleri listeler. Yanıt alamayan
+  iki dakika sonra düşer, yeniden isteyebilir. Herkes anahtarını kaybettiyse de buradan girilir.
+- **Sıfırlamak:** klasördeki `sohbet.db`'yi sil: beyaz liste, mesajlar ve kanallar gider.
 - **Adını değiştirmek:** klasörün adını değiştir; üyeler ve mesajlar kalır.
 - **Kapatmak:** klasörü `gruplar`'dan çıkar ya da sil (mesajları ve beyaz listesi de içindedir).
 
@@ -198,17 +207,19 @@ aktarımı). TURN Caddy'den geçmez; makinenin dış IP'si kendiliğinden bulunu
 
 ### Arka planda çalıştırmak
 
-Terminal kapanınca da sürsün:
+tmux'ta (`sudo apt install tmux`) çalışırsa terminal kapanınca da sürer, girmek isteyen olunca geri dönüp kabul
+edersin:
 
 ```sh
-nohup ./diszort-sunucu-linux-x64 >>sunucu.log 2>&1 &
+tmux new -s diszort
 ```
 
-Durdurmak: `pkill diszort-sunucu`. Makine açılınca kendiliğinden başlasın diye `crontab -e` ile şu satırı ekle
-(klasörün yolunu değiştir):
+Açılan pencerede `./diszort-sunucu-linux-x64`. Ayrılmak: `Ctrl+B`, sonra `D` (sunucu çalışmayı sürdürür). Geri dönmek:
+`tmux attach -t diszort`. Makine açılınca kendiliğinden başlasın diye `crontab -e` ile şu satırı ekle (klasörün yolunu
+değiştir):
 
 ```
-@reboot cd /home/ben/diszort && ./diszort-sunucu-linux-x64 >>sunucu.log 2>&1
+@reboot cd /home/ben/diszort && tmux new-session -d -s diszort ./diszort-sunucu-linux-x64
 ```
 
 Program çökerse kendini yeniden açar.
@@ -243,9 +254,8 @@ dosyasını indir, kendi klasörüne koy, çift tıkla (ya da terminalde çalı�
 Windows ilk açılışta "kişisel bilgisayarınızı korudu" diyebilir: **Ek bilgi → Yine de çalıştır**. Başka bir
 şey gerekmez.
 
-İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir: birini seçip adını yazarsın, içeridekilerden biri
-kabul edince girersin ([yeni gruba ilk gelen](#gruplar) doğrudan girer). Sonraki açılışlarda son grubuna doğrudan
-girilir. Ayarlar programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı yalnızca sen
+İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir: birini seçip adını yazarsın, içeridekilerden biri ya
+da [sunucuyu çalıştıran](#gruplar) kabul edince girersin. Sonraki açılışlarda son grubuna doğrudan girilir. Ayarlar programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı yalnızca sen
 okuyabilirsin); mesajlar kaydedilmez, başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
 
 **Güncelleme kendiliğinden:** her açılışta yeni sürüm yayınlanmış mı diye bakar; varsa indirir,

@@ -14,9 +14,8 @@ import (
 // Giriş: beyaz liste + kapıyı çalma. Her grubun kendi beyaz listesi vardır.
 //
 // Anahtarı olan (beyaz listedeki) kişi doğrudan girer. Anahtarı olmayan ya da anahtarı geçersiz olan kişi
-// "kapıyı çalar": içerideki herkese sorulur, biri kabul ederse o kişiye özel yeni bir anahtar üretilir
-// (istemci cihazında saklar). Reddedilirse ya da kimse içeride değilse giremez. Yeni grupta kapıyı açacak
-// kimse yoktur: ilk gelen doğrudan girer.
+// "kapıyı çalar": içerideki herkese ve sunucunun terminaline (konsol.go) sorulur, biri kabul ederse o kişiye
+// özel yeni bir anahtar üretilir (istemci cihazında saklar). Reddedilirse ya da kimse yanıt vermezse giremez.
 
 const (
 	// Kişiye özel anahtar: 64 rastgele bayt = 512 bit (128 hex karakter).
@@ -31,6 +30,8 @@ var anahtarKalibi = regexp.MustCompile(`^[0-9a-f]{128}$`)
 // istek: kapıda bekleyen biri.
 type istek struct {
 	id, ad string
+	no     int  // terminaldeki numarası
+	yalin  bool // terminalde numarasız soruldu
 	b      *baglanti
 	zaman  time.Time
 	// kayitli: bu ad zaten beyaz listede (yeni cihaz ya da adı taklit eden biri). Kabul edilirse eski anahtar
@@ -98,12 +99,6 @@ func girisYap(b *baglanti, m ileti) {
 			b.girisRed("anahtar", "Anahtar geçersiz; adını yazıp izin iste.")
 		} else {
 			b.girisRed("ad", "Ad gerekli.")
-		}
-		return
-	}
-	if len(g.uyeler) == 0 {
-		if !g.uyeYap(b, ad, "gruba ilk giren oldu") {
-			b.girisRed("kaydedilemedi", "Kaydedilemedin (sunucunun diski dolu olabilir); tekrar dene.")
 		}
 		return
 	}
@@ -217,9 +212,7 @@ func (g *grup) baglantiKoptu(b *baglanti) {
 	if g.kapali {
 		return
 	}
-	if b.istek != nil {
-		g.istekKapat(b.istek, false)
-	}
+	girisIptal(b, nil)
 	g.ayril(b)
 }
 
@@ -243,10 +236,6 @@ func kapiCal(b *baglanti, ad string, anahtarGecersiz bool) {
 		b.girisRed("dolu", fmt.Sprintf("Grup dolu (en fazla %d kişi).", g.kisiLimiti))
 		return
 	}
-	if len(g.icerde) == 0 {
-		b.girisRed("kimse-yok", "Şu an içeride kimse yok; biraz sonra tekrar dene.")
-		return
-	}
 	// Bu bağlantının ve bu adın eski isteği düşer (adını düzeltip yeniden çalan kendi sınırına takılmasın).
 	// Aynı adla başka biri bekliyorsa ona söylenir; yoksa karşılığı hiç gelmeyecek bir yanıtı beklerdi.
 	for _, i := range slices.Clone(g.istekler) {
@@ -268,17 +257,19 @@ func kapiCal(b *baglanti, ad string, anahtarGecersiz bool) {
 		b.girisRed("cok-istek", "Çok fazla istek; biraz bekle.")
 		return
 	}
-	i := &istek{id: rastgeleHex(6), ad: ad, b: b, zaman: time.Now(), kayitli: kayitli}
+	g.s.istekNo++
+	i := &istek{id: rastgeleHex(6), no: g.s.istekNo, ad: ad, b: b, zaman: time.Now(), kayitli: kayitli}
 	b.istek = i
 	g.istekler = append(g.istekler, i)
-	b.gonder(o{"type": "bekleniyor", "ad": ad, "anahtarGecersiz": anahtarGecersiz})
+	b.gonder(o{"type": "bekleniyor", "anahtarGecersiz": anahtarGecersiz})
 	g.herkes(i.duyuru(), nil)
-	g.logla("%s izin istiyor (%d kişiye soruldu)", ad, len(g.icerde))
+	g.s.konsolaSor(i)
 }
 
 func girisIptal(b *baglanti, _ ileti) {
-	if b.istek != nil {
-		b.g.istekKapat(b.istek, false)
+	if i := b.istek; i != nil {
+		b.g.istekKapat(i, false)
+		b.g.logla("%s girmekten vazgeçti", i.ad)
 	}
 }
 
@@ -290,28 +281,34 @@ func girisKarari(b *baglanti, m ileti) {
 		b.hata("Bu giriş isteği artık geçerli değil.")
 		return
 	}
-	i := g.istekler[n]
-	if !m.evet("kabul") {
+	if hata := g.karar(g.istekler[n], m.evet("kabul"), b.ad); hata != "" {
+		b.hata(hata)
+	}
+}
+
+// karar: kapıda bekleyene verilen yanıtı uygular; uygulanamadıysa nedenini döndürür. kim: yanıtlayan.
+func (g *grup) karar(i *istek, kabul bool, kim string) string {
+	if !kabul {
 		g.istekKapat(i, false)
 		i.b.girisRed("reddedildi", "Giriş isteğin reddedildi.")
-		g.logla("%s reddedildi (%s)", i.ad, b.ad)
-		return
+		g.logla("%s reddedildi (%s)", i.ad, kim)
+		return ""
 	}
 	select {
 	case <-i.b.bitti: // kapıyı çalan az önce vazgeçti: anahtar kimseye ulaşmayacak
-		g.istekKapat(i, false)
-		return
+		girisIptal(i.b, nil)
+		return ""
 	default:
 	}
 	if !g.uye(i.ad) && len(g.uyeler) >= g.kisiLimiti {
-		b.hata(fmt.Sprintf("Beyaz liste dolu (%d/%d); önce birini at.", len(g.uyeler), g.kisiLimiti))
 		g.istekKapat(i, false)
 		i.b.girisRed("dolu", fmt.Sprintf("Grup dolu (en fazla %d kişi).", g.kisiLimiti))
-		return
+		return fmt.Sprintf("Beyaz liste dolu (%d/%d); önce birini at.", len(g.uyeler), g.kisiLimiti)
 	}
-	if !g.uyeYap(i.b, i.ad, "kabul edildi ("+b.ad+")") {
-		b.hata("Kişi kaydedilemedi; tekrar dene.") // istek duruyor
+	if !g.uyeYap(i.b, i.ad, "kabul edildi ("+kim+")") {
+		return "Kişi kaydedilemedi; tekrar dene." // istek duruyor
 	}
+	return ""
 }
 
 // kapiyaBak: karar verilmeyen istekler ve giriş yapmadan duran bağlantılar düşer.
@@ -319,7 +316,8 @@ func (g *grup) kapiyaBak() {
 	for _, i := range slices.Clone(g.istekler) {
 		if time.Since(i.zaman) >= kapidaBekleme {
 			g.istekKapat(i, false)
-			i.b.girisRed("zaman-asimi", "İstek zaman aşımına düştü; tekrar dene.")
+			i.b.girisRed("zaman-asimi", "Kimse yanıt vermedi; biraz sonra tekrar dene.")
+			g.logla("%s yanıt alamadı", i.ad)
 		}
 	}
 	for b := range g.baglantilar {
