@@ -467,7 +467,7 @@ func (e *TamEkran) sohbet(w, h int) []string {
 		if u.grup.Ad != "" {
 			baslik = ui.Kalin(u.grup.Ad) + " grubuna giriliyor"
 		}
-		return orta(append(append([]string{baslik, ""}, sar(u.girisNotu(), min(w, 60), 0)...), "", ui.Soluk("Esc: gruplar"))...)
+		return orta(append(append([]string{baslik, ""}, sar(girisNotu, min(w, 60), 0)...), "", ui.Soluk("Esc: gruplar"))...)
 	case !u.oturumVardi && u.durduruldu:
 		return orta(ui.Soluk("Bağlı değil · komut konsolunda: bağlan · gruplar"))
 	case !u.oturumVardi:

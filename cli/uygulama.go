@@ -188,9 +188,8 @@ type grupDurumu struct {
 	grup Grup // ID "": grup seçilmedi
 
 	// bağlantı
-	asama         string // girişte cevabı beklenen soru: "grup", "ad", "davet"
+	asama         string // girişte cevabı beklenen soru: "grup", "ad"
 	girisAdi      string
-	girisDaveti   string
 	ws            *soket
 	bagli         bool
 	oturumVardi   bool
@@ -1289,7 +1288,7 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 	u.frenDenemesi = 0
 	u.iceAyarla(m.Ice)
 	u.grup = m.Grup
-	u.ben, u.girisAdi, u.girisDaveti = m.Ad, m.Ad, ""
+	u.ben, u.girisAdi = m.Ad, m.Ad
 	u.ayar.Grup, u.ayar.Ad = m.Grup.ID, m.Ad // sonraki açılışta doğrudan bu gruba
 	u.grupAyari().Anahtar = m.Anahtar
 	u.ayarKaydet()
@@ -1368,8 +1367,6 @@ func (u *Uygulama) girisReddi(m Gelen) {
 		u.grupSor(metin)
 	case u.oturumVardi:
 		u.oturumuBitir(metin + " (yeniden denemek: /bağlan · başka grup: /gruplar)")
-	case m.Kod == "davet":
-		u.davetSor(metin)
 	default:
 		if m.Kod == "anahtar" {
 			u.grupAyari().Anahtar = ""

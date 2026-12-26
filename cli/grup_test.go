@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	ikiGrup = `[{"id":"g1","ad":"Arkadaşlar","cevrimici":2,"davet":false},{"id":"g2","ad":"Oyun Gecesi","cevrimici":0,"davet":true}]`
+	ikiGrup = `[{"id":"g1","ad":"Arkadaşlar","cevrimici":2},{"id":"g2","ad":"Oyun Gecesi","cevrimici":0}]`
 	hazirG2 = `{"type":"hazir","ad":"taha","grup":{"id":"g2","ad":"Oyun Gecesi"},"anahtar":"b","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[{"ad":"taha"}]}`
 )
 
@@ -54,8 +54,8 @@ func TestGrupBul(t *testing.T) {
 	}
 }
 
-// İlk açılış: gruplar görünür, seçilir, ad sorulur; boş gruba davet koduyla girilir. Sonraki açılışta doğrudan
-// o gruba, anahtarıyla.
+// İlk açılış: gruplar görünür, seçilir, ad sorulur; kapıyı açacak kimse yoksa nedeni yazar, yeniden sorulur.
+// Sonraki açılışta doğrudan o gruba, anahtarıyla.
 func TestGrubaIlkGiris(t *testing.T) {
 	s := sahteSunucuAc(t)
 	u := yeniAcilan(t, s)
@@ -65,13 +65,13 @@ func TestGrubaIlkGiris(t *testing.T) {
 	donene(t, u, "ulaşılamadığı yazıldı", func() bool { return strings.Contains(e.bildirim, "ulaşılamadı") })
 	s.grupListesi(ikiGrup)
 	gorunsun(t, u, "1  Arkadaşlar · 2 çevrimiçi")
-	gorunsun(t, u, "2  Oyun Gecesi · davet koduyla girilir")
+	gorunsun(t, u, "2  Oyun Gecesi · çevrimiçi kimse yok")
 	if ekran := ekrani(u); !strings.Contains(ekran, "Hangi grup?") || strings.Contains(ekran, "YAZILI") {
 		t.Fatalf("seçim ekranı:\n%s", ekran)
 	}
 	// Liste kendiliğinden tazelenir; yazılmakta olan cevap silinmez.
 	e.harf('4')
-	s.grupListesi(strings.Replace(ikiGrup, "]", `,{"id":"g3","ad":"Yeni Açılan","cevrimici":0,"davet":true}]`, 1))
+	s.grupListesi(strings.Replace(ikiGrup, "]", `,{"id":"g3","ad":"Yeni Açılan","cevrimici":0}]`, 1))
 	gorunsun(t, u, "3  Yeni Açılan")
 	if string(e.girdi) != "4" {
 		t.Fatalf("yazılan silindi: %q", string(e.girdi))
@@ -83,19 +83,18 @@ func TestGrubaIlkGiris(t *testing.T) {
 	gorunsun(t, u, "Adın")
 	yaz(e, "  ")
 	gorunsun(t, u, "Bir ad yaz.")
-	yaz(e, "taha")
-	gorunsun(t, u, "Davet kodu")
 	if n, _ := s.sayilar(); n != 0 {
-		t.Fatal("kod yazılmadan bağlanıldı")
+		t.Fatal("ad yazılmadan bağlanıldı")
 	}
-	yaz(e, "yanlış")
-	if g := s.bekle(t, u, "giris"); s.grubu(0) != "g2" || g["ad"] != "taha" || g["davet"] != "yanlış" || g["anahtar"] != "" {
+	yaz(e, "taha")
+	if g := s.bekle(t, u, "giris"); s.grubu(0) != "g2" || g["ad"] != "taha" || g["anahtar"] != "" {
 		t.Fatalf("grup %q, giriş %v", s.grubu(0), g)
 	}
-	s.yolla(t, 0, `{"type":"giris-red","kod":"davet","message":"Davet kodu yanlış."}`)
-	gorunsun(t, u, "Davet kodu yanlış.")
-	yaz(e, "ABCD-EFGH")
-	if g := s.bekle(t, u, "giris"); g["ad"] != "taha" || g["davet"] != "ABCD-EFGH" {
+	s.yolla(t, 0, `{"type":"giris-red","kod":"kimse-yok","message":"Şu an içeride kimse yok; biraz sonra tekrar dene."}`)
+	gorunsun(t, u, "Şu an içeride kimse yok")
+	gorunsun(t, u, "Adın [taha]")
+	yaz(e, "")
+	if g := s.bekle(t, u, "giris"); g["ad"] != "taha" {
 		t.Fatalf("giriş %v", g)
 	}
 	s.yolla(t, 1, hazirG2)
@@ -110,7 +109,7 @@ func TestGrubaIlkGiris(t *testing.T) {
 	u = yeniUygulama(a, false, true, nil)
 	t.Cleanup(u.gruptanCik)
 	u.basla()
-	if g := s.bekle(t, u, "giris"); s.grubu(2) != "g2" || g["anahtar"] != "b" || g["davet"] != "" || u.ekran.soru != nil {
+	if g := s.bekle(t, u, "giris"); s.grubu(2) != "g2" || g["anahtar"] != "b" || u.ekran.soru != nil {
 		t.Fatalf("yeniden açılış: grup %q, giriş %v", s.grubu(2), g)
 	}
 }
@@ -134,7 +133,7 @@ func TestGrupAdresten(t *testing.T) {
 	gorunsun(t, u, "2  Oyun Gecesi")
 }
 
-// Boş bir gruba girerken bu arada başkası girmiş: kapı çalınır; içeridekiler kabul edince girilir.
+// Kapı çalınır, içeridekiler kabul edince girilir; beklerken vazgeçilebilir.
 func TestKapidaBekleyen(t *testing.T) {
 	s := sahteSunucuAc(t)
 	s.grupListesi(ikiGrup)
@@ -143,11 +142,7 @@ func TestKapidaBekleyen(t *testing.T) {
 	gorunsun(t, u, "2  Oyun Gecesi")
 	yaz(u.ekran, "2")
 	yaz(u.ekran, "taha")
-	gorunsun(t, u, "Davet kodu")
-	yaz(u.ekran, "") // boş Enter soruyu cevaplar: kod yok
-	if g := s.bekle(t, u, "giris"); g["davet"] != "" {
-		t.Fatalf("giriş %v", g)
-	}
+	s.bekle(t, u, "giris")
 	s.yolla(t, 0, `{"type":"bekleniyor","ad":"taha"}`)
 	gorunsun(t, u, "izin bekleniyor")
 	// Vazgeçilir: sunucuya söylenir; yeniden istenebilir.
@@ -156,8 +151,6 @@ func TestKapidaBekleyen(t *testing.T) {
 	gorunsun(t, u, "Bağlı değil")
 	u.konsolSatiri("bağlan")
 	gorunsun(t, u, "Adın [taha]")
-	yaz(u.ekran, "")
-	gorunsun(t, u, "Davet kodu")
 	yaz(u.ekran, "")
 	s.bekle(t, u, "giris")
 	s.yolla(t, 1, `{"type":"bekleniyor","ad":"taha"}`)
@@ -189,7 +182,7 @@ func TestGrupGecisi(t *testing.T) {
 	s.bekle(t, u, "dosya-paylas")
 	u.konsolSatiri("gruplar")
 	donene(t, u, "liste konsola yazıldı", func() bool {
-		return strings.Contains(renksiz(k.String()), "1. Arkadaşlar · buradasın · 2 çevrimiçi") && strings.Contains(renksiz(k.String()), "2. Oyun Gecesi · üyesin · davet koduyla girilir")
+		return strings.Contains(renksiz(k.String()), "1. Arkadaşlar · buradasın · 2 çevrimiçi") && strings.Contains(renksiz(k.String()), "2. Oyun Gecesi · üyesin · çevrimiçi kimse yok")
 	})
 	u.konsolSatiri("grup 1")
 	if !strings.Contains(u.ekran.bildirim, "Zaten Arkadaşlar") {

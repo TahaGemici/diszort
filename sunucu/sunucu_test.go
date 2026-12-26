@@ -186,7 +186,7 @@ func TestIletiHosgorusu(t *testing.T) {
 		}
 		for _, deger := range []any{nil, 5, "x", true, []any{1, nil}, o{"a": nil, "b": o{}}, math.MaxInt64} {
 			m := gonderilen(o{"type": tur})
-			for _, alan := range []string{"ad", "id", "anahtar", "davet", "ses", "kanal", "metin", "once", "to", "sdp", "ice", "veri", "idler", "esler", "yayin", "deger", "tur", "boyut", "kabul", "devam"} {
+			for _, alan := range []string{"ad", "id", "anahtar", "ses", "kanal", "metin", "once", "to", "sdp", "ice", "veri", "idler", "esler", "yayin", "deger", "tur", "boyut", "kabul", "devam"} {
 				m[alan] = jsonYaz(deger)
 			}
 			b.isle(m)

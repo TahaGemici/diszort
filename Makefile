@@ -7,7 +7,7 @@
 #   make cli-windows  terminal istemcisinin Windows sürümünü Linux'ta derler -> cikti/diszort-windows-x64.exe
 #                     (Go, gcc-mingw-w64-x86-64, g++-mingw-w64-x86-64, dpkg-dev, nasm, make, wabt)
 # Denemeler (Go ve Node 22+; sunucuyu kendileri derleyip açar):
-#   make sunucu       sunucu: gruplar, davet kodu, saklama, güncelleme, sohbet, sesli kanal, STUN/TURN
+#   make sunucu       sunucu: gruplar, saklama, güncelleme, sohbet, sesli kanal, STUN/TURN
 #   make arayuz       arayüz, tarayıcısız (jsdom): DOM, kanal seçimi, sesli kanal satırları
 #   make tarayici     gerçek Chromium'la sesli kanal (Playwright)
 #   make cli-dene     terminal istemcisi, gerçek Chromium'la aynı kanalda (PulseAudio, Playwright; ekran için Xvfb)

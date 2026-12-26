@@ -1,5 +1,5 @@
-// Sunucunun, protokolünün (test/dene.js) dışında kalan davranışları: gruplar/ klasörü, davet kodu, eski
-// mesajların silinmesi, açılış ve kapanış, bekçi, kendini güncelleme. Her deneme sunucuyu kendi geçici
+// Sunucunun, protokolünün (test/dene.js) dışında kalan davranışları: gruplar/ klasörü, yeni gruba ilk giren,
+// eski mesajların silinmesi, açılış ve kapanış, bekçi, kendini güncelleme. Her deneme sunucuyu kendi geçici
 // klasöründe, kendi portlarında açar.
 //
 //   node test/sunucu.js          (DENEME=<kalıp>: yalnızca adı uyanlar; SUNUCU_GUNLUK=1: günlükleri göster)
@@ -76,7 +76,7 @@ const DENEMELER = {
 		fs.mkdirSync(path.join(s.gruplar, 'Lise'));
 		const yeni = await kosul('yeni Lise', async () => (await s.grup('Lise')));
 		assert.notEqual(yeni.id, grup.id);
-		assert.equal(yeni.davet, true);
+		assert.deepEqual((await s.ilkKisi('bora', 'Lise')).giris.beyazListeAdlari, ['bora']);
 		await s.kapat();
 	},
 
@@ -103,50 +103,57 @@ const DENEMELER = {
 		assert.deepEqual([...new Set(b.topla().map((m) => m.type))].sort(), ['kanallar', 'kimler'], 'yalnızca kendi kanalının durumu');
 		b.yolla({ type: 'gecmis', kanal: 'genel' });
 		assert.deepEqual((await b.bekle('gecmis')).mesajlar, []);
-		assert.deepEqual((await s.json('/gruplar')).gruplar.map((g) => [g.ad, g.cevrimici, g.davet]), [['bir', 1, false], ['iki', 1, false]]);
+		assert.deepEqual((await s.json('/gruplar')).gruplar.map((g) => [g.ad, g.cevrimici]), [['bir', 1], ['iki', 1]]);
 		// Fren grubun kendisinindir: birine girmeye çalışan ötekini bekletmez (GIRIS_ARALIK_MS=0 değilken).
 		await s.kapat();
 	},
 
-	'davet kodu: ilk kişi onunla girer, bir kez kullanılır; boş davet-kodu.txt anahtarını kaybeden gruba yeniden kapı açar': async () => {
-		const s = await sunucuAc('davet').acildi();
-		assert.match(s.davet(), /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
-		assert.equal(fs.statSync(s.davetDosyasi()).mode & 0o777, 0o600);
-		assert.ok(s.gunluk.includes(s.davet()), 'kod konsolda da görünür');
-		const kod = s.davet();
-		assert.equal((await s.baglan({ ad: 'ayşe' })).giris.kod, 'davet', 'içeri alacak kimse yok: kod istenir');
-		assert.equal((await s.baglan({ ad: 'ayşe', davet: 'AAAA-AAAA-AAAA-AAAA' })).giris.kod, 'davet');
-		assert.equal((await s.baglan({ davet: kod })).giris.kod, 'ad');
-		const a = await s.baglan({ ad: 'ayşe', davet: ' ' + kod.toLowerCase().replaceAll('-', ' ') });
-		assert.equal(a.giris.type, 'hazir', 'küçük harf ve tiresiz de olur');
-		assert.equal(fs.existsSync(s.davetDosyasi()), false, 'kullanılan kod silinir');
-		assert.equal((await s.baglan({ ad: 'bora', davet: kod })).giris.kod, 'davet', 'ikinci kez kullanılamaz');
-		assert.equal((await s.grup()).davet, false);
+	'yeni gruba ilk gelen doğrudan girer, sonrakiler kapıyı çalar; sohbet.db silinince grup baştan başlar': async () => {
+		const s = await sunucuAc('ilk-giren').acildi();
+		const yol = path.join(s.gruplar, 'deneme', 'sohbet.db');
+		const { id } = await s.grup();
+		assert.equal((await s.baglan({ ad: ' ' })).giris.kod, 'ad');
+		// Kaydedilemeyen girmiş sayılmaz, grup yeni kalır.
+		const kilit = new DatabaseSync(yol);
+		kilit.exec('BEGIN IMMEDIATE');
+		const a = await s.baglan();
+		a.yolla({ type: 'giris', id: 'a', ad: 'ayşe' });
+		assert.equal((await a.bekle('giris-red', 10000)).kod, 'kaydedilemedi');
+		kilit.close();
+		a.yolla({ type: 'giris', id: 'a', ad: 'ayşe' });
+		const { anahtar, beyazListeAdlari } = await a.bekle('hazir');
+		assert.deepEqual(beyazListeAdlari, ['ayşe']);
 
-		// Herkes anahtarını kaybetti: sunucunun sahibi boş dosya koyar, kod yazılır; aynı adla girilir.
-		fs.writeFileSync(s.davetDosyasi(), '');
-		await kosul('yeni kod yazıldı', () => s.davet());
-		await kosul('listede görünür', async () => (await s.grup()).davet);
-		const a2 = await s.baglan({ ad: 'ayşe', davet: s.davet(), id: 'telefon' });
-		assert.equal(a2.giris.type, 'hazir');
-		assert.notEqual(a2.giris.anahtar, a.giris.anahtar);
-		await a.bekle('oturum-devralindi');
-		assert.equal((await s.baglan({ anahtar: a.giris.anahtar })).giris.kod, 'anahtar', 'eski anahtar geçmez');
-		assert.deepEqual(a2.giris.beyazListeAdlari, ['ayşe']);
+		const b = await s.baglan({ ad: 'bora' });
+		assert.equal(b.giris.type, 'bekleniyor');
+		a.yolla({ type: 'giris-karari', id: (await a.bekle('giris-istegi')).id, kabul: true });
+		await b.bekle('hazir');
+		a.close();
+		b.close();
+		await kosul('ikisi de çıktı', async () => (await s.grup()).cevrimici === 0);
+		for (const ad of ['yabancı', 'ayşe']) assert.equal((await s.baglan({ ad })).giris.kod, 'kimse-yok', 'içeride kimse olmasa da grup yeni sayılmaz');
+
+		// Kimsede anahtar kalmadıysa sunucunun sahibi sohbet.db'yi siler (sunucu çalışırken de olur).
+		const c = await s.baglan({ anahtar });
+		assert.equal(c.giris.type, 'hazir');
+		fs.rmSync(yol);
+		await c.kapandi;
+		await kosul('grup baştan açıldı', async () => ((await s.grup())?.id ?? id) !== id);
+		assert.equal((await s.baglan({ anahtar })).giris.kod, 'anahtar', 'eski anahtar geçmez');
+		assert.deepEqual((await s.ilkKisi('deniz')).giris.beyazListeAdlari, ['deniz']);
 		await s.kapat();
 	},
 
-	'davet kodu yazılamazsa nedeni günlüğe düşer, düzelince yazılır; bozuk grup ötekileri etkilemez': async () => {
+	'açılamayan grup ötekileri etkilemez: nedeni günlüğe bir kez düşer, düzelince açılır': async () => {
 		const s = sunucuAc('bozuk', { gruplar: ['engelli', 'bozuk', 'sağlam'] });
-		fs.mkdirSync(path.join(s.gruplar, 'engelli', 'davet-kodu.txt')); // dosyanın yerinde klasör
+		fs.mkdirSync(path.join(s.gruplar, 'engelli', 'sohbet.db')); // dosyanın yerinde klasör
 		fs.writeFileSync(path.join(s.gruplar, 'bozuk', 'sohbet.db'), 'veritabanı değil '.repeat(100));
 		await s.acildi();
-		assert.deepEqual(await adlar(s), ['engelli', 'sağlam']);
-		assert.match(s.gunluk, /\[engelli\] davet kodu okunamadı/);
-		assert.match(s.gunluk, /\[bozuk\] grup açılamadı/);
+		assert.deepEqual(await adlar(s), ['sağlam']);
+		assert.match(s.gunluk, /\[engelli\] grup açılamadı/);
 		assert.equal((await s.ilkKisi('ayşe', 'sağlam')).giris.type, 'hazir');
-		fs.rmdirSync(s.davetDosyasi('engelli'));
-		await kosul('kod yazıldı', () => fs.existsSync(s.davetDosyasi('engelli')));
+		fs.rmdirSync(path.join(s.gruplar, 'engelli', 'sohbet.db'));
+		await kosul('düzelen grup açıldı', () => s.grup('engelli'));
 		assert.equal((await s.ilkKisi('ayşe', 'engelli')).giris.type, 'hazir');
 		assert.equal(s.gunluk.match(/\[bozuk\] grup açılamadı/g).length, 1, 'aynı hata yinelenmez');
 		await s.kapat();
@@ -172,6 +179,7 @@ const DENEMELER = {
 
 		s = await sunucuAc('eskiler', { port: s.port }).acildi();
 		assert.match(s.gunluk, /bir haftadan eski 2 mesaj silindi/);
+		assert.equal((await s.baglan({ ad: 'yabancı' })).giris.kod, 'kimse-yok', 'yeniden başlayınca da grup yeni sayılmaz');
 		const b = await s.baglan({ anahtar: a.giris.anahtar });
 		b.yolla({ type: 'gecmis', kanal: 'genel' });
 		const g = await b.bekle('gecmis');

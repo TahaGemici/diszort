@@ -172,12 +172,11 @@ yedeklemek ya da geri yüklemek: sunucuyu durdurup klasörü kopyala.
 `gruplar` içindeki her klasör bir gruptur, klasörün adı grubun adıdır. Sunucu çalışırken de değiştirilebilir;
 birkaç saniyede görür.
 
-- **Açmak:** `mkdir "gruplar/Oyun Gecesi"`.
-- **İlk giren:** henüz kimsenin girmediği grubun klasöründe `davet-kodu.txt` oluşur (kod sunucunun çıktısında da
-  yazar). Sitede grubu seçip adını ve bu kodu yazan ilk üye olur; sonrakileri içeridekiler kabul eder. Kod bir kez
-  kullanılır, dosyası silinir.
-- **İçeride kabul edecek kimse yoksa** (herkes anahtarını kaybettiyse): klasöre boş bir `davet-kodu.txt` koy, sunucu
-  içine yeni bir kod yazar.
+- **Açmak:** `mkdir "gruplar/Oyun Gecesi"`. Yeni gruba ilk gelen adını yazıp doğrudan girer, çünkü kapıyı açacak
+  kimse yoktur; sonrakiler kapıyı çalar, içeridekilerden biri kabul eder. Klasörü açınca hemen gir.
+- **Sıfırlamak:** klasördeki `sohbet.db`'yi sil. Beyaz liste, mesajlar ve kanallar gider, ilk gelen yine doğrudan
+  girer. Herkes anahtarını kaybettiyse (içeride kabul edecek kimse kalmadı) ya da yeni gruba senden önce bir
+  yabancı girdiyse gerekir.
 - **Adını değiştirmek:** klasörün adını değiştir; üyeler ve mesajlar kalır.
 - **Kapatmak:** klasörü `gruplar`'dan çıkar ya da sil (mesajları ve beyaz listesi de içindedir).
 
@@ -245,10 +244,9 @@ Windows ilk açılışta "kişisel bilgisayarınızı korudu" diyebilir: **Ek bi
 şey gerekmez.
 
 İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir: birini seçip adını yazarsın, içeridekilerden biri
-kabul edince girersin (henüz kimsenin girmediği gruba [davet koduyla](#gruplar)). Sonraki açılışlarda son grubuna
-doğrudan girilir. Ayarlar programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı
-yalnızca sen okuyabilirsin); mesajlar kaydedilmez, başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de
-taşınır.
+kabul edince girersin ([yeni gruba ilk gelen](#gruplar) doğrudan girer). Sonraki açılışlarda son grubuna doğrudan
+girilir. Ayarlar programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı yalnızca sen
+okuyabilirsin); mesajlar kaydedilmez, başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
 
 **Güncelleme kendiliğinden:** her açılışta yeni sürüm yayınlanmış mı diye bakar; varsa indirir,
 özetini (sha256) denetler, kendini değiştirip yeni sürümle açılır (ağ yoksa beklemeden eski sürümle

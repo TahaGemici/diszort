@@ -1,15 +1,13 @@
 package main
 
 // WebSocket protokolü (/rtc?grup=<kimlik>, JSON). Bir bağlantı tek bir gruba açılır; aşağıda "herkes"
-// o gruptakilerdir. Grupların listesi giriş istemez: GET /gruplar → {gruplar:[{id, ad, cevrimici, davet}]}
-// (davet: davet koduyla girilebilir).
+// o gruptakilerdir. Grupların listesi giriş istemez: GET /gruplar → {gruplar:[{id, ad, cevrimici}]}.
 //
 // İstemci -> sunucu:
 //
-//	{type:'giris', ad, id, anahtar, davet, ses}
-//	                                           anahtar geçerliyse doğrudan girer; davet kodu geçerliyse
-//	                                           beyaz listeye alınıp girer; yoksa kapıyı çalar (bekleniyor).
-//	                                           id: istemcinin sekmesi. ses: yeniden bağlanırken sürdürülecek
+//	{type:'giris', ad, id, anahtar, ses}       anahtar geçerliyse doğrudan girer, yoksa kapıyı çalar
+//	                                           (bekleniyor); yeni gruba ilk gelen doğrudan girer. id:
+//	                                           istemcinin sekmesi. ses: yeniden bağlanırken sürdürülecek
 //	                                           sesli kanal (askıdaki yer korunur)
 //	{type:'giris-karari', id, kabul}           içerideki biri isteği kabul/red eder (kabulde anahtar üretilir)
 //	{type:'giris-iptal'}                       kapıyı çalan isteğini geri çeker
@@ -63,10 +61,10 @@ package main
 //	                                           turnNesli değişirse TURN yeniden başlamıştır (TURN üzerinden
 //	                                           akan bağlantılar yenilenir)
 //	{type:'bekleniyor', ad, anahtarGecersiz}   kapıyı çaldın, karar bekleniyor
-//	{type:'giris-red', message, kod, bekle?}   kod: grup-yok, fren (bekle: ms), anahtar, ad, davet (davet
-//	                                           kodu gerekli ya da yanlış), ad-kullaniliyor, dolu, kimse-yok,
-//	                                           reddedildi, cok-istek, zaman-asimi, yeni-istek (aynı adla
-//	                                           sonradan gelen istek bunun yerine geçti)
+//	{type:'giris-red', message, kod, bekle?}   kod: grup-yok, fren (bekle: ms), anahtar, ad,
+//	                                           ad-kullaniliyor, dolu, kimse-yok, reddedildi, cok-istek,
+//	                                           zaman-asimi, yeni-istek (aynı adla sonradan gelen istek
+//	                                           bunun yerine geçti), kaydedilemedi
 //	{type:'giris-istegi', id, ad, kayitli} / {type:'istek-kapandi', id, kabul, ad}
 //	                                           içeridekilere onay isteği ve sonucu (kayitli: ad zaten
 //	                                           beyaz listede)

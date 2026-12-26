@@ -7,8 +7,8 @@
 // test/sunucu.js.
 //
 //   node test/dene.js                     sunucuyu kendisi derleyip geçici bir klasörde açar
-//   node test/dene.js https://adres       çalışan bir sunucu; GRUP=<adı> (yoksa ilk grup) ve içeriden birinin
-//                                         ANAHTAR'ı ya da DAVET kodu ile. Gruba birkaç "(deneme)" mesajı bırakır.
+//   node test/dene.js https://adres       çalışan bir sunucu; GRUP=<adı> (yoksa ilk grup) ve, grup yeni değilse,
+//                                         üyelerinden birinin ANAHTAR'ı ile. Gruba birkaç "(deneme)" mesajı bırakır.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -70,9 +70,9 @@ async function girisGonder(ws, mesaj) {
 
 async function yoneticiGir() {
 	const ws = await istemci();
-	await girisGonder(ws, { type: 'giris', ad: 'taha', id: 'adm', anahtar: anahtari, davet: anahtari ? '' : process.env.DAVET });
-	ws.hazir = await ws.bekle((m) => m.type === 'hazir' || m.type === 'giris-red');
-	if (ws.hazir.type !== 'hazir') throw new Error('girilemedi (ANAHTAR ya da DAVET gerekli): ' + ws.hazir.message);
+	await girisGonder(ws, { type: 'giris', ad: 'taha', id: 'adm', anahtar: anahtari });
+	ws.hazir = await ws.bekle((m) => ['hazir', 'giris-red', 'bekleniyor'].includes(m.type));
+	if (ws.hazir.type !== 'hazir') throw new Error('doğrudan girilemedi (ANAHTAR gerekli): ' + JSON.stringify(ws.hazir));
 	anahtari = ws.anahtar = ws.hazir.anahtar;
 	return ws;
 }
@@ -238,7 +238,6 @@ async function turnAl(port, kullanici, sifre) {
 		// DIS_IP: aktarım adresi de denetlensin. Beyaz liste küçük: dolu deneme kısa sürsün.
 		const s = await sunucuAc('dene', { ortam: { GIRIS_ARALIK_MS: 100, SES_ASKI_MS: 2000, MAX_KISI: 4 } }).acildi();
 		ADRES = s.adres;
-		process.env.DAVET = s.davet();
 		process.env.DIS_IP = MAKINE_IP;
 	}
 
@@ -246,13 +245,13 @@ async function turnAl(port, kullanici, sifre) {
 		const liste = (await (await fetch(ADRES + '/gruplar')).json()).gruplar;
 		grup = liste.find((g) => !process.env.GRUP || g.ad === process.env.GRUP);
 		assert.ok(grup, 'grup yok: ' + JSON.stringify(liste));
-		assert.deepEqual(Object.keys(grup).sort(), ['ad', 'cevrimici', 'davet', 'id'], 'grubun içinden başka bir şey görünmemeli');
+		assert.deepEqual(Object.keys(grup).sort(), ['ad', 'cevrimici', 'id'], 'grubun içinden başka bir şey görünmemeli');
 		const ws = await baglan(ADRES, 'boyle-bir-grup-yok');
 		assert.equal((await ws.bekle('giris-red')).kod, 'grup-yok');
 		await ws.kapandi;
 	});
 
-	await dene('ilk kişi davet koduyla (ya da anahtarıyla) girer', async () => {
+	await dene('yeni gruba ilk gelen doğrudan (ANAHTAR verildiyse onunla) girer', async () => {
 		yonetici = await yoneticiGir();
 		assert.deepEqual(yonetici.hazir.grup, { id: grup.id, ad: grup.ad });
 		// TURN şifresi yalnızca oturum açana: 'hazir' içinde gelir.
@@ -466,15 +465,6 @@ async function turnAl(port, kullanici, sifre) {
 		assert.equal((await ws.bekle('giris-red')).kod, 'ad', 'bekleme sonrası deneme freni geçmeli');
 		sonGiris = Date.now(); // sonraki testlerin girişleri aralığa uysun
 		ws.close();
-	});
-
-	await dene('davet kodu: yanlış kodla girilemez, kapı da çalınmaz', async () => {
-		yonetici.topla();
-		const ws = await istemci();
-		await girisGonder(ws, { type: 'giris', ad: 'davetsiz-' + kimlik, id: 'dv', davet: 'ABCD-EFGH-JKLM-NPQR' });
-		assert.equal((await ws.bekle('giris-red')).kod, 'davet');
-		ws.close();
-		assert.deepEqual(yonetici.topla().filter((m) => m.type === 'giris-istegi'), []);
 	});
 
 	await dene('beyaz liste: biçimi bozuk anahtar geçersizdir', async () => {

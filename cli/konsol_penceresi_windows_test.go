@@ -381,7 +381,7 @@ func TestWindowsKonsolu(t *testing.T) {
 	defer yayin.Close()
 
 	s := sahteSunucuAc(t)
-	s.grupListesi(`[{"id":"g0","ad":"Oyun","cevrimici":0,"davet":true},{"id":"g1","ad":"Arkadaşlar","cevrimici":1,"davet":false}]`)
+	s.grupListesi(`[{"id":"g0","ad":"Oyun","cevrimici":0},{"id":"g1","ad":"Arkadaşlar","cevrimici":1}]`)
 	al := func(tur string) map[string]any {
 		t.Helper()
 		son := time.After(20 * time.Second)

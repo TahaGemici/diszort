@@ -2,7 +2,7 @@
 //
 // CLI kendi süreci olarak çalışır; komutlar stdin'den yazılır, çıktısı okunur (terminal değilken satır
 // satır çalışır). Denenen:
-//   - giriş: grup seçimi, ad, davet kodu; ayar dosyası programın yanında (0600), grubun anahtarı içinde
+//   - giriş: grup seçimi, ad; ayar dosyası programın yanında (0600), grubun anahtarı içinde
 //   - kapıyı çalma: Chromium'daki kişinin isteği CLI'da görünür, /kabul ile içeri alınır
 //   - yazı: iki yönde
 //   - ses: CLI ↔ Chromium iki yönde (CLI hoparlöre gerçekten çalıyor), kayıplara karşı yedek (RED) iki yönde
@@ -403,11 +403,11 @@ const tarayiciHatalari = [];
 	const ADI = 'web' + crypto.randomBytes(2).toString('hex');
 	console.log(`CLI denemesi: ${ADRES} (Chromium ${tarayici.version()}, kişi ${ADI}; program ${(fs.statSync(PROGRAM).size / 1e6).toFixed(1)} MB${ekranVar ? '' : '; Xvfb yok: ekran denenmez'})`);
 
-	await dene('giriş: grup seçilir, ad ve davet kodu sorulur; ayar dosyası programın yanında, grubun anahtarı içinde', async () => {
+	await dene('giriş: grup seçilir, ad sorulur; ayar dosyası programın yanında, grubun anahtarı içinde', async () => {
 		fs.writeFileSync(path.join(klasor, 'diszort.json'), JSON.stringify({ sunucu: ADRES, ses: { mikSeviye: 100, esik: 10, kalite: 96, yayinSes: 192, mikRed: true, yayinRed: true, sesler: true, kare: 15 } }));
 		cliBaslat([]);
-		await cliBekle(/^ {2}2\. Oyun · davet koduyla girilir$/);
-		for (const [soru, cevap] of [[/^Hangi grup\?/, 'arkadaşlar'], [/^Adın/, 'taha'], [/^Davet kodu/, sunucu.davet('Arkadaşlar')]]) {
+		await cliBekle(/^ {2}2\. Oyun · çevrimiçi kimse yok$/);
+		for (const [soru, cevap] of [[/^Hangi grup\?/, 'arkadaşlar'], [/^Adın/, 'taha']]) {
 			await cliBekle(soru);
 			cliYaz(cevap);
 		}
@@ -659,8 +659,6 @@ const tarayiciHatalari = [];
 		cliYaz('e');
 		await cliBekle(/^Adın \[taha\]/, 5000, bas);
 		cliYaz('');
-		await cliBekle(/^Davet kodu/, 5000, bas);
-		cliYaz(sunucu.davet('Oyun'));
 		await cliBekle(/^Girdin: Oyun · taha · 1 kişi/, 10000, bas);
 		await kosul('Chromium taha\'nın gittiğini gördü', () => sayfa.evaluate(() => document.querySelector('#cevrimici-sayac').textContent === '1' && !esler.has('taha')));
 		cliYaz('yalnızca oyun grubuna');

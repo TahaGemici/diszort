@@ -168,13 +168,12 @@ type grupOzeti struct {
 	ID        string `json:"id"`
 	Ad        string `json:"ad"`
 	Cevrimici int    `json:"cevrimici"`
-	Davet     bool   `json:"davet"` // davet koduyla girilebilir (yeni grup)
 }
 
 func (s *sunucu) grupListesi() []grupOzeti {
 	liste := []grupOzeti{}
 	for _, g := range s.gruplar {
-		liste = append(liste, grupOzeti{g.id, g.ad, len(g.icerde), g.davet != ""})
+		liste = append(liste, grupOzeti{g.id, g.ad, len(g.icerde)})
 	}
 	turkceSirala(liste, func(g grupOzeti) string { return g.Ad + "\x00" + g.ID })
 	return liste

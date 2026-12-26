@@ -107,8 +107,6 @@ button:disabled { cursor: not-allowed; }
 	outline: none;
 	transition: border-color var(--gecis);
 }
-#davet-alani { margin-top: 14px; }
-.alan-notu { margin: 6px 0 0; font-size: 12px; color: var(--soluk); }
 .giris-kart input:focus { border-color: var(--vurgu); }
 .giris-kart input:disabled { opacity: 0.6; }
 .birincil, .ikincil {

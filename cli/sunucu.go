@@ -130,7 +130,7 @@ func (u *Uygulama) baglan() {
 			u.ws = s
 			u.sonSunucu = time.Now()
 			u.girisSes = u.sesKanal
-			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.grupAyari().Anahtar, "davet": u.girisDaveti, "ses": u.girisSes})
+			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.grupAyari().Anahtar, "ses": u.girisSes})
 			go u.oku(s)
 		})
 	}()

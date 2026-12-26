@@ -88,8 +88,6 @@ function sunucuAc(ad, { gruplar = ['deneme'], ortam = {}, bekci = false, program
 	s.json = async (yol) => (await fetch(s.adres + yol)).json();
 	s.saglik = () => s.json('/saglik');
 	s.grup = async (grupAdi = gruplar[0]) => (await s.json('/gruplar')).gruplar.find((g) => g.ad === grupAdi);
-	s.davetDosyasi = (grupAdi = gruplar[0]) => path.join(s.gruplar, grupAdi, 'davet-kodu.txt');
-	s.davet = (grupAdi) => fs.readFileSync(s.davetDosyasi(grupAdi), 'utf8').split('\n')[0];
 	// Gruba bağlanır; giris verilirse girmeyi de dener (yanıtı: baglanti.giris).
 	s.baglan = async (giris, grupAdi) => {
 		const g = await s.grup(grupAdi);
@@ -100,8 +98,8 @@ function sunucuAc(ad, { gruplar = ['deneme'], ortam = {}, bekci = false, program
 		}
 		return b;
 	};
-	// Grubun ilk kişisi: davet koduyla girer (anahtarı: baglanti.giris.anahtar).
-	s.ilkKisi = (kisi = 'taha', grupAdi) => s.baglan({ ad: kisi, davet: s.davet(grupAdi) }, grupAdi);
+	// Yeni gruba ilk gelen: kapı çalmadan girer (anahtarı: baglanti.giris.anahtar).
+	s.ilkKisi = (kisi = 'taha', grupAdi) => s.baglan({ ad: kisi }, grupAdi);
 	return s;
 }
 

@@ -11,14 +11,13 @@ import (
 )
 
 // Gruplar: sunucudaki grupların listesi herkese açıktır (GET /gruplar); girmek için ad ve içeridekilerin izni
-// ya da (gruba henüz kimse girmediyse) davet kodu gerekir. Her grubun anahtarı ayrıdır; aynı anda tek bir
-// grupta olunur. Grup buradan açılamaz: sunucudaki gruplar klasörünün içindeki her klasör bir gruptur.
+// gerekir. Her grubun anahtarı ayrıdır; aynı anda tek bir grupta olunur. Grup buradan açılamaz: sunucudaki
+// gruplar klasörünün içindeki her klasör bir gruptur.
 
 type Grup struct {
 	ID        string `json:"id"`
 	Ad        string `json:"ad"`
 	Cevrimici int    `json:"cevrimici"`
-	Davet     bool   `json:"davet"` // davet koduyla girilir
 }
 
 const grupYok = "Henüz grup yok. Sunucudaki gruplar klasörünün içinde açılan her klasör bir grup olur."
@@ -102,12 +101,9 @@ func (u *Uygulama) grupOzeti(g Grup) string {
 	} else if a := u.ayar.Gruplar[g.ID]; a != nil && a.Anahtar != "" {
 		p = append(p, "üyesin")
 	}
-	switch {
-	case g.Cevrimici > 0:
+	if g.Cevrimici > 0 {
 		p = append(p, fmt.Sprintf("%d çevrimiçi", g.Cevrimici))
-	case g.Davet:
-		p = append(p, "davet koduyla girilir")
-	default:
+	} else {
 		p = append(p, "çevrimiçi kimse yok")
 	}
 	return strings.Join(p, " · ")
@@ -209,7 +205,7 @@ func (u *Uygulama) girisSor(asama, soru, not string, cevap func(string)) {
 	}
 	if u.ekran == nil {
 		if asama != "grup" {
-			u.ui.Yaz(u.girisNotu())
+			u.ui.Yaz(girisNotu)
 		}
 		u.ui.Sor(soru+": ", false, func(s string) { u.calistir(func() { al(s) }) })
 		return
@@ -272,19 +268,7 @@ func (u *Uygulama) gruplariTazele(ulasilamadi bool) {
 	})
 }
 
-// davetleMi: grubun kullanılmamış davet kodu var (son listeye göre).
-func (u *Uygulama) davetleMi() bool {
-	i := u.grupSirasi(u.grup.ID)
-	return i >= 0 && u.gruplar[i].Davet
-}
-
-// girisNotu: ad ve davet kodu sorulurken: gruba nasıl girilir.
-func (u *Uygulama) girisNotu() string {
-	if u.asama == "davet" || u.davetleMi() {
-		return "Bu gruba davet koduyla girilir. Kod sunucuda, grubun klasöründeki davet-kodu.txt dosyasındadır; yazmazsan içeridekilere sorulur."
-	}
-	return "İçeridekilere sorulacak; biri kabul edince girersin."
-}
+const girisNotu = "İçeridekilere sorulacak; biri kabul edince girersin." // ad sorulurken
 
 // adSor: grupta anahtarım yok: adım sorulur, kapı çalınır.
 func (u *Uygulama) adSor(not string) {
@@ -298,22 +282,9 @@ func (u *Uygulama) adSor(not string) {
 			u.adSor("Bir ad yaz.")
 			return
 		}
-		u.girisAdi, u.girisDaveti = s, ""
-		u.ayar.Ad = s
+		u.girisAdi, u.ayar.Ad = s, s
 		u.ayarKaydet()
-		if u.davetleMi() {
-			u.davetSor("")
-			return
-		}
 		u.kapiyiCal("İçeridekilere soruluyor…")
-	})
-}
-
-// davetSor: davet kodunu yazan doğrudan girer; yazmayan kapıyı çalar.
-func (u *Uygulama) davetSor(not string) {
-	u.girisSor("davet", "Davet kodu", not, func(s string) {
-		u.girisDaveti = s
-		u.kapiyiCal("Giriliyor…")
 	})
 }
 

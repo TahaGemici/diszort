@@ -1,6 +1,6 @@
 // Tarayıcısız arayüz denemesi: gerçek index.html + ana.js, jsdom içinde.
 // WebSocket/getUserMedia/getDisplayMedia/RTCPeerConnection (veri kanalı dahil)/AudioContext taklit
-// edilir. Grup listesi ve gruplar arası geçiş, giriş (kapıyı çalma, davet kodu, anahtar), kanal seçimi, mesaj çizimi (gruplama, bahsetme,
+// edilir. Grup listesi ve gruplar arası geçiş, giriş (kapıyı çalma, anahtar), kanal seçimi, mesaj çizimi (gruplama, bahsetme,
 // bağlantılar), kanal ekleme/silme, giriş istekleri (kayıtlı ad uyarısı), atma, kişi limiti, P2P dosya
 // (paylaşma, kartlar, indirme ve gönderme protokolü), sesli kanal (mikrofon kısıtları, teklif/yanıt +
 // oturum kimliği, mikrofon/yayın sesi/görüntü kanalları, m-line başına Opus ayarı, seviye,
@@ -34,8 +34,8 @@ const bekle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const ANAHTAR = 'f'.repeat(128);
 const GRUP = { id: 'g1', ad: 'lise' };
 const GRUPLAR = [
-	{ ...GRUP, cevrimici: 2, davet: false },
-	{ id: 'g2', ad: '<b>aile</b>', cevrimici: 0, davet: true },
+	{ ...GRUP, cevrimici: 2 },
+	{ id: 'g2', ad: '<b>aile</b>', cevrimici: 0 },
 ];
 const GIRILMIS = { grup: 'g1', 'anahtar-g1': ANAHTAR, ad: 'taha' }; // tarayıcı deposu: 'lise'ye daha önce girilmiş
 
@@ -610,11 +610,11 @@ async function anaAkis() {
 	await bekle(20);
 	const satirlar = () => [...d.querySelectorAll('#gruplar .grup-satir')];
 	denetle('açılışta gruplar listelenir, ad sorulmaz', !d.getElementById('giris-ekrani').hidden && !d.getElementById('grup-secimi').hidden && d.getElementById('giris').hidden && satirlar().length === 2);
-	denetle('grup adı HTML olarak çalışmaz; çevrimiçi sayısı ve davet yazar', satirlar()[1].querySelector('.grup-bilgi b').textContent === '<b>aile</b>' && /2 çevrimiçi/.test(satirlar()[0].textContent) && /davet koduyla girilir/.test(satirlar()[1].textContent), satirlar().map((x) => x.textContent).join(' | '));
+	denetle('grup adı HTML olarak çalışmaz; çevrimiçi sayısı yazar', satirlar()[1].querySelector('.grup-bilgi b').textContent === '<b>aile</b>' && /2 çevrimiçi/.test(satirlar()[0].textContent) && /çevrimiçi kimse yok/.test(satirlar()[1].textContent), satirlar().map((x) => x.textContent).join(' | '));
 	denetle('gruba girilmeden listeden çıkılamaz', d.getElementById('gruplar-kapat').hidden);
 	denetle('uygulama gizli', d.getElementById('uygulama').hidden);
 	satirlar()[0].click();
-	denetle('grup seçilince ad sorulur', !d.getElementById('giris').hidden && d.getElementById('grup-secimi').hidden && d.activeElement === d.getElementById('ad') && d.getElementById('davet-alani').hidden);
+	denetle('grup seçilince ad sorulur', !d.getElementById('giris').hidden && d.getElementById('grup-secimi').hidden && d.activeElement === d.getElementById('ad'));
 	denetle('giriş alanında örnek yazı yok', d.getElementById('ad').getAttribute('placeholder') === null);
 	denetle('giriş açıklaması yok', !d.querySelector('#giris .alt') && !/Hesap yok/i.test(d.getElementById('giris').textContent));
 	denetle('sunucu şeridi (en sol bar) yok', d.getElementById('kenar') === null);
@@ -2128,7 +2128,7 @@ function ayriSayfalar() {
 		denetle('başka gruba geçince sayfa o grupla baştan açılır', s.oc.yenileme === 1 && w.location.hash === '#g2', w.location.hash);
 	});
 
-	// --- grup girişi: davet kodu, silinen grup, ulaşılamayan sunucu
+	// --- grup girişi: içeride kimse yok, silinen grup, ulaşılamayan sunucu
 	yandan(async () => {
 		const s = kur({ gruplar: [] });
 		const { d, window: w } = s;
@@ -2142,18 +2142,17 @@ function ayriSayfalar() {
 		await w.eval('gruplariYukle()');
 		denetle('ulaşılınca liste gelir, uyarı kalkar', d.querySelectorAll('.grup-satir').length === 2 && !el('gruplar-durum').textContent);
 		d.querySelectorAll('.grup-satir')[1].click();
-		denetle('davet koduyla girilen grupta kod da sorulur', !el('davet-alani').hidden && el('giris-grup').textContent === '<b>aile</b>');
+		denetle('girişte yalnızca ad sorulur', el('giris-grup').textContent === '<b>aile</b>' && el('giris').querySelectorAll('input').length === 1);
 		el('gruplara-don').click();
 		denetle('girişten listeye dönülür', !el('grup-secimi').hidden && el('giris').hidden);
 		d.querySelectorAll('.grup-satir')[1].click();
 		el('ad').value = 'taha';
-		el('davet').value = ' abcd ';
 		el('giris').dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
 		await bekle(20);
 		const g = s.oc.gonderilen.at(-1);
-		denetle('davet kodu gönderilir', g.type === 'giris' && g.davet === 'abcd' && g.ad === 'taha' && s.oc.ws.url.endsWith('?grup=g2'), JSON.stringify(g));
-		s.oc.ws.onmessage({ data: JSON.stringify({ type: 'giris-red', kod: 'davet', message: 'Davet kodu yanlış.' }) });
-		denetle('yanlış kodda söylenir, düzeltilebilir', /yanlış/.test(el('giris-durum').textContent) && !el('davet').disabled && d.activeElement === el('davet') && !el('gir').disabled);
+		denetle('ad, seçilen gruba gider', g.type === 'giris' && g.ad === 'taha' && s.oc.ws.url.endsWith('?grup=g2'), JSON.stringify(g));
+		s.oc.ws.onmessage({ data: JSON.stringify({ type: 'giris-red', kod: 'kimse-yok', message: 'Şu an içeride kimse yok; biraz sonra tekrar dene.' }) });
+		denetle('kapıyı açacak kimse yoksa söylenir, yeniden denenebilir', /kimse yok/.test(el('giris-durum').textContent) && !el('ad').disabled && d.activeElement === el('ad') && !el('gir').disabled);
 	});
 	yandan(async () => {
 		const s = kur({ depo: { ...GIRILMIS, 'anahtar-g9': 'x' }, url: 'https://chat.deneme/#g9/oyun' });

@@ -241,7 +241,6 @@ let yenidenDene = 0;
 let frenDenemesi = 0;
 let grup = { id: '', ad: '' }; // girilen (ya da girilmek istenen) grup
 let girisAdi = ''; // girişte gönderilen ad (anahtarla girerken boş: ad anahtardan gelir)
-let girisDaveti = ''; // girişte gönderilen davet kodu (bir kez kullanılır)
 let benimAdim = '';
 let anahtar = ''; // bu grubun anahtarı
 let sunucu = { max: 10 };
@@ -319,7 +318,7 @@ function baglan() {
 	sok.onopen = () => {
 		if (ws !== sok) return;
 		girisSes = sesKanal || '';
-		sok.send(JSON.stringify({ type: 'giris', ad: girisAdi, id: SEKME, anahtar, davet: girisDaveti, ses: girisSes }));
+		sok.send(JSON.stringify({ type: 'giris', ad: girisAdi, id: SEKME, anahtar, ses: girisSes }));
 	};
 	sok.onmessage = (olay) => {
 		if (ws !== sok) return;
@@ -672,7 +671,6 @@ function oturumHazir(m) {
 	depoYaz('anahtar-' + grup.id, anahtar);
 	benimAdim = girisAdi = $('ad').value = m.ad;
 	depoYaz('ad', m.ad);
-	girisDaveti = $('davet').value = '';
 	beyazListeAdlari = m.beyazListeAdlari || [];
 	maxKullanici = m.maxKullanici || maxKullanici;
 	sunucu = { max: m.max || 10 };
@@ -735,14 +733,12 @@ function girisReddi(m) {
 		grup = { id: '', ad: '' };
 		return gruplariAc(metin);
 	}
-	if (kod === 'davet') $('davet-alani').hidden = false;
-	$(kod === 'davet' ? 'davet' : 'ad').focus();
+	$('ad').focus();
 }
 
-// Giriş ekranı: beklerken alanlar kilitli, "İsteği geri çek" görünür.
+// Giriş ekranı: beklerken ad kilitli, "İsteği geri çek" görünür.
 function girisBekliyor(bekle) {
-	$('ad').disabled = $('davet').disabled = bekle;
-	$('gir').disabled = bekle;
+	$('ad').disabled = $('gir').disabled = bekle;
 	$('giris-iptal').hidden = !bekle;
 }
 
@@ -752,11 +748,10 @@ $('giris').addEventListener('submit', (e) => {
 	const ad = $('ad').value.trim().slice(0, 32);
 	if (!ad) return;
 	girisAdi = ad;
-	girisDaveti = $('davet-alani').hidden ? '' : $('davet').value.trim();
 	depoYaz('ad', ad);
 	frenDenemesi = 0;
-	girisDurum(girisDaveti ? 'Giriliyor…' : 'İçeridekilere soruluyor…', false, true);
-	$('ad').disabled = $('davet').disabled = $('gir').disabled = true;
+	girisDurum('İçeridekilere soruluyor…', false, true);
+	$('ad').disabled = $('gir').disabled = true;
 	baglan();
 });
 
@@ -802,7 +797,7 @@ function iceTazeMi() {
 
 // ---------------------------------------------------------------- gruplar
 //
-// Grupların listesi herkese açıktır; girmek için ad ve içeridekilerin izni (ya da davet kodu) gerekir.
+// Grupların listesi herkese açıktır; girmek için ad ve içeridekilerin izni gerekir.
 // Adresin sonu grubu ve kanalı taşır: #<grup>/<kanal>. Her grubun anahtarı ayrıdır.
 
 function adresOku() {
@@ -840,7 +835,7 @@ function gruplariCiz(ulasilamadi) {
 			satir.href = '#' + g.id; // yeni sekmede de açılabilsin (orta tık): her sekme ayrı bir grupta olabilir
 			satir.dataset.grup = g.id;
 			const bilgi = el('span', 'grup-bilgi');
-			const parcalar = [burada ? 'buradasın' : depoOku('anahtar-' + g.id) ? 'üyesin' : '', g.cevrimici ? `${g.cevrimici} çevrimiçi` : g.davet ? 'davet koduyla girilir' : 'çevrimiçi kimse yok'];
+			const parcalar = [burada ? 'buradasın' : depoOku('anahtar-' + g.id) ? 'üyesin' : '', g.cevrimici ? `${g.cevrimici} çevrimiçi` : 'çevrimiçi kimse yok'];
 			bilgi.append(el('b', null, g.ad), el('small', null, parcalar.filter(Boolean).join(' · ')));
 			satir.append(avatarYap(g.ad, 'avatar grup-avatar'), bilgi);
 			return satir;
@@ -908,7 +903,7 @@ function grubaGir(id) {
 	if (sayfaninGrubu && sayfaninGrubu !== id) return grubaGec(id);
 	grup = { id, ad: '' };
 	anahtar = depoOku('anahtar-' + id, '');
-	girisAdi = girisDaveti = '';
+	girisAdi = '';
 	if (adresOku().grup !== id) adresYaz();
 	girisEkraniAc();
 	girisBekliyor(false);
@@ -919,17 +914,15 @@ function grubaGir(id) {
 		$('gir').disabled = true;
 		girisDurum('Giriliyor…', false, true);
 		baglan();
-	} else ($('ad').value && !$('davet-alani').hidden ? $('davet') : $('ad')).focus();
+	} else $('ad').focus();
 }
 function girisEkraniAc() {
 	ekran('giris');
 	girisGrubunuCiz();
-	if (!gruplar) gruplariYukle(); // adı ve davet koduyla girilip girilmediği listeden öğrenilir
+	if (!gruplar) gruplariYukle(); // adı listeden öğrenilir
 }
 function girisGrubunuCiz() {
-	const g = (gruplar || []).find((x) => x.id === grup.id);
-	$('giris-grup').textContent = g?.ad || grup.ad || 'Diszort';
-	if (g) $('davet-alani').hidden = !g.davet;
+	$('giris-grup').textContent = (gruplar || []).find((g) => g.id === grup.id)?.ad || grup.ad || 'Diszort';
 }
 
 // ---------------------------------------------------------------- avatar / renk

@@ -1,6 +1,6 @@
 // Gerçek tarayıcı denemesi: Playwright + Chromium, sahte mikrofon (konuşmaya benzeyen sentetik ses).
 // Arayüzün kendisiyle (tıklayarak) girer, sesli kanalda gerçek WebRTC bağlantılarını ölçer:
-//   - giriş: grup listesi, ilk kişide davet kodu, kapıyı çalma + kabul; başka gruba geçip dönmek
+//   - giriş: grup listesi, yeni gruba ilk giren, kapıyı çalma + kabul; başka gruba geçip dönmek
 //   - üç kişilik mesh: herkes herkesi duyuyor mu (gelen sesin ENERJİSİ artıyor mu, yalnızca bayt değil);
 //     mert ayrı bir tarayıcıda başka bir sesle konuşur
 //   - gönderilen bit hızı (Opus tavanı), kayıplara karşı yedek (RED: mikrofon ve paylaşım kanalında, iki
@@ -171,11 +171,10 @@ async function kisiKapat(k) {
 
 const goruneneKadar = (k, secici, ms = 20000) => k.sayfa.locator(secici).first().waitFor({ state: 'visible', timeout: ms });
 
-// Listeden gruba girer: boş grubun ilk kişisi davet koduyla, sonrakiler kabul edilerek.
+// Listeden grubu seçip adını yazar: yeni gruba ilk gelen girer, sonrakiler kabul edilmeyi bekler.
 async function gruptanGir(k, grup) {
 	await k.sayfa.locator('#gruplar .grup-satir', { hasText: grup }).click();
 	await k.sayfa.fill('#ad', k.ad);
-	if (await k.sayfa.isVisible('#davet')) await k.sayfa.fill('#davet', sunucu.davet(grup));
 	await k.sayfa.click('#gir');
 }
 
@@ -332,7 +331,7 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 	const zeynep = await kisiAc('zeynep');
 	const mert = await kisiAc('mert', { ikinci: true });
 
-	await dene('giriş: grup listesi, davet kodu ve kapıyı çalma (arayüzden)', async () => {
+	await dene('giriş: grup listesi, yeni gruba ilk giren ve kapıyı çalma (arayüzden)', async () => {
 		await taha.sayfa.goto(sunucu.adres);
 		await gruptanGir(taha, 'lise');
 		await goruneneKadar(taha, '#uygulama');

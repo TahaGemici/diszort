@@ -15,8 +15,8 @@ import (
 //
 // Anahtarı olan (beyaz listedeki) kişi doğrudan girer. Anahtarı olmayan ya da anahtarı geçersiz olan kişi
 // "kapıyı çalar": içerideki herkese sorulur, biri kabul ederse o kişiye özel yeni bir anahtar üretilir
-// (istemci cihazında saklar). Reddedilirse ya da kimse içeride değilse giremez. Grubun ilk kişisi davet
-// koduyla girer (grup.go).
+// (istemci cihazında saklar). Reddedilirse ya da kimse içeride değilse giremez. Yeni grupta kapıyı açacak
+// kimse yoktur: ilk gelen doğrudan girer.
 
 const (
 	// Kişiye özel anahtar: 64 rastgele bayt = 512 bit (128 hex karakter).
@@ -92,7 +92,7 @@ func girisYap(b *baglanti, m ileti) {
 		}
 	}
 
-	// 2) Anahtarsız / geçersiz anahtar → davet kodu ya da kapıyı çalma.
+	// 2) Anahtarsız / geçersiz anahtar → kapıyı çalma.
 	if ad == "" {
 		if anahtar != "" {
 			b.girisRed("anahtar", "Anahtar geçersiz; adını yazıp izin iste.")
@@ -101,12 +101,10 @@ func girisYap(b *baglanti, m ileti) {
 		}
 		return
 	}
-	if davet := m.metin("davet"); davet != "" {
-		davetleGir(b, ad, davet)
-		return
-	}
 	if len(g.uyeler) == 0 {
-		b.girisRed("davet", "Bu gruba henüz kimse girmemiş; ilk giren davet kodunu yazar.")
+		if !g.uyeYap(b, ad, "gruba ilk giren oldu") {
+			b.girisRed("kaydedilemedi", "Kaydedilemedin (sunucunun diski dolu olabilir); tekrar dene.")
+		}
 		return
 	}
 	if sahibi := g.icerde[ad]; sahibi != nil && sahibi != b && (kimlik == "" || sahibi.kimlik != kimlik) {
@@ -114,26 +112,6 @@ func girisYap(b *baglanti, m ileti) {
 		return
 	}
 	kapiCal(b, ad, anahtar != "")
-}
-
-func davetleGir(b *baglanti, ad, kod string) {
-	g := b.g
-	if !g.davetTutuyor(kod) {
-		b.girisRed("davet", "Davet kodu yanlış ya da kullanılmış.")
-		return
-	}
-	if !g.uye(ad) && len(g.uyeler) >= g.kisiLimiti {
-		b.girisRed("dolu", fmt.Sprintf("Grup dolu (en fazla %d kişi); listedeki bir adla gir.", g.kisiLimiti))
-		return
-	}
-	if err := g.davetKullan(); err != nil {
-		g.logla("davet kodu silinemedi: %v", err)
-		b.girisRed("davet", "Davet kodu şu an kullanılamıyor (sunucu günlüğüne bak).")
-		return
-	}
-	if !g.uyeYap(b, ad, "davet koduyla girdi") {
-		b.girisRed("davet", "Kaydedilemedin (sunucunun diski dolu olabilir). Bu kod kullanıldı; yenisi gerekiyor.")
-	}
 }
 
 // uyeYap: kişiyi beyaz listeye al, anahtarını ver, içeri al.

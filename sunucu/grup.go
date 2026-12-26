@@ -2,11 +2,7 @@ package main
 
 import (
 	"cmp"
-	"crypto/rand"
-	"crypto/subtle"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -35,7 +31,6 @@ const (
 
 	enAzKisiLimiti  = 2
 	enCokKisiLimiti = 50
-	davetDosyasi    = "davet-kodu.txt"
 )
 
 type grup struct {
@@ -50,7 +45,6 @@ type grup struct {
 	kanallar   []kanal
 	uyeler     []string // beyaz listedekiler (çevrimdışı olanlar da görünsün)
 	kisiLimiti int
-	davet      string // davet-kodu.txt'deki kod ("" = yok)
 
 	baglantilar map[*baglanti]bool   // gruba açılmış bütün bağlantılar, kapıda bekleyenler dahil
 	icerde      map[string]*baglanti // ad → bağlantı
@@ -97,7 +91,6 @@ func (s *sunucu) klasoreBak() {
 		ad := filepath.Base(g.klasor)
 		if b, err := os.Stat(g.db.yol); klasorler[ad] && err == nil && os.SameFile(b, g.dosya) {
 			acik[ad] = true
-			g.davetBak()
 			continue
 		}
 		log.Printf("[%s] klasörü yok ya da değişti; grup kapandı", g.ad)
@@ -169,7 +162,6 @@ func (s *sunucu) grupAc(klasorAdi string) (err error) {
 	s.gruplar[g.id] = g
 	mesaj, _, _ := g.db.sayilar()
 	log.Printf("[%s] grup açık: %d kişi, %d kanal, %d mesaj", g.ad, len(g.uyeler), len(g.kanallar), mesaj)
-	g.davetBak()
 	return nil
 }
 
@@ -236,78 +228,6 @@ func (g *grup) kimler() []kimse {
 func (g *grup) durumYayinla() {
 	g.herkes(o{"type": "kanallar", "kanallar": g.kanalDurumu()}, nil)
 	g.herkes(o{"type": "kimler", "kimler": g.kimler(), "beyazListeAdlari": g.uyeler, "maxKullanici": g.kisiLimiti}, nil)
-}
-
-// ---------------------------------------------------------------- davet kodu
-//
-// Yeni grubun beyaz listesi boştur: içeri alacak kimse yoktur. İlk giren, grubun klasöründeki davet kodunu
-// yazar; kodu yalnızca sunucunun dosyalarına erişen görür. Kod bir kez kullanılır. Üyeleri olan bir gruba
-// da (herkes anahtarını kaybettiyse) aynı yolla girilir: klasöre boş bir davet-kodu.txt konur, sunucu içine
-// kod yazar.
-
-func kodUret() string {
-	const harfler = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // karışan 0-O, 1-I yok; 32 harf: bayttan sapmasız seçilir
-	b := make([]byte, 16)
-	rand.Read(b)
-	kod := ""
-	for i, x := range b {
-		if i > 0 && i%4 == 0 {
-			kod += "-"
-		}
-		kod += string(harfler[x%32])
-	}
-	return kod
-}
-
-func kodSade(kod string) string {
-	return strings.ToUpper(strings.Map(func(r rune) rune {
-		if r == '-' || r == ' ' || gorunmez(r) {
-			return -1
-		}
-		return r
-	}, kod))
-}
-
-func (g *grup) davetYolu() string { return filepath.Join(g.klasor, davetDosyasi) }
-
-// davetBak: dosyadaki kodu oku; dosya boşsa ya da grupta hiç kimse yokken dosya da yoksa yeni kod yaz.
-func (g *grup) davetBak() {
-	konu := "davet " + g.ad
-	icerik, err := os.ReadFile(g.davetYolu())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		g.davet = ""
-		g.s.birKez(konu, fmt.Sprintf("[%s] davet kodu okunamadı: %v", g.ad, err))
-		return
-	}
-	ilk, _, _ := strings.Cut(strings.TrimSpace(string(icerik)), "\n")
-	g.davet = kodSade(ilk)
-	if g.davet != "" || err != nil && len(g.uyeler) > 0 {
-		g.s.birKez(konu, "")
-		return
-	}
-	kod := kodUret()
-	metin := kod + "\n\nGruba girmek için siteyi aç, grubu seç, adını ve bu kodu yaz. Kod bir kez kullanılır.\n"
-	if err := os.WriteFile(g.davetYolu(), []byte(metin), 0o600); err != nil {
-		os.Remove(g.davetYolu()) // yarım kalmış olabilir
-		g.s.birKez(konu, fmt.Sprintf("[%s] davet kodu yazılamadı: %v", g.ad, err))
-		return
-	}
-	g.davet = kodSade(kod)
-	g.s.birKez(konu, "")
-	g.logla("davet kodu: %s (bir kez kullanılır; %s)", kod, g.davetYolu())
-}
-
-func (g *grup) davetTutuyor(kod string) bool {
-	return g.davet != "" && subtle.ConstantTimeCompare([]byte(kodSade(kod)), []byte(g.davet)) == 1
-}
-
-// davetKullan: kod geçersiz olur. Dosya silinemezse kod kullanılmaz: aynı kodla başkası da girebilirdi.
-func (g *grup) davetKullan() error {
-	if err := os.Remove(g.davetYolu()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	g.davet = ""
-	return nil
 }
 
 // ---------------------------------------------------------------- eski mesajlar

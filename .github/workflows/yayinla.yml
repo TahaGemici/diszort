@@ -118,7 +118,7 @@ jobs:
       - name: Paket kaybında yedekli ses (RED), gerçek Chromium
         run: node test/kayip.js
 
-      - name: Sunucu (gruplar, davet kodu, saklama, çökme, güncelleme)
+      - name: Sunucu (gruplar, saklama, çökme, güncelleme)
         run: node test/sunucu.js
 
       - name: Web, signaling, STUN ve TURN
@@ -280,7 +280,7 @@ jobs:
             "    curl -fsSLO $INDIR/diszort-sunucu-linux-x64 && chmod +x diszort-sunucu-linux-x64" \
             "    mkdir -p gruplar/Arkadaşlar" \
             "    ./diszort-sunucu-linux-x64" "" \
-            "\`gruplar\` içindeki her klasör bir gruptur; ilk giren kişi klasördeki \`davet-kodu.txt\` ile girer. Gerisi: [README](https://github.com/$GITHUB_REPOSITORY#sunucu)." "" \
+            "\`gruplar\` içindeki her klasör bir gruptur: yeni gruba ilk gelen doğrudan girer, sonrakileri içeridekiler kabul eder. Gerisi: [README](https://github.com/$GITHUB_REPOSITORY#sunucu)." "" \
             "**Terminal istemcisi (CLI).** Ayarlar programın yanındaki diszort.json'da. Solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`); bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
             "Linux x64 (tmux gerekir: sudo apt install tmux):" "" \
             "    curl -fsSLo diszort $INDIR/diszort-linux-x64 && chmod +x diszort && ./diszort" "" \
