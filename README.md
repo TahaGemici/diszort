@@ -394,9 +394,10 @@ make kayip      # paket kaybında RED'in etkisi (gerçek Chromium, araya paket d
 
 Denemeler Node 22+ ister; sunucuyu kendileri derleyip geçici bir klasörde açar.
 
-`main`'e her gönderimde GitHub Actions sunucuyu ve CLI'ı derler, bütün denemeleri derlenen dosyalara karşı (CLI'ın
-Windows sürümünü bir Windows makinesinde) çalıştırır ve hepsi geçerse sürüm çıkarır: `diszort-sunucu-linux-x64`,
-`diszort-linux-x64`, `diszort-windows-x64.exe`, `surum.json` (dosyaların özetleri; güncelleme buna bakar).
+`main`'e her gönderimde (yalnızca `.md` değiştirenler dışında) GitHub Actions sunucuyu ve CLI'ı derler, bütün
+denemeleri derlenen dosyalara karşı (CLI'ın Windows sürümünü bir Windows makinesinde) çalıştırır ve hepsi geçerse
+sürüm çıkarır: `diszort-sunucu-linux-x64`, `diszort-linux-x64`, `diszort-windows-x64.exe`, `surum.json` (dosyaların
+özetleri; güncelleme buna bakar).
 
 Yapı: `sunucu/` (Go: web, gruplar, sohbet, signaling, STUN/TURN (Pion), SQLite; kendini güncelleyen bekçi),
 `web/` (düz HTML/CSS/JS, sunucuya gömülür), `cli/` (terminal istemcisi, Go: kök klasörde uygulama — sunucu
