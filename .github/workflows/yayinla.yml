@@ -262,11 +262,13 @@ jobs:
           # Koşu sürerken main'e yeni commit itildiyse yayınlamayı o commit'in koşusu yapar (koşular
           # sırayla çalışır). Hem boşuna sürüm çıkmaz hem de GitHub, iş akışı dosyası main'dekinden farklı
           # bir commit'e GITHUB_TOKEN ile etiket açtırmaz (sürüm adımı "403 Resource not accessible" verir).
-          UC=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [ "$UC" = "$GITHUB_SHA" ]; then
+          # Yalnızca .md değiştiren itme koşu başlatmaz: ondan sonra da bu koşu yayınlar.
+          YAYINLA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" \
+            --jq '(.status | IN("identical", "ahead")) and all(.files[]; .filename | endswith(".md"))')
+          if [ "$YAYINLA" = true ]; then
             echo "yayinla=1" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::main ilerledi (${UC:0:7}); yayınlamayı o commit'in koşusu yapacak."
+            echo "::notice::main ilerledi; yayınlamayı yeni commit'in koşusu yapacak."
           fi
 
       - name: GitHub sürümü (sunucu, Linux ve Windows CLI)

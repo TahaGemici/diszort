@@ -211,12 +211,11 @@ tmux'ta (`sudo apt install tmux`) çalışırsa terminal kapanınca da sürer, g
 edersin:
 
 ```sh
-tmux new -s diszort
+tmux new -A -s diszort
 ```
 
 Açılan pencerede `./diszort-sunucu-linux-x64`. Ayrılmak: `Ctrl+B`, sonra `D` (sunucu çalışmayı sürdürür). Geri dönmek:
-`tmux attach -t diszort`. Makine açılınca kendiliğinden başlasın diye `crontab -e` ile şu satırı ekle (klasörün yolunu
-değiştir):
+aynı komut. Makine açılınca kendiliğinden başlasın diye `crontab -e` ile şu satırı ekle (klasörün yolunu değiştir):
 
 ```
 @reboot cd /home/ben/diszort && tmux new-session -d -s diszort ./diszort-sunucu-linux-x64
@@ -255,8 +254,9 @@ Windows ilk açılışta "kişisel bilgisayarınızı korudu" diyebilir: **Ek bi
 şey gerekmez.
 
 İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir: birini seçip adını yazarsın, içeridekilerden biri ya
-da [sunucuyu çalıştıran](#gruplar) kabul edince girersin. Sonraki açılışlarda son grubuna doğrudan girilir. Ayarlar programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı yalnızca sen
-okuyabilirsin); mesajlar kaydedilmez, başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
+da [sunucuyu çalıştıran](#gruplar) kabul edince girersin. Sonraki açılışlarda son grubuna doğrudan girilir. Ayarlar
+programın yanındaki `diszort.json`'da durur (gruplardaki anahtarların da: dosyayı yalnızca sen okuyabilirsin); mesajlar
+kaydedilmez, başka bir yere bir şey yazılmaz. Klasörü taşıyınca kimliğin de taşınır.
 
 **Güncelleme kendiliğinden:** her açılışta yeni sürüm yayınlanmış mı diye bakar; varsa indirir,
 özetini (sha256) denetler, kendini değiştirip yeni sürümle açılır (ağ yoksa beklemeden eski sürümle
