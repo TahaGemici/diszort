@@ -82,29 +82,39 @@ func disIPBul() netip.Addr {
 	return netip.Addr{}
 }
 
+const disIPAraligi = 10 * time.Minute
+
 // disIPHazirla: açılışta dış IP'yi bul, sonra arada bir bak (bulutun geçici adresi, evdeki modemin adresi
 // değişebilir). Elle verilmişse ona dokunulmaz.
 func (t *turnSunucusu) disIPHazirla(elle netip.Addr) {
-	ip, neden := elle, "DIS_IP ayarı"
-	if !elle.IsValid() {
-		ip, neden = disIPBul(), "kendiliğinden bulundu"
-		if !ip.IsValid() {
-			ip, neden = cikisAdresi(), "dış IP bulunamadı; yalnızca bu ağdan TURN kullanılabilir (DIS_IP ayarıyla verebilirsin)"
+	kullan := func(ip netip.Addr, neden string) {
+		if eski, _ := t.adres(); ip != eski {
+			log.Printf("STUN/TURN: %s:%d UDP ve TCP, aktarım UDP %d-%d (%s)", ip, t.port, t.portlar[0], t.portlar[1], neden)
 		}
+		t.adresAyarla(ip, kartlardakiAdresler())
 	}
-	t.adresAyarla(ip, kartlardakiAdresler())
-	log.Printf("STUN/TURN: %s:%d UDP ve TCP, aktarım UDP %d-%d (%s)", ip, t.port, t.portlar[0], t.portlar[1], neden)
 	if elle.IsValid() {
+		kullan(elle, "DIS_IP ayarı")
 		return
 	}
+	bulundu := false
+	bak := func() {
+		if ip := disIPBul(); ip.IsValid() {
+			bulundu = true
+			kullan(ip, "kendiliğinden bulundu")
+		} else if !bulundu {
+			kullan(cikisAdresi(), "dış IP bulunamadı; yalnızca bu ağdan TURN kullanılabilir (DIS_IP ayarıyla verebilirsin)")
+		}
+	}
+	bak()
 	go func() {
-		for range time.Tick(10 * time.Minute) {
-			if yeni := disIPBul(); yeni.IsValid() {
-				if eski, _ := t.adres(); eski != yeni {
-					log.Printf("STUN/TURN: dış IP değişti: %s → %s", eski, yeni)
-				}
-				t.adresAyarla(yeni, kartlardakiAdresler())
+		// Makineyle birlikte açıldıysa ağ henüz gelmemiş olabilir: bulunana kadar daha sık bakılır.
+		for ara := 5 * time.Second; ; ara = min(2*ara, disIPAraligi) {
+			if bulundu {
+				ara = disIPAraligi
 			}
+			time.Sleep(ara)
+			bak()
 		}
 	}()
 }
