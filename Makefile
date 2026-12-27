@@ -8,7 +8,7 @@
 #                     (Go, gcc-mingw-w64-x86-64, g++-mingw-w64-x86-64, dpkg-dev, nasm, make, wabt)
 # Denemeler (Go ve Node 22+; sunucuyu kendileri derleyip açar):
 #   make sunucu       sunucu: gruplar, saklama, güncelleme, sohbet, sesli kanal, STUN/TURN
-#   make arayuz       arayüz, tarayıcısız (jsdom): DOM, kanal seçimi, sesli kanal satırları
+#   make arayuz       arayüz, taklit tarayıcıyla (jsdom): giriş, sohbet, dosya, ses, mikrofon, paylaşım
 #   make tarayici     gerçek Chromium'la sesli kanal (Playwright)
 #   make cli-dene     terminal istemcisi, gerçek Chromium'la aynı kanalda (PulseAudio, Playwright; ekran için Xvfb)
 #   make yanki        paylaşılan sesten kanaldakilerin sesini çıkarma, benzetimle

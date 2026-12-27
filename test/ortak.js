@@ -47,11 +47,16 @@ async function dene(ad, fn) {
 		console.error((await dene.hatada?.()) || '');
 	}
 }
-// denemeler: { ad: fn }, hepsi aynı anda koşar; ya da hazırlığı yapıp bunları veren (veya dene()'yi sırayla çağıran) işlev.
-async function calistir(denemeler) {
+// denemeler: { ad: fn }, yan yana koşar (aralik: başlamaları arasındaki ms); ya da hazırlığı yapıp bunları veren (veya
+// dene()'yi sırayla çağıran) işlev.
+async function calistir(denemeler, aralik = 0) {
 	try {
 		if (typeof denemeler === 'function') denemeler = await denemeler();
-		await Promise.all(Object.entries(denemeler || {}).map(([ad, fn]) => dene(ad, fn)));
+		const secilen = Object.entries(denemeler || {}).filter(([ad]) => secili.test(ad));
+		await Promise.all(secilen.map(async ([ad, fn], i) => {
+			await bekle(i * aralik);
+			await dene(ad, fn);
+		}));
 	} catch (h) {
 		process.exitCode = 1;
 		console.error(h);

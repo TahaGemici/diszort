@@ -68,7 +68,7 @@ jobs:
 
       - name: Sözdizimi
         run: |
-          for f in web/*.js test/*.js; do node --check "$f"; done
+          for f in web/*.js test/*.js test/arayuz/*.js; do node --check "$f"; done
           for f in sunucu/*.sh yenisurum/*.sh cli/*.sh cli/gurultu/*.sh cli/windows/*.sh; do sh -n "$f"; done
           BICIMSIZ=$(gofmt -l .)
           if [ -n "$BICIMSIZ" ]; then echo "gofmt gerekli: $BICIMSIZ"; exit 1; fi
