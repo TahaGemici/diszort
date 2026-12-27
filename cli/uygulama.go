@@ -148,11 +148,11 @@ type Uygulama struct {
 
 	grupDurumu
 
-	denemede      bool // mikrofon deneniyor
-	yayin         yayinDurumu
-	izler         atomic.Pointer[izListesi] // bkz. izler.go
-	sonOlcum      time.Time
-	sonTani       time.Time
+	denemede bool // mikrofon deneniyor
+	yayin    yayinDurumu
+	izler    atomic.Pointer[izListesi] // bkz. izler.go
+	sonOlcum time.Time
+	sonTani  time.Time
 
 	guncelleme    *yenisurum.Bilgi
 	guncelleniyor bool // /güncelle sürüyor

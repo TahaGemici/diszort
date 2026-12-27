@@ -17,7 +17,7 @@ import (
 // Diszort'un kendi çaldığı karışmamalı.
 func TestGercekSunucu(t *testing.T) {
 	deneme.PulseAudio(t)
-	b, err := Baglan("Diszort deneme")
+	b, err := Baglan("Diszort deneme", func(Olay) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestTasinanCalma(t *testing.T) {
 	if c, err := exec.Command("pactl", "load-module", "module-null-sink", "sink_name=kisa", "norewinds=1").CombinedOutput(); err != nil {
 		t.Fatalf("pactl: %s", c)
 	}
-	b, err := Baglan("Diszort deneme")
+	b, err := Baglan("Diszort deneme", func(Olay) {})
 	if err != nil {
 		t.Fatal(err)
 	}

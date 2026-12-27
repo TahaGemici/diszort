@@ -1,7 +1,6 @@
 // Package ekran: ekran paylaşımı — yakalama (X11 doğrudan; Wayland'de masaüstü portalı ve PipeWire;
 // Windows'ta DXGI ya da GDI), ölçekleme ve VP8 kodlama. Kodlanmış kareler geri çağrıyla verilir (WebRTC
-// bu paketin dışında). Kimse izlemiyorken (ya da ekran gizliyken) kodlama durur (yakalama da; Wayland'de
-// masaüstü kareleri PipeWire'dan göndermeyi sürdürür, yalnızca son kare kopyalanıp tutulur).
+// bu paketin dışında). Kimse izlemiyorken ve ekran gizliyken yakalama ve kodlama durur.
 package ekran
 
 import (
@@ -23,15 +22,20 @@ type kaynak interface {
 	kapat()
 }
 
-// Secim: ne paylaşılacak.
+// Kodlanan en büyük boy: ekran daha büyükse küçültülür.
+const enCokG, enCokY = 1920, 1080
+
+// Secim: ne paylaşılacak, nereye gidecek.
 type Secim struct {
-	Monitor       int // X11, Windows: monitör numarası (0 = birincil, -1 = bütün ekran)
-	Kare          int // kare/sn
-	EnCokG        int // kodlanan en büyük boy (0 = 1920×1080)
-	EnCokY        int
+	Monitor       int    // X11, Windows: monitör numarası (0 = birincil, -1 = bütün ekran)
+	Kare          int    // kare/sn
 	IzinBelirteci string // Wayland: önceki seçimin hatırlanması (portal "restore token")
 	// Vazgec: kapanırsa açmaktan vazgeçilir (Wayland'in seçim penceresi de kapanır).
 	Vazgec <-chan struct{}
+	// IzleyenVar: gönderilecek biri var mı (yoksa yakalanmaz).
+	IzleyenVar func() bool
+	// Gonder: kodlanmış kare; an: paylaşımın başından beri yakalandığı an.
+	Gonder func(kare []byte, an time.Duration)
 }
 
 // Paylasim: süren bir ekran paylaşımı.
@@ -49,10 +53,6 @@ type Paylasim struct {
 	mu            sync.Mutex
 	boyut         string
 	gercekKare    float64
-	// Gonder: kodlanmış kare (yakalama goroutine'inden); an: paylaşımın başından beri yakalandığı an.
-	Gonder func(kare []byte, an time.Duration)
-	// IzleyenVar: gönderilecek biri var mı (yoksa yakalanmaz).
-	IzleyenVar func() bool
 }
 
 // Monitor: bir ekran.
@@ -92,12 +92,6 @@ func monitorSec(l []Monitor, no int) (Monitor, error) {
 
 // Baslat: yakalamayı aç (Wayland'de portalın seçim penceresi açılabilir: kullanıcı ekranı seçer).
 func Baslat(s Secim) (*Paylasim, error) {
-	if s.Kare <= 0 {
-		s.Kare = 30
-	}
-	if s.EnCokG <= 0 || s.EnCokY <= 0 {
-		s.EnCokG, s.EnCokY = 1920, 1080
-	}
 	k, belirtec, err := kaynakAc(s)
 	if err != nil {
 		return nil, err
@@ -106,12 +100,6 @@ func Baslat(s Secim) (*Paylasim, error) {
 }
 
 func kaynaktan(k kaynak, s Secim, belirtec string) *Paylasim {
-	if s.Kare <= 0 {
-		s.Kare = 30
-	}
-	if s.EnCokG <= 0 || s.EnCokY <= 0 {
-		s.EnCokG, s.EnCokY = 1920, 1080
-	}
 	p := &Paylasim{k: k, secim: s, dur: make(chan struct{}), Bitti: make(chan struct{}), IzinBelirteci: belirtec}
 	p.hedefKbps.Store(2500)
 	p.anahtar.Store(true)
@@ -151,7 +139,7 @@ func (p *Paylasim) Bilgi() string {
 }
 
 // hedefBoyut: en büyük boya sığacak, en-boy oranı korunmuş, çift sayılı boy.
-func hedefBoyut(g, y, enCokG, enCokY int) (int, int) {
+func hedefBoyut(g, y int) (int, int) {
 	if g <= enCokG && y <= enCokY {
 		return g &^ 1, y &^ 1
 	}
@@ -179,7 +167,7 @@ func (p *Paylasim) dongu() {
 			return
 		case <-tik.C:
 		}
-		if p.gizli.Load() || (p.IzleyenVar != nil && !p.IzleyenVar()) {
+		if p.gizli.Load() || !p.secim.IzleyenVar() {
 			continue
 		}
 		an := time.Since(bas)
@@ -191,7 +179,7 @@ func (p *Paylasim) dongu() {
 			p.Hata = err
 			return
 		}
-		hg, hy := hedefBoyut(g, y, p.secim.EnCokG, p.secim.EnCokY)
+		hg, hy := hedefBoyut(g, y)
 		if hg < 16 || hy < 16 {
 			p.k.birak()
 			continue
@@ -200,8 +188,7 @@ func (p *Paylasim) dongu() {
 			if kod != nil {
 				kod.Kapat()
 			}
-			is := min(4, max(1, runtime.NumCPU()/2))
-			kod, err = YeniKodlayici(hg, hy, int(p.hedefKbps.Load()), p.secim.Kare, is)
+			kod, err = YeniKodlayici(hg, hy, int(p.hedefKbps.Load()), min(4, max(1, runtime.NumCPU()/2)))
 			if err != nil {
 				p.k.birak()
 				p.Hata = err
@@ -213,14 +200,14 @@ func (p *Paylasim) dongu() {
 			p.anahtar.Store(true)
 		}
 		kod.BitHizi(int(p.hedefKbps.Load()))
-		kare, _, err := kod.Kodla(veri, adim, g, y, rgb, int64(an*90/time.Millisecond), p.anahtar.Swap(false))
+		kare, err := kod.Kodla(veri, adim, g, y, rgb, int64(an*90/time.Millisecond), p.anahtar.Swap(false))
 		p.k.birak()
 		if err != nil {
 			p.Hata = err
 			return
 		}
-		if kare != nil && p.Gonder != nil {
-			p.Gonder(kare, an)
+		if kare != nil {
+			p.secim.Gonder(kare, an)
 		}
 		sayac++
 		if gecen := time.Since(sayacBas); gecen > 3*time.Second {

@@ -58,9 +58,8 @@ var sincTablosu = func() []float32 {
 	return t
 }()
 
-// Ornekleyici: kanalları iç içe (L R L R) ses.
+// Ornekleyici: iki kanalı iç içe (L R L R) ses.
 type Ornekleyici struct {
-	kanal                int
 	giris                []float32
 	dolu                 int     // giris'teki çerçeve
 	konum                float64 // bir sonraki çıkış örneğinin giris'teki yeri
@@ -70,8 +69,8 @@ type Ornekleyici struct {
 	kaymaBasi            float64
 }
 
-func YeniOrnekleyici(kanal int) *Ornekleyici {
-	o := &Ornekleyici{kanal: kanal, giris: make([]float32, kanal*8192)}
+func YeniOrnekleyici() *Ornekleyici {
+	o := &Ornekleyici{giris: make([]float32, 2*8192)}
 	o.Sifirla()
 	return o
 }
@@ -90,17 +89,14 @@ func (o *Ornekleyici) Bekleyen() float64 {
 }
 
 func (o *Ornekleyici) Besle(veri []float32) {
-	k := o.kanal
-	cerceve := len(veri) / k
-	if (o.dolu+cerceve)*k > len(o.giris) {
+	cerceve := len(veri) / 2
+	if 2*(o.dolu+cerceve) > len(o.giris) {
 		o.sikistir()
-		if (o.dolu+cerceve)*k > len(o.giris) {
-			yeni := make([]float32, max(len(o.giris)*2, (o.dolu+cerceve)*k*2))
-			copy(yeni, o.giris[:o.dolu*k])
-			o.giris = yeni
+		if 2*(o.dolu+cerceve) > len(o.giris) {
+			o.giris = append(o.giris, make([]float32, max(len(o.giris), 4*cerceve))...)
 		}
 	}
-	copy(o.giris[o.dolu*k:], veri[:cerceve*k])
+	copy(o.giris[2*o.dolu:], veri)
 	o.dolu += cerceve
 }
 
@@ -113,8 +109,7 @@ func (o *Ornekleyici) sikistir() {
 	if at <= 0 {
 		return
 	}
-	k := o.kanal
-	copy(o.giris, o.giris[at*k:o.dolu*k])
+	copy(o.giris, o.giris[2*at:2*o.dolu])
 	o.dolu -= at
 	o.konum -= float64(at)
 	o.kaymaBasi -= float64(at)
@@ -122,7 +117,6 @@ func (o *Ornekleyici) sikistir() {
 
 // Uret: hedef'e en çok enCok çerçeve üret; oran: çıkış örneği başına tüketilmek istenen giriş.
 func (o *Ornekleyici) Uret(hedef []float32, enCok int, oran float64) int {
-	k := o.kanal
 	son := float64(o.dolu - yari - 1)
 	fark := oran - 1
 	n := 0
@@ -147,7 +141,7 @@ func (o *Ornekleyici) Uret(hedef []float32, enCok int, oran float64) int {
 			if adet <= 0 {
 				break
 			}
-			copy(hedef[n*k:(n+adet)*k], o.giris[i*k:(i+adet)*k])
+			copy(hedef[2*n:], o.giris[2*i:2*(i+adet)])
 			o.konum = float64(i + adet)
 			o.borc += fark * float64(adet)
 			n += adet
@@ -167,23 +161,14 @@ func (o *Ornekleyici) Uret(hedef []float32, enCok int, oran float64) int {
 			a := float32(ev - float64(e0))
 			t0 := e0 * dokunus
 			t1 := t0 + dokunus
-			bas := (i - (yari - 1)) * k
-			if k == 1 {
-				var s float32
-				for j := 0; j < dokunus; j++ {
-					s += g[bas+j] * (sincTablosu[t0+j] + a*(sincTablosu[t1+j]-sincTablosu[t0+j]))
-				}
-				hedef[n] = s
-			} else {
-				var sl, sr float32
-				for j := 0; j < dokunus; j++ {
-					c := sincTablosu[t0+j] + a*(sincTablosu[t1+j]-sincTablosu[t0+j])
-					sl += g[bas+2*j] * c
-					sr += g[bas+2*j+1] * c
-				}
-				hedef[2*n] = sl
-				hedef[2*n+1] = sr
+			bas := 2 * (i - (yari - 1))
+			var sol, sag float32
+			for j := 0; j < dokunus; j++ {
+				c := sincTablosu[t0+j] + a*(sincTablosu[t1+j]-sincTablosu[t0+j])
+				sol += g[bas+2*j] * c
+				sag += g[bas+2*j+1] * c
 			}
+			hedef[2*n], hedef[2*n+1] = sol, sag
 			o.kaymaAdim++
 			o.borc += fark
 			n++
@@ -201,42 +186,26 @@ func (o *Ornekleyici) Uret(hedef []float32, enCok int, oran float64) int {
 	return n
 }
 
-// OranDenetimi: tampon doluluğundan oran. Doluluk önce yumuşatılır (~0,5 sn); ±olu ms'lik sapmaya
-// dokunulmaz, ötesi orantılı düzeltilir (en çok ±enCok).
-type OranDenetimi struct {
-	HedefMs float64
-	olu     float64
-	enCok   float64
-	katsayi float64
-	sapma   float64
-	son     float64
-	Oran    float64
-}
+// OranDenetimi: tampon doluluğundan oran. Doluluk önce yumuşatılır (~0,5 sn); hedeften ±4 ms sapmaya
+// dokunulmaz, ötesi orantılı düzeltilir (en çok ±%5).
+type OranDenetimi struct{ sapma, son float64 }
 
-func YeniOranDenetimi(hedefMs, oluMs, enCok, katsayi float64) *OranDenetimi {
-	return &OranDenetimi{HedefMs: hedefMs, olu: oluMs, enCok: enCok, katsayi: katsayi, Oran: 1}
-}
+func (d *OranDenetimi) Sifirla() { *d = OranDenetimi{} }
 
-func (d *OranDenetimi) Sifirla() { d.sapma, d.son, d.Oran = 0, 0, 1 }
-
-// Guncelle: doluMs şu anki doluluk, simdiMs zaman.
-func (d *OranDenetimi) Guncelle(doluMs, simdiMs float64) float64 {
-	dt := 0.0
+func (d *OranDenetimi) Guncelle(doluMs, hedefMs, simdiMs float64) float64 {
+	sapma := doluMs - hedefMs
 	if d.son > 0 {
-		dt = math.Min(100, math.Max(0, simdiMs-d.son))
+		dt := min(100, max(0, simdiMs-d.son))
+		d.sapma += (sapma - d.sapma) * (1 - math.Exp(-dt/500))
 	} else {
-		d.sapma = doluMs - d.HedefMs
+		d.sapma = sapma
 	}
 	d.son = simdiMs
-	alfa := 1 - math.Exp(-dt/500)
-	d.sapma += (doluMs - d.HedefMs - d.sapma) * alfa
-	s := d.sapma
 	fazla := 0.0
-	if s > d.olu {
-		fazla = s - d.olu
-	} else if s < -d.olu {
-		fazla = s + d.olu
+	if d.sapma > 4 {
+		fazla = d.sapma - 4
+	} else if d.sapma < -4 {
+		fazla = d.sapma + 4
 	}
-	d.Oran = 1 + math.Max(-d.enCok, math.Min(d.enCok, fazla*d.katsayi))
-	return d.Oran
+	return 1 + min(0.05, max(-0.05, fazla/1000))
 }

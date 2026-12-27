@@ -57,21 +57,12 @@ const (
 	kCalmaOldu     = 64
 	kKayitOldu     = 65
 	kAboneOlayi    = 66
-	kKayitAskida   = 77
 	kCalmaTasindi  = 78
-	kKayitTasindi  = 79
 
 	bicimFloat32 = 5
-)
 
-// Abonelik maskesi (PA_SUBSCRIPTION_MASK_*).
-const (
-	MaskeCikis        = 0x01
-	MaskeGiris        = 0x02
-	MaskeCalmaAkisi   = 0x04
-	MaskeSunucu       = 0x80
-	MaskeKart         = 0x200
-	MaskeHepsiBizimki = MaskeCikis | MaskeGiris | MaskeCalmaAkisi | MaskeSunucu | MaskeKart
+	// Dinlenen değişiklikler (PA_SUBSCRIPTION_MASK_*): çıkışlar, girişler, çalma akışları, sunucu, kartlar.
+	abonelik = 0x01 | 0x02 | 0x04 | 0x80 | 0x200
 )
 
 // Olay tesisleri.
@@ -373,10 +364,10 @@ type bekleyenKomut struct {
 	isle func(*okur)
 }
 
-// Olay: abonelik olayı (aygıt/akış eklendi, değişti, silindi).
+// Olay: bir aygıt ya da akış eklendi, değişti ya da silindi.
 type Olay struct {
-	Tesis int    // TesisCikis, TesisCalmaAkisi, TesisSunucu...
-	Tur   string // "yeni", "degisti", "silindi"
+	Tesis   int // TesisCikis, TesisCalmaAkisi, TesisSunucu...
+	Silindi bool
 }
 
 // Baglanti: ses sunucusuyla bir bağlantı. Komutlar her goroutine'den güvenle çağrılır.
@@ -391,16 +382,13 @@ type Baglanti struct {
 	esleme      uint32
 	IstemciNo   uint32
 	kapali      atomic.Bool
-	kapandi     chan struct{}
 	kimlikGitti bool
-	// OlayGeldi: abonelik olayları (okuma goroutine'inden çağrılır; bekletmemeli).
-	OlayGeldi func(Olay)
-	// Kapandi: bağlantı koptuğunda bir kez.
-	Kapandi func(error)
+	olay        func(Olay)
 }
 
-// Baglan: bağlan, kimliği doğrula, adını bildir.
-func Baglan(ad string) (*Baglanti, error) {
+// Baglan: bağlan, kimliği doğrula, adını bildir, değişiklikleri dinle. olay: bir değişiklik (okuma
+// goroutine'inden çağrılır; bekletmemeli).
+func Baglan(ad string, olay func(Olay)) (*Baglanti, error) {
 	var son error
 	var hatalar []string
 	for _, yol := range soketYollari() {
@@ -412,7 +400,7 @@ func Baglan(ad string) (*Baglanti, error) {
 			son = err
 			continue
 		}
-		b := &Baglanti{soket: s, bekleyen: map[uint32]bekleyenKomut{}, calmalar: map[uint32]*Calma{}, kayitlar: map[uint32]*Kayit{}, esleme: 1, kapandi: make(chan struct{})}
+		b := &Baglanti{soket: s, bekleyen: map[uint32]bekleyenKomut{}, calmalar: map[uint32]*Calma{}, kayitlar: map[uint32]*Kayit{}, esleme: 1, olay: olay}
 		go b.okumaDongusu()
 		r, err := b.komut(kKimlik, func(w *yazar) { w.u32(surum).bayt(kimlikAnahtari()) })
 		if err == nil {
@@ -426,6 +414,7 @@ func Baglan(ad string) (*Baglanti, error) {
 			})
 			if err == nil {
 				b.IstemciNo = r.u32()
+				_, err = b.komut(kAbone, func(w *yazar) { w.u32(abonelik) })
 			}
 		}
 		if err == nil {
@@ -445,9 +434,7 @@ func Baglan(ad string) (*Baglanti, error) {
 
 func (b *Baglanti) Kapali() bool { return b.kapali.Load() }
 
-func (b *Baglanti) Kapat() { b.koptu(nil) }
-
-func (b *Baglanti) koptu(h error) {
+func (b *Baglanti) Kapat() {
 	if !b.kapali.CompareAndSwap(false, true) {
 		return
 	}
@@ -465,10 +452,6 @@ func (b *Baglanti) koptu(h error) {
 	}
 	for _, a := range kayitlar {
 		a.olduruldu()
-	}
-	close(b.kapandi)
-	if b.Kapandi != nil {
-		b.Kapandi(h)
 	}
 }
 
@@ -491,7 +474,7 @@ func (b *Baglanti) paket(kanal uint32, yuk []byte) error {
 		_, err = b.soket.Write(append(bas, yuk...))
 	}
 	if err != nil {
-		go b.koptu(err)
+		go b.Kapat()
 	}
 	return err
 }
@@ -536,18 +519,18 @@ func (b *Baglanti) okumaDongusu() {
 	bas := make([]byte, 20)
 	for {
 		if _, err := io.ReadFull(b.soket, bas); err != nil {
-			b.koptu(err)
+			b.Kapat()
 			return
 		}
 		boy := binary.BigEndian.Uint32(bas[0:])
 		kanal := binary.BigEndian.Uint32(bas[4:])
 		if boy > 16<<20 {
-			b.koptu(errors.New("ses sunucusu: paket çok büyük"))
+			b.Kapat()
 			return
 		}
 		yuk := make([]byte, boy)
 		if _, err := io.ReadFull(b.soket, yuk); err != nil {
-			b.koptu(err)
+			b.Kapat()
 			return
 		}
 		if kanal == gecersiz {
@@ -557,8 +540,8 @@ func (b *Baglanti) okumaDongusu() {
 		b.mu.Lock()
 		a := b.kayitlar[kanal]
 		b.mu.Unlock()
-		if a != nil && a.Veri != nil {
-			a.Veri(baytlardanOrnek(yuk))
+		if a != nil {
+			a.veri(baytlardanOrnek(yuk))
 		}
 	}
 }
@@ -586,61 +569,29 @@ func (b *Baglanti) komutGeldi(r *okur) {
 			k.isle(r)
 		}
 		k.c <- yanit{r: r, h: r.h}
-		return
 	case kAboneOlayi:
-		olay := r.u32()
-		tur := []string{"yeni", "degisti", "silindi", ""}[(olay&0x30)>>4]
-		if b.OlayGeldi != nil && r.h == nil {
-			b.OlayGeldi(Olay{Tesis: int(olay & 0x0f), Tur: tur})
-		}
-		return
-	}
-	no := r.u32()
-	kayit := kod == kKayitOldu || kod == kKayitAskida || kod == kKayitTasindi
-	b.mu.Lock()
-	var calma *Calma
-	var kayitA *Kayit
-	if kayit {
-		kayitA = b.kayitlar[no]
-	} else {
-		calma = b.calmalar[no]
-	}
-	b.mu.Unlock()
-	switch kod {
-	case kIstek:
-		if calma != nil {
-			calma.kredi.Add(int64(r.u32()))
-		}
-	case kBosalma:
-		if calma != nil {
-			calma.Bosalma.Add(1)
-		}
-	case kCalmaOldu:
-		if calma != nil {
-			b.mu.Lock()
-			delete(b.calmalar, no)
-			b.mu.Unlock()
-			calma.olduruldu()
+		if olay := r.u32(); r.h == nil {
+			b.olay(Olay{Tesis: int(olay & 0x0f), Silindi: olay&0x30 == 0x20})
 		}
 	case kKayitOldu:
-		if kayitA != nil {
-			b.mu.Lock()
-			delete(b.kayitlar, no)
-			b.mu.Unlock()
-			kayitA.olduruldu()
+		no := r.u32()
+		b.mu.Lock()
+		k := b.kayitlar[no]
+		delete(b.kayitlar, no)
+		b.mu.Unlock()
+		if k != nil {
+			k.olduruldu()
 		}
-	case kCalmaTasindi:
-		if calma != nil {
-			r.u32()
-			ad := r.metin()
-			r.atla(2) // askıda mı, en uzun
-			hedef := r.u32()
-			b.mu.Lock()
-			calma.aygit = ad
-			b.mu.Unlock()
-			if r.h == nil {
-				calma.hedef.Store(int64(hedef))
-			}
+	case kIstek, kBosalma, kCalmaOldu, kCalmaTasindi:
+		no := r.u32()
+		b.mu.Lock()
+		c := b.calmalar[no]
+		if kod == kCalmaOldu {
+			delete(b.calmalar, no)
+		}
+		b.mu.Unlock()
+		if c != nil {
+			c.bildirimGeldi(kod, r)
 		}
 	}
 }
@@ -762,12 +713,6 @@ func (b *Baglanti) CalmaAkislari() ([]CalmaAkisi, error) {
 	return liste, r.h
 }
 
-// AboneOl: maske'deki değişiklikleri OlayGeldi'ye bildir.
-func (b *Baglanti) AboneOl(maske uint32) error {
-	_, err := b.komut(kAbone, func(w *yazar) { w.u32(maske) })
-	return err
-}
-
 // ---------------------------------------------------------------- akışlar
 
 func akisBasi(w *yazar, kanal uint8, hiz uint32, aygit string) {
@@ -786,7 +731,7 @@ type Calma struct {
 	b       *Baglanti
 	no      uint32
 	Indeks  uint32
-	Kanal   int
+	kanal   int
 	aygit   string       // çaldığı çıkışın adı (kullanıcı taşıyınca değişir; b.mu)
 	hedef   atomic.Int64 // sunucunun kabul ettiği hedef uzunluk (bayt; başka çıkışa taşınınca değişir)
 	kredi   atomic.Int64
@@ -804,7 +749,7 @@ func (b *Baglanti) CalmaAc(aygit string, kanal int, hedefMs int, ad string) (*Ca
 	esleme := b.esleme
 	b.esleme++
 	b.mu.Unlock()
-	a := &Calma{b: b, Kanal: kanal, Bitti: make(chan struct{})}
+	a := &Calma{b: b, kanal: kanal, Bitti: make(chan struct{})}
 	_, err := b.komutIsle(kCalmaAc, func(w *yazar) {
 		akisBasi(w, uint8(kanal), hiz, aygit)
 		w.u32(gecersiz).mantik(false).u32(bayt(hedefMs)).u32(0).u32(bayt(min(10, max(1, hedefMs/2)))).u32(esleme).sesDuzeyleri(uint8(kanal))
@@ -832,6 +777,30 @@ func (b *Baglanti) CalmaAc(aygit string, kanal int, hedefMs int, ad string) (*Ca
 	return a, nil
 }
 
+// bildirimGeldi: ses sunucusunun bu akışla ilgili bildirimi (okuma goroutine'inde).
+func (a *Calma) bildirimGeldi(kod uint32, r *okur) {
+	switch kod {
+	case kIstek:
+		a.kredi.Add(int64(r.u32()))
+	case kBosalma:
+		a.Bosalma.Add(1)
+	case kCalmaOldu:
+		a.olduruldu()
+	case kCalmaTasindi:
+		r.u32() // yeni çıkışın dizini
+		ad := r.metin()
+		r.atla(2) // askıda mı, en uzun
+		hedef := r.u32()
+		if r.h != nil {
+			return
+		}
+		a.b.mu.Lock()
+		a.aygit = ad
+		a.b.mu.Unlock()
+		a.hedef.Store(int64(hedef))
+	}
+}
+
 // Aygit: çaldığı çıkışın adı.
 func (a *Calma) Aygit() string {
 	a.b.mu.Lock()
@@ -840,11 +809,11 @@ func (a *Calma) Aygit() string {
 }
 
 // Kredi: sunucunun istediği, henüz yazılmamış ses (örnek çerçevesi).
-func (a *Calma) Kredi() int { return int(a.kredi.Load()) / (a.Kanal * 4) }
+func (a *Calma) Kredi() int { return int(a.kredi.Load()) / (a.kanal * 4) }
 
 // HedefCerceve: sunucunun kuyrukta tuttuğu ses (örnek çerçevesi); istenenin bir kısmı çıkışın kendi
 // tamponundadır.
-func (a *Calma) HedefCerceve() int { return int(a.hedef.Load()) / (a.Kanal * 4) }
+func (a *Calma) HedefCerceve() int { return int(a.hedef.Load()) / (a.kanal * 4) }
 
 // Yaz: araya geçmiş (interleaved) örnekleri yaz.
 func (a *Calma) Yaz(ornek []float32) error {
@@ -880,22 +849,23 @@ func (a *Calma) Kapat() {
 	}
 }
 
-// Kayit: kayıt akışı. Veri: gelen örnekler (okuma goroutine'inden; bekletmemeli, dilimi saklarsa kopyalamalı değil — dilim yeni ayrılır).
+// Kayit: kayıt akışı.
 type Kayit struct {
 	b      *Baglanti
 	no     uint32
 	Aygit  string // açıldığı girişin adı
-	Veri   func([]float32)
+	veri   func([]float32)
 	kapali atomic.Bool
 	Bitti  chan struct{}
 }
 
 // KayitAc: kayıt akışı aç. aygit: giriş adı ("" = varsayılan). calmaAkisi: gecersiz değilse yalnızca o
-// uygulama akışının sesi kaydedilir (aygit yok sayılır). parcaMs: verinin geleceği parça boyu.
+// uygulama akışının sesi kaydedilir (aygit yok sayılır). parcaMs: verinin geleceği parça boyu. veri: gelen
+// örnekler (okuma goroutine'inden; bekletmemeli).
 func (b *Baglanti) KayitAc(aygit string, kanal int, parcaMs int, calmaAkisi uint32, ad string, veri func([]float32)) (*Kayit, error) {
 	const hiz = 48000
 	cerceve := kanal * 4
-	a := &Kayit{b: b, Veri: veri, Bitti: make(chan struct{})}
+	a := &Kayit{b: b, veri: veri, Bitti: make(chan struct{})}
 	_, err := b.komutIsle(kKayitAc, func(w *yazar) {
 		akisBasi(w, uint8(kanal), hiz, aygit)
 		w.u32(gecersiz).mantik(false).u32(uint32(max(cerceve, hiz*parcaMs/1000*cerceve)))

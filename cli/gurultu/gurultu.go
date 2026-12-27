@@ -114,11 +114,14 @@ type Yol struct {
 	sonSes      int
 	sayac       int
 	gir, cik    []float32
-	top         struct {
-		n                          int
-		konusma, giris, rnn, cikis float64
-	}
-	olcum Olcum
+	top         toplam
+	olcum       Olcum
+}
+
+// toplam: bir sonraki ölçüme girecek çerçeveler.
+type toplam struct {
+	n                          int
+	konusma, giris, rnn, cikis float64
 }
 
 // Yeni: kazanc (1 = %100), esikDb (NaN: eşik kapalı).
@@ -202,10 +205,7 @@ func (y *Yol) Isle(x []float32) {
 		y.mu.Lock()
 		y.olcum = o
 		y.mu.Unlock()
-		*t = struct {
-			n                          int
-			konusma, giris, rnn, cikis float64
-		}{}
+		*t = toplam{}
 	}
 }
 

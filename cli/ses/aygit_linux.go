@@ -12,7 +12,6 @@ import (
 
 type (
 	sesBaglantisi = pulse.Baglanti
-	sesOlayi      = pulse.Olay
 	calmaAkisi    = pulse.Calma
 	kayitAkisi    = pulse.Kayit
 )
@@ -22,16 +21,13 @@ const (
 	tumAkislar     = pulse.TumAkislar
 )
 
-func sesBaglan() (*sesBaglantisi, error) { return pulse.Baglan("Diszort") }
-
-// sesDinle: değişiklikler b.OlayGeldi'ye bildirilsin.
-func sesDinle(b *sesBaglantisi) error { return b.AboneOl(pulse.MaskeHepsiBizimki) }
-
-// olayNe: değişiklik paylaşılan uygulamaları mı, açık aygıtlarımızı mı ilgilendiriyor.
-func olayNe(o sesOlayi) (uygulamalar, aygitlar bool) {
-	uygulamalar = o.Tesis == pulse.TesisCalmaAkisi || o.Tesis == pulse.TesisSunucu || o.Tesis == pulse.TesisCikis
-	aygitlar = o.Tesis == pulse.TesisSunucu || o.Tur == "silindi"
-	return
+// sesBaglan: ses sunucusuna bağlan. degisti: paylaşılan uygulamaları ve/veya açık aygıtlarımızı
+// ilgilendiren bir değişiklik oldu.
+func sesBaglan(degisti func(uygulamalar, aygitlar bool)) (*sesBaglantisi, error) {
+	return pulse.Baglan("Diszort", func(o pulse.Olay) {
+		sunucu := o.Tesis == pulse.TesisSunucu
+		degisti(sunucu || o.Tesis == pulse.TesisCalmaAkisi || o.Tesis == pulse.TesisCikis, sunucu || o.Silindi)
+	})
 }
 
 func calmaAc(b *sesBaglantisi, aygit string, kanal, hedefMs int) (*calmaAkisi, error) {

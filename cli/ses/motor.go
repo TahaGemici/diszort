@@ -128,12 +128,7 @@ func (m *Motor) pulseAl() (*sesBaglantisi, error) {
 	if pb != nil && !pb.Kapali() {
 		return pb, nil
 	}
-	pb, err := sesBaglan()
-	if err != nil {
-		return nil, err
-	}
-	pb.OlayGeldi = func(o sesOlayi) {
-		uygulamalar, aygitlar := olayNe(o)
+	pb, err := sesBaglan(func(uygulamalar, aygitlar bool) {
 		if uygulamalar {
 			m.mu.Lock()
 			p := m.pay
@@ -145,10 +140,9 @@ func (m *Motor) pulseAl() (*sesBaglantisi, error) {
 		if aygitlar {
 			m.durt()
 		}
-	}
-	pb.Kapandi = func(error) { m.durt() }
-	if err := sesDinle(pb); err != nil {
-		m.gunluk("ses olaylarına abone olunamadı: %v", err)
+	})
+	if err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	m.pb = pb
@@ -488,16 +482,13 @@ func (m *Motor) Ton(tur string) {
 // ---------------------------------------------------------------- mikrofon
 
 type mikrofon struct {
-	yanki    *yankiEngeli
 	m        *Motor
 	kayit    *kayitAkisi
+	yanki    *yankiEngeli // nil: kapalı
 	yol      *gurultu.Yol
 	kod      *Kodlayici
-	bittiMi  atomic.Bool
-	kapandi  sync.Once
 	sonSes   atomic.Int64
-	Aygit    string
-	islemMu  sync.Mutex // işleme (ses sunucusunun okuma goroutine'inde) ve kapatma arasında
+	mu       sync.Mutex // işleme (ses sunucusunun okuma goroutine'inde) ve kapatma arasında
 	kapali   bool
 	bekleyen []float32
 	cerceve  []float32
@@ -538,8 +529,6 @@ func (m *Motor) mikAc(pb *sesBaglantisi, a MikAyari) {
 	}
 	m.bildir("mik", "", false)
 	mk.kayit = k
-	mk.Aygit = k.Aygit
-	mk.sonSes.Store(-1)
 	m.mu.Lock()
 	m.mik = mk
 	istendi, simdi := m.mikIstendi, m.mikAyar
@@ -547,7 +536,6 @@ func (m *Motor) mikAc(pb *sesBaglantisi, a MikAyari) {
 	go func() {
 		// Aygıt çıkarıldı / ses sunucusu kapandı: denetçi yeniden açsın.
 		<-k.Bitti
-		mk.bittiMi.Store(true)
 		mk.serbest()
 		m.durt()
 	}()
@@ -559,20 +547,17 @@ func (m *Motor) mikAc(pb *sesBaglantisi, a MikAyari) {
 	}
 }
 
-func (mk *mikrofon) bitti() bool { return mk.bittiMi.Load() || mk.kayit.Kapali() }
+func (mk *mikrofon) bitti() bool { return mk.kayit.Kapali() }
 
 func (mk *mikrofon) kapat() {
-	mk.kapandi.Do(func() {
-		mk.bittiMi.Store(true)
-		mk.kayit.Kapat()
-		mk.serbest()
-	})
+	mk.kayit.Kapat()
+	mk.serbest()
 }
 
 // serbest: C durumlarını bırak (işlem sürüyorsa bitmesini bekler).
 func (mk *mikrofon) serbest() {
-	mk.islemMu.Lock()
-	defer mk.islemMu.Unlock()
+	mk.mu.Lock()
+	defer mk.mu.Unlock()
 	if mk.kapali {
 		return
 	}
@@ -586,14 +571,15 @@ func (mk *mikrofon) serbest() {
 
 // isle: ses sunucusundan gelen mikrofon sesi (okuma goroutine'inde).
 func (mk *mikrofon) isle(o []float32) {
-	mk.islemMu.Lock()
-	defer mk.islemMu.Unlock()
+	mk.mu.Lock()
+	defer mk.mu.Unlock()
 	if mk.kapali {
 		return
 	}
 	mk.bekleyen = append(mk.bekleyen, o...)
-	for len(mk.bekleyen) >= gurultu.Cerceve {
-		c := mk.bekleyen[:gurultu.Cerceve]
+	islenen := 0
+	for ; len(mk.bekleyen)-islenen >= gurultu.Cerceve; islenen += gurultu.Cerceve {
+		c := mk.bekleyen[islenen : islenen+gurultu.Cerceve]
 		if mk.yanki != nil {
 			mk.yanki.isle(c)
 		}
@@ -606,7 +592,6 @@ func (mk *mikrofon) isle(o []float32) {
 			mk.sonSes.Store(time.Now().UnixMilli())
 		}
 		mk.cerceve = append(mk.cerceve, c...)
-		mk.bekleyen = mk.bekleyen[gurultu.Cerceve:]
 		if len(mk.cerceve) >= 960 {
 			if b := mk.m.mikBps.Load(); b > 0 {
 				mk.kod.BitHizi(int(b))
@@ -620,11 +605,7 @@ func (mk *mikrofon) isle(o []float32) {
 			}
 		}
 	}
-	if len(mk.bekleyen) == 0 {
-		mk.bekleyen = mk.bekleyen[:0]
-	} else if cap(mk.bekleyen) > 8*gurultu.Cerceve {
-		mk.bekleyen = append([]float32(nil), mk.bekleyen...)
-	}
+	mk.bekleyen = append(mk.bekleyen[:0], mk.bekleyen[islenen:]...)
 }
 
 // MikDurumu: mikrofon açık mı, konuşuyor mu, RNNoise'un son ölçümü.
@@ -642,8 +623,7 @@ func (m *Motor) MikDurumu() MikDurumu {
 	if mk == nil || mk.bitti() {
 		return MikDurumu{}
 	}
-	son := mk.sonSes.Load()
-	return MikDurumu{Acik: true, Aygit: mk.Aygit, Konusuyor: son > 0 && time.Now().UnixMilli()-son < 350, Olcum: mk.yol.SonOlcum()}
+	return MikDurumu{Acik: true, Aygit: mk.kayit.Aygit, Konusuyor: time.Now().UnixMilli()-mk.sonSes.Load() < 350, Olcum: mk.yol.SonOlcum()}
 }
 
 // MikBitHizi: mikrofonun Opus bit hızı (bit/sn) ve ağdaki kayıp yüzdesi.

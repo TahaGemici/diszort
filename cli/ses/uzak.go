@@ -28,11 +28,11 @@ type UzakSes struct {
 	ilkGelis  float64
 	ardisik   int
 	ornek     *Ornekleyici
-	oran      *OranDenetimi
+	oran      OranDenetimi
 	tampon    []float32
 	gecis     []float64
 	gecisI    int
-	HedefMs   float64
+	hedefMs   float64
 	t0        time.Time
 	// Saat: ms cinsinden şimdiki zaman (denemelerde değiştirilir).
 	Saat func() float64
@@ -59,12 +59,15 @@ func YeniUzakSes() (*UzakSes, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := &UzakSes{coz: c, paket: map[uint32][]byte{}, cerceve: 960, ornek: YeniOrnekleyici(2), tampon: make([]float32, 5760*2), gecis: make([]float64, 150), HedefMs: 60, t0: time.Now(), sonSesMs: -1e9}
+	u := &UzakSes{coz: c, paket: map[uint32][]byte{}, cerceve: 960, ornek: YeniOrnekleyici(), tampon: make([]float32, 5760*2), gecis: make([]float64, 150), hedefMs: 60, t0: time.Now(), sonSesMs: -1e9}
+	u.gecisUnut()
+	return u, nil
+}
+
+func (u *UzakSes) gecisUnut() {
 	for i := range u.gecis {
 		u.gecis[i] = math.NaN()
 	}
-	u.oran = YeniOranDenetimi(u.HedefMs, 4, 0.05, 1e-3)
-	return u, nil
 }
 
 func (u *UzakSes) simdi() float64 {
@@ -109,9 +112,7 @@ func (u *UzakSes) ekle(ts uint32, veri []byte, simdi float64, birincil bool) {
 	if f := int32(ts - u.enYeni); u.enYeniVar && (f > tsAtlama || f < -tsAtlama) {
 		clear(u.paket)
 		u.basladi, u.enYeniVar = false, false
-		for i := range u.gecis {
-			u.gecis[i] = math.NaN()
-		}
+		u.gecisUnut()
 	}
 	if !u.basladi && len(u.paket) == 0 {
 		u.ilkGelis = simdi
@@ -166,12 +167,11 @@ func (u *UzakSes) hedefGuncelle() {
 	sort.Float64s(v)
 	titresim := v[len(v)*95/100] - v[0]
 	hedef := math.Max(40, math.Min(400, titresim+float64(u.cerceve)/48+10))
-	if hedef > u.HedefMs {
-		u.HedefMs = hedef
+	if hedef > u.hedefMs {
+		u.hedefMs = hedef
 	} else {
-		u.HedefMs += (hedef - u.HedefMs) * 0.01
+		u.hedefMs += (hedef - u.hedefMs) * 0.01
 	}
-	u.oran.HedefMs = u.HedefMs
 }
 
 // doluMs: çalınmayı bekleyen ses (ms).
@@ -193,11 +193,10 @@ func (u *UzakSes) Oku(cikis []float32) {
 		clear(cikis)
 		return
 	}
-	dolu := u.doluMs()
-	if dolu > u.HedefMs+300 {
+	if u.doluMs() > u.hedefMs+300 {
 		u.eskiyiAt()
 	}
-	r := u.oran.Guncelle(u.doluMs(), simdi)
+	r := u.oran.Guncelle(u.doluMs(), u.hedefMs, simdi)
 	gerek := float64(n)*r + yari + 2
 	for u.ornek.Bekleyen() < gerek {
 		if !u.cozSonraki(simdi) {
@@ -229,7 +228,7 @@ func (u *UzakSes) baslat(simdi float64) bool {
 		}
 	}
 	dolu := float64(int32(u.enYeni-enEski)) / 48
-	if dolu < u.HedefMs && simdi-u.ilkGelis < u.HedefMs {
+	if dolu < u.hedefMs && simdi-u.ilkGelis < u.hedefMs {
 		return false
 	}
 	u.oynat = enEski
@@ -243,7 +242,7 @@ func (u *UzakSes) baslat(simdi float64) bool {
 
 // eskiyiAt: tampon hedefin çok üstünde: hedefe kadar olan eski sesi at.
 func (u *UzakSes) eskiyiAt() {
-	hedef := u.enYeni - uint32(u.HedefMs*48)
+	hedef := u.enYeni - uint32(u.hedefMs*48)
 	var yeni uint32
 	bulundu := false
 	for ts := range u.paket {
@@ -335,7 +334,7 @@ func (u *UzakSes) Durum() UzakDurum {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	simdi := u.simdi()
-	return UzakDurum{Caliyor: u.basladi, Konusuyor: simdi-u.sonSesMs < 350, TamponMs: u.doluMs(), HedefMs: u.HedefMs,
+	return UzakDurum{Caliyor: u.basladi, Konusuyor: simdi-u.sonSesMs < 350, TamponMs: u.doluMs(), HedefMs: u.hedefMs,
 		Alinan: u.alinan, Gec: u.gec, Uydurulan: u.uydurulan, Kurtarilan: u.kurtarilan, Red: u.red}
 }
 

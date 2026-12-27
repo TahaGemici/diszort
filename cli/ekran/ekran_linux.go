@@ -4,8 +4,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
 
 // Oturum: masaüstünün türü.
@@ -36,5 +34,3 @@ func kaynakAc(s Secim) (k kaynak, belirtec string, err error) {
 	}
 	return nil, "", errors.New("masaüstü bulunamadı (ne Wayland ne X11): ekran paylaşımı ancak masaüstü oturumunda olur")
 }
-
-func closeFd(fd int) { unix.Close(fd) }

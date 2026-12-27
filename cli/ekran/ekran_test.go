@@ -8,6 +8,8 @@ import (
 	"github.com/TahaGemici/diszort/cli/ekran/deneme"
 )
 
+func izleniyor() bool { return true }
+
 // Birincil monitörü (Linux'ta Xvfb, Windows'ta masaüstü) yakalayıp VP8'e kodlar.
 func TestEkranYakala(t *testing.T) {
 	if os.Getenv("EKRAN_DENE") != "1" { // =1: bu makinenin gerçek ekranı (DISPLAY)
@@ -19,17 +21,15 @@ func TestEkranYakala(t *testing.T) {
 	}
 	t.Logf("monitörler: %v", ml)
 	var kareler, anahtar, bayt int
-	p, err := Baslat(Secim{Kare: 30})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.IzleyenVar = func() bool { return true }
-	p.Gonder = func(k []byte, _ time.Duration) {
+	p, err := Baslat(Secim{Kare: 30, IzleyenVar: izleniyor, Gonder: func(k []byte, _ time.Duration) {
 		kareler++
 		bayt += len(k)
-		if len(k) > 0 && k[0]&1 == 0 {
+		if k[0]&1 == 0 {
 			anahtar++
 		}
+	}})
+	if err != nil {
+		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Second)
 	p.Durdur()
@@ -64,15 +64,14 @@ func (k *kesikKaynak) kapat()     {}
 // Karenin zamanı yakalandığı andır: arada kare gelmese de gerçek zamanla ilerler.
 func TestKareZamani(t *testing.T) {
 	bas := time.Now()
-	p := kaynaktan(&kesikKaynak{bas: bas, arada: [2]time.Duration{200 * time.Millisecond, 800 * time.Millisecond}, veri: make([]byte, 64*64*4)}, Secim{Kare: 30}, "")
 	var anlar []time.Duration
-	p.IzleyenVar = func() bool { return true }
-	p.Gonder = func(_ []byte, an time.Duration) {
+	k := &kesikKaynak{bas: bas, arada: [2]time.Duration{200 * time.Millisecond, 800 * time.Millisecond}, veri: make([]byte, 64*64*4)}
+	p := kaynaktan(k, Secim{Kare: 30, IzleyenVar: izleniyor, Gonder: func(_ []byte, an time.Duration) {
 		if fark := time.Since(bas) - an; fark < 0 || fark > 150*time.Millisecond {
 			t.Errorf("karenin zamanı %v, gerçek %v", an, time.Since(bas))
 		}
 		anlar = append(anlar, an)
-	}
+	}}, "")
 	time.Sleep(1200 * time.Millisecond)
 	p.Durdur()
 	<-p.Bitti

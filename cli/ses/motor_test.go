@@ -133,14 +133,14 @@ func TestYankiMotor(t *testing.T) {
 			t.Fatalf("pactl: %s", strings.TrimSpace(string(c)))
 		}
 		wg.Go(func() {
-			m := YeniMotor()
-			defer m.Kapat()
 			coz, err := YeniCozucu()
 			if err != nil {
 				t.Error(err)
 				return
 			}
 			defer coz.Kapat()
+			m := YeniMotor()
+			defer m.Kapat()
 			var mu sync.Mutex
 			var toplam float64
 			var paket int

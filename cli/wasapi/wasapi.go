@@ -60,20 +60,10 @@ func hata(h C.HRESULT) error {
 	return &Hata{uint32(h)}
 }
 
-// YokMu: açılmak istenen akış artık yok mu (Windows'ta uygulamalar tek akıştır: olmaz).
-func YokMu(error) bool { return false }
-
 // ---------------------------------------------------------------- bağlantı
-
-// Olay: ses aygıtlarında bir değişiklik (varsayılan değişti, aygıt takıldı ya da çıkarıldı).
-type Olay struct{}
 
 // Baglanti: açık akışlar ve değişiklik bildirimleri.
 type Baglanti struct {
-	// OlayGeldi: kendi goroutine'inden çağrılır.
-	OlayGeldi func(Olay)
-	Kapandi   func(error)
-
 	mu       sync.Mutex
 	kapali   atomic.Bool
 	calmalar map[*Calma]bool
@@ -82,68 +72,57 @@ type Baglanti struct {
 
 var baslatMu sync.Mutex
 
-// Baglan: Windows Ses hizmeti çalışmıyorsa hata.
-func Baglan() (*Baglanti, error) {
+// Baglan: Windows Ses hizmeti çalışmıyorsa hata. degisti: varsayılan aygıt değişti, aygıt takıldı ya da
+// çıkarıldı (kendi goroutine'inden çağrılır).
+func Baglan(degisti func()) (*Baglanti, error) {
 	baslatMu.Lock()
 	defer baslatMu.Unlock()
 	if err := hata(C.dz_baslat()); err != nil {
 		return nil, err
 	}
-	return &Baglanti{calmalar: map[*Calma]bool{}, kayitlar: map[*Kayit]bool{}}, nil
+	b := &Baglanti{calmalar: map[*Calma]bool{}, kayitlar: map[*Kayit]bool{}}
+	go b.dinle(degisti)
+	return b, nil
 }
 
-// Dinle: değişiklikleri bildirmeye başla (OlayGeldi atandıktan sonra).
-func (b *Baglanti) Dinle() {
-	go func() {
-		for !b.kapali.Load() {
-			ne := C.dz_degisen_bekle(1000)
-			if ne == 0 || b.kapali.Load() {
-				continue
-			}
-			var kapanacak []interface{ Kapat() }
-			b.mu.Lock()
-			for c := range b.calmalar {
-				if c.varsayilan && ne&C.DZ_CIKIS_DEGISTI != 0 {
-					kapanacak = append(kapanacak, c)
-				}
-			}
-			for k := range b.kayitlar {
-				if k.varsayilan && ne&C.DZ_GIRIS_DEGISTI != 0 {
-					kapanacak = append(kapanacak, k)
-				}
-			}
-			b.mu.Unlock()
-			for _, k := range kapanacak {
-				k.Kapat()
-			}
-			if b.OlayGeldi != nil {
-				b.OlayGeldi(Olay{})
-			}
+func (b *Baglanti) dinle(degisti func()) {
+	for !b.kapali.Load() {
+		ne := C.dz_degisen_bekle(1000)
+		if ne == 0 {
+			continue
 		}
-	}()
+		b.kapat(func(varsayilan, cikis bool) bool {
+			return varsayilan && (cikis && ne&C.DZ_CIKIS_DEGISTI != 0 || !cikis && ne&C.DZ_GIRIS_DEGISTI != 0)
+		})
+		degisti()
+	}
+}
+
+// kapat: açık akışlardan seçilenleri kapat.
+func (b *Baglanti) kapat(sec func(varsayilan, cikis bool) bool) {
+	var secilen []interface{ Kapat() }
+	b.mu.Lock()
+	for c := range b.calmalar {
+		if sec(c.varsayilan, true) {
+			secilen = append(secilen, c)
+		}
+	}
+	for k := range b.kayitlar {
+		if sec(k.varsayilan, false) {
+			secilen = append(secilen, k)
+		}
+	}
+	b.mu.Unlock()
+	for _, a := range secilen {
+		a.Kapat()
+	}
 }
 
 func (b *Baglanti) Kapali() bool { return b.kapali.Load() }
 
 func (b *Baglanti) Kapat() {
-	if !b.kapali.CompareAndSwap(false, true) {
-		return
-	}
-	var acik []interface{ Kapat() }
-	b.mu.Lock()
-	for c := range b.calmalar {
-		acik = append(acik, c)
-	}
-	for k := range b.kayitlar {
-		acik = append(acik, k)
-	}
-	b.mu.Unlock()
-	for _, k := range acik {
-		k.Kapat()
-	}
-	if b.Kapandi != nil {
-		b.Kapandi(nil)
-	}
+	b.kapali.Store(true)
+	b.kapat(func(bool, bool) bool { return true })
 }
 
 // ---------------------------------------------------------------- aygıtlar

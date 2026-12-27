@@ -21,7 +21,7 @@ func denemeUygulamasi(t *testing.T) *Uygulama {
 	t.Helper()
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
-	u := yeniUygulama(&Ayar{Sunucu: "https://sohbet.ornek.com", yol: filepath.Join(t.TempDir(), "diszort.json")}, false)
+	u := yeniUygulama(&Ayar{Sunucu: "https://sohbet.ornek.com", Ses: varsayilanSes(), yol: filepath.Join(t.TempDir(), "diszort.json")}, false)
 	u.grup = Grup{ID: "g1", Ad: "Arkadaşlar"}
 	u.ben = "taha"
 	u.bagli, u.oturumVardi = true, true

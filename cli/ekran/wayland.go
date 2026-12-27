@@ -217,6 +217,7 @@ import (
 	"unsafe"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 type wayland struct {
@@ -343,8 +344,8 @@ func waylandAc(s Secim) (*wayland, error) {
 	if err := nesne.Call(ekranArayuzu+".OpenPipeWireRemote", 0, w.oturum, map[string]dbus.Variant{}).Store(&fd); err != nil {
 		return nil, fmt.Errorf("PipeWire bağlantısı alınamadı: %w", err)
 	}
-	a := C.pw_ac(C.int(fd), C.uint32_t(dugum), C.int(max(1, s.Kare)), &hata[0], 200)
-	closeFd(int(fd))
+	a := C.pw_ac(C.int(fd), C.uint32_t(dugum), C.int(s.Kare), &hata[0], 200)
+	unix.Close(int(fd))
 	if a == nil {
 		return nil, errors.New(C.GoString(&hata[0]))
 	}

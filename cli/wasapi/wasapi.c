@@ -197,8 +197,7 @@ HRESULT dz_calma_ac(const wchar_t *kimlik, int kanal, int ms, dz_calma **cikti, 
 	return S_OK;
 }
 
-// dz_calma_basla: bu kadar çerçeve sessizlikle başlat. Boş tamponla başlayan akışta Wine araya yarım
-// saniyeye varan bir sessizlik koyabiliyor, ses hep o kadar geç çalınıyordu.
+// dz_calma_basla: bu kadar çerçeve sessizlikle başlat (akış boş tamponla başlarsa ilk ses takılabilir).
 HRESULT dz_calma_basla(dz_calma *c, UINT32 cerceve) {
 	BYTE *p = NULL;
 	HRESULT h = IAudioRenderClient_GetBuffer(c->cal, cerceve, &p);

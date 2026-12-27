@@ -18,12 +18,21 @@ package ses
 
 typedef struct { SpeexEchoState *e; SpeexPreprocessState *p; } yanki;
 
+static void yanki_kapat(yanki *y) {
+	if (y->e) speex_echo_state_destroy(y->e);
+	if (y->p) speex_preprocess_state_destroy(y->p);
+	free(y);
+}
+
 static yanki *yanki_kur(int cerceve, int kuyruk, int hiz) {
 	yanki *y = (yanki *)calloc(1, sizeof(yanki));
 	if (!y) return NULL;
 	y->e = speex_echo_state_init(cerceve, kuyruk);
 	y->p = speex_preprocess_state_init(cerceve, hiz);
-	if (!y->e || !y->p) return NULL;
+	if (!y->e || !y->p) {
+		yanki_kapat(y);
+		return NULL;
+	}
 	speex_echo_ctl(y->e, SPEEX_ECHO_SET_SAMPLING_RATE, &hiz);
 	int kapali = 0;
 	speex_preprocess_ctl(y->p, SPEEX_PREPROCESS_SET_DENOISE, &kapali); // gürültüyü RNNoise bastırır
@@ -35,12 +44,6 @@ static yanki *yanki_kur(int cerceve, int kuyruk, int hiz) {
 static void yanki_isle(yanki *y, const short *mik, const short *uzak, short *cikis) {
 	speex_echo_cancellation(y->e, mik, uzak, cikis);
 	speex_preprocess_run(y->p, cikis);
-}
-
-static void yanki_kapat(yanki *y) {
-	speex_echo_state_destroy(y->e);
-	speex_preprocess_state_destroy(y->p);
-	free(y);
 }
 */
 import "C"

@@ -103,7 +103,8 @@ func (u *Uygulama) paylasEkran(monitor int) {
 	}
 	vazgec := make(chan struct{})
 	u.yayin.ekranAc = vazgec
-	secim := ekran.Secim{Monitor: monitor, Kare: u.ayar.Ses.Kare, IzinBelirteci: u.ayar.EkranIzni, Vazgec: vazgec}
+	secim := ekran.Secim{Monitor: monitor, Kare: u.ayar.Ses.Kare, IzinBelirteci: u.ayar.EkranIzni, Vazgec: vazgec,
+		IzleyenVar: u.goruntuIzleyenVar, Gonder: u.goruntuGonder}
 	go func() {
 		p, err := ekranBaslat(secim)
 		u.calistir(func() {
@@ -128,7 +129,6 @@ func (u *Uygulama) ekranAcildi(p *ekran.Paylasim) {
 		u.ayar.EkranIzni = p.IzinBelirteci
 		u.ayarKaydet()
 	}
-	p.Gonder, p.IzleyenVar = u.goruntuGonder, u.goruntuIzleyenVar
 	u.yayin.ekran, u.yayin.ekransiz = p, false
 	u.yayinDegisti()
 	ek := " · bilgisayarın sesi için: /paylaş ses"

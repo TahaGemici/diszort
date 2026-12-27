@@ -6,7 +6,6 @@ import "github.com/TahaGemici/diszort/cli/wasapi"
 
 type (
 	sesBaglantisi = wasapi.Baglanti
-	sesOlayi      = wasapi.Olay
 	calmaAkisi    = wasapi.Calma
 	kayitAkisi    = wasapi.Kayit
 )
@@ -16,14 +15,9 @@ const (
 	tumAkislar     = wasapi.TumAkislar
 )
 
-func sesBaglan() (*sesBaglantisi, error) { return wasapi.Baglan() }
-
-func sesDinle(b *sesBaglantisi) error {
-	b.Dinle()
-	return nil
+func sesBaglan(degisti func(uygulamalar, aygitlar bool)) (*sesBaglantisi, error) {
+	return wasapi.Baglan(func() { degisti(true, true) })
 }
-
-func olayNe(sesOlayi) (uygulamalar, aygitlar bool) { return true, true }
 
 func calmaAc(b *sesBaglantisi, aygit string, kanal, hedefMs int) (*calmaAkisi, error) {
 	return b.CalmaAc(aygit, kanal, hedefMs)
@@ -33,7 +27,8 @@ func kayitAc(b *sesBaglantisi, aygit string, kanal int, akis uint32, ad string, 
 	return b.KayitAc(aygit, kanal, akis, veri)
 }
 
-func akisYokMu(err error) bool { return wasapi.YokMu(err) }
+// akisYokMu: yakalanacak uygulama kapandı mı (Windows'ta uygulamalar tek akıştır: olmaz).
+func akisYokMu(error) bool { return false }
 
 func gorunenAd(aygit string) string { return wasapi.AygitAdi(aygit) }
 

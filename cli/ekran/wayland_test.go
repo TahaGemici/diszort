@@ -22,14 +22,12 @@ func TestWaylandYakala(t *testing.T) {
 	belirtec := ""
 	for kez := 1; kez <= 2; kez++ {
 		var kareler, bayt int
-		p, err := Baslat(Secim{Kare: 30, IzinBelirteci: belirtec})
-		if err != nil {
-			t.Fatal(kez, err)
-		}
-		p.IzleyenVar = func() bool { return true }
-		p.Gonder = func(k []byte, _ time.Duration) {
+		p, err := Baslat(Secim{Kare: 30, IzinBelirteci: belirtec, IzleyenVar: izleniyor, Gonder: func(k []byte, _ time.Duration) {
 			kareler++
 			bayt += len(k)
+		}})
+		if err != nil {
+			t.Fatal(kez, err)
 		}
 		time.Sleep(2 * time.Second)
 		p.Durdur()
@@ -58,12 +56,10 @@ func TestPipeWireOkuyucu(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kareler, bayt int
-	p := kaynaktan(w, Secim{Kare: 30}, "")
-	p.IzleyenVar = func() bool { return true }
-	p.Gonder = func(k []byte, _ time.Duration) {
+	p := kaynaktan(w, Secim{Kare: 30, IzleyenVar: izleniyor, Gonder: func(k []byte, _ time.Duration) {
 		kareler++
 		bayt += len(k)
-	}
+	}}, "")
 	time.Sleep(2 * time.Second)
 	p.Durdur()
 	<-p.Bitti
