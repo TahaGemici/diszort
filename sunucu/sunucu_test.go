@@ -225,6 +225,24 @@ func TestYazilamayanVeritabani(t *testing.T) {
 	}
 }
 
+// Sunucu kapalıyken kopyalanan grup: kimlik (içeridekilerin anahtarı ona bağlıdır) asıl klasörde kalır.
+func TestKapaliykenKopyalananGrup(t *testing.T) {
+	s, g := denemeSunucusu(t)
+	g.kapat()
+	for i := range 5 {
+		if err := os.CopyFS(filepath.Join(s.grupKlasoru, fmt.Sprintf("deneme %d", i+2)), os.DirFS(g.klasor)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.klasoreBak()
+	if asil := s.gruplar[g.id]; len(s.gruplar) != 6 || asil.ad != "deneme" {
+		t.Errorf("%d grup; asıl kimlik %q klasöründe", len(s.gruplar), asil.ad)
+	}
+	for _, g := range s.gruplar {
+		g.kapat()
+	}
+}
+
 func TestDosyaKaydiVeMesajiBirlikte(t *testing.T) {
 	_, g := denemeSunucusu(t)
 	d := &dosya{ID: strings.Repeat("c", 24), Ad: "x", Boyut: 1, Tur: "a/b"}

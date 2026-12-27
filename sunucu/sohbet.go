@@ -53,6 +53,7 @@ func yaziGonder(b *baglanti, m ileti) {
 		return r
 	}, m.metin("metin")))
 	if metin == "" {
+		red("Boş mesaj gönderilemez.")
 		return
 	}
 	if !b.hiz("yazi", 10*time.Second, 12) {

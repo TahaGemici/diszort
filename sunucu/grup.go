@@ -70,13 +70,11 @@ func (s *sunucu) klasoreBak() {
 		return
 	}
 	s.birKez("gruplar", "")
-	klasorler := map[string]bool{}
+	// Ada göre sıralı: sunucu kapalıyken kopyalanan grupta kimlik asıl klasörde ("A", "A (kopya)") kalır.
+	var klasorler []string
 	for _, g := range girdiler {
-		if strings.HasPrefix(g.Name(), ".") {
-			continue
-		}
-		if b, err := os.Stat(filepath.Join(s.grupKlasoru, g.Name())); err == nil && b.IsDir() {
-			klasorler[g.Name()] = true
+		if b, err := os.Stat(filepath.Join(s.grupKlasoru, g.Name())); err == nil && b.IsDir() && !strings.HasPrefix(g.Name(), ".") {
+			klasorler = append(klasorler, g.Name())
 		}
 	}
 
@@ -89,14 +87,14 @@ func (s *sunucu) klasoreBak() {
 	acik := map[string]bool{}
 	for _, g := range s.gruplar {
 		ad := filepath.Base(g.klasor)
-		if b, err := os.Stat(g.db.yol); klasorler[ad] && err == nil && os.SameFile(b, g.dosya) {
+		if b, err := os.Stat(g.db.yol); err == nil && slices.Contains(klasorler, ad) && os.SameFile(b, g.dosya) {
 			acik[ad] = true
 			continue
 		}
 		log.Printf("[%s] klasörü yok ya da değişti; grup kapandı", g.ad)
 		g.kapat()
 	}
-	for ad := range klasorler {
+	for _, ad := range klasorler {
 		if acik[ad] {
 			continue
 		}

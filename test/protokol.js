@@ -230,9 +230,10 @@ const DENEMELER = {
 		assert.notEqual(yeni.username, turn.username);
 	},
 
-	'yazı herkese gider ve saklanır; boşu yok sayılır, çok hızlısı reddedilir': async () => {
+	'yazı herkese gider ve saklanır; boşu, çok hızlısı ve kanalı olmayanı reddedilir': async () => {
 		const [s, taha, ayse] = await icerde(['taha', 'ayşe']);
-		taha.yolla({ type: 'yazi', kanal: YAZI, metin: '   ' }, { type: 'yazi', kanal: YAZI, metin: ' merhaba\u0007\nikinci satır ' }, { type: 'yaziyor', kanal: YAZI });
+		assert.equal((await sor(taha, { type: 'yazi', kanal: YAZI, metin: ' \u0007 ' }, 'hata')).kod, 'yazi-red');
+		taha.yolla({ type: 'yazi', kanal: YAZI, metin: ' merhaba\u0007\nikinci satır ' }, { type: 'yaziyor', kanal: YAZI });
 		const { mesaj, kanal } = await ayse.bekle('yazi');
 		assert.deepEqual([kanal, mesaj.ad, mesaj.metin], [YAZI, 'taha', 'merhaba\nikinci satır']);
 		assert.ok(Math.abs(mesaj.zaman - Date.now()) < 60000);

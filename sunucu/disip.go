@@ -64,10 +64,12 @@ func ipSor(ist *http.Client, adres string, sure time.Duration) (ip netip.Addr) {
 	return
 }
 
+// vekilsiz: bulutun iç hizmetine vekil ayarı atlanarak gidilir; seyrek sorulur, bağlantı açık tutulmaz.
+var vekilsiz = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 // disIPBul: Google Cloud'un kendi bilgi sunucusu, makinenin kartındaki genel adres, yoksa (AWS, Oracle, ev
 // modemi: NAT'ın arkasında) dışarıdan soran iki hizmet. Bulunamazsa boş döner.
 func disIPBul() netip.Addr {
-	vekilsiz := &http.Client{Transport: &http.Transport{}}
 	if ip := ipSor(vekilsiz, "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip", 1500*time.Millisecond); ip.IsValid() {
 		return ip
 	}
