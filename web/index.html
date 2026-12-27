@@ -14,87 +14,86 @@
 <script src="/kanallar.js" defer></script>
 <script src="/sohbet.js" defer></script>
 <script src="/dosya.js" defer></script>
+<script src="/buyutec.js" defer></script>
+<script src="/ses.js" defer></script>
 <script src="/mikrofon.js" defer></script>
 <script src="/sesli.js" defer></script>
 <script src="/kodek.js" defer></script>
 <script src="/dinleme.js" defer></script>
 <script src="/seskarti.js" defer></script>
 <script src="/yayin.js" defer></script>
+<script src="/aygitsesi.js" defer></script>
+<script src="/cikarici.js" defer></script>
+<script src="/yayinkarti.js" defer></script>
 <script src="/olcum.js" defer></script>
+<script src="/debug.js" defer></script>
 <script src="/ayarlar.js" defer></script>
 <script src="/ana.js" defer></script>
 </head>
 <body>
 
-<!-- Giriş: grubu seç, adını yaz. Grupta anahtarı olan kendiliğinden girer. Grup listesi grubun içindeyken de
-     açılır (bağlantı ve ses sürer; başka grup seçilince geçilir). -->
+<!-- Giriş: grubu seç, adını yaz. Grupta anahtarı olan kendiliğinden girer. Grup listesi grubun içindeyken de açılır (ses
+     sürer; başka grup seçilince geçilir). -->
 <div id="giris-ekrani" class="perde">
 	<section id="grup-secimi" class="giris-kart" aria-labelledby="gruplar-baslik" hidden>
 		<button id="gruplar-kapat" class="ikon-dugme kart-kose sag" type="button" aria-label="Gruba dön" title="Gruba dön" data-ikon="x" hidden></button>
-		<div class="giris-logo" aria-hidden="true"><span data-ikon="diszort"></span></div>
+		<div class="giris-logo" data-ikon="diszort" aria-hidden="true"></div>
 		<h1>Diszort</h1>
-		<h2 id="gruplar-baslik" class="alan-adi">Gruplar</h2>
+		<h2 id="gruplar-baslik" class="baslik">Gruplar</h2>
 		<div id="gruplar" class="grup-listesi"></div>
 		<p id="gruplar-durum" class="durum" role="status" aria-live="polite"></p>
 	</section>
 	<form id="giris" class="giris-kart" hidden>
 		<button id="gruplara-don" class="ikon-dugme kart-kose" type="button" aria-label="Gruplara dön" title="Gruplara dön" data-ikon="geri"></button>
-		<div class="giris-logo" aria-hidden="true"><span data-ikon="diszort"></span></div>
+		<div class="giris-logo" data-ikon="diszort" aria-hidden="true"></div>
 		<h1 id="giris-grup">Diszort</h1>
-		<label for="ad">Adın</label>
+		<label class="baslik" for="ad">Adın</label>
 		<input id="ad" maxlength="32" autocomplete="nickname" spellcheck="false" required>
-		<button id="gir" class="birincil" type="submit">Gruba gir</button>
-		<button id="burada-devam" class="birincil" type="button" hidden>Bu sekmede devam et</button>
-		<button id="giris-iptal" class="ikincil" type="button" hidden>İsteği geri çek</button>
+		<button id="gir" class="dugme genis" type="submit">Gruba gir</button>
+		<button id="burada-devam" class="dugme genis" type="button" hidden>Bu sekmede devam et</button>
+		<button id="giris-iptal" class="dugme genis ikincil" type="button" hidden>İsteği geri çek</button>
 		<p id="giris-durum" class="durum" role="status" aria-live="polite"></p>
 	</form>
 	<noscript><p>Bu sayfa JavaScript ister.</p></noscript>
 </div>
 
-<!-- Grup: kanal listesi · sohbet · üyeler -->
+<!-- Grup: kanallar · sohbet · üyeler (dar ekranda kanallar ve üyeler çekmece) -->
 <div id="uygulama" hidden>
-	<aside id="kanal-panosu" aria-label="Kanallar">
-		<header class="grup-ust">
+	<aside id="kanal-panosu" class="cekmece" aria-label="Kanallar">
+		<header class="ust">
 			<button id="grup-degistir" class="grup-degistir" type="button" title="Gruplar">
 				<span class="grup-logo" data-ikon="diszort" aria-hidden="true"></span>
-				<b id="grup-ad">Diszort</b>
+				<b id="grup-ad" class="kesik">Diszort</b>
 				<span class="grup-ok" data-ikon="asagi" aria-hidden="true"></span>
 			</button>
-			<span id="cevrimici-sayac" class="sayac" title="Çevrimiçi kişi">0</span>
-			<button id="grup-ayar-ac" class="ikon-dugme grup-dugme" type="button" title="Grup: veritabanı boyutu, sohbeti temizle" aria-label="Grup ayarları" data-ikon="veritabani"></button>
+			<span id="cevrimici-sayac" class="etiket sayac" title="Çevrimiçi kişi">0</span>
+			<button id="grup-ayar-ac" class="ikon-dugme" type="button" title="Grup: veritabanı boyutu, sohbeti temizle" aria-label="Grup ayarları" data-ikon="veritabani"></button>
 			<button id="kenar-kapat" class="ikon-dugme mobil" type="button" aria-label="Kanalları kapat" data-ikon="x"></button>
 		</header>
-		<div class="kanal-kaydir">
-			<div class="bolum-baslik">
-				<span>Yazılı Kanallar</span>
-				<button id="yazi-ekle" class="bolum-ekle" type="button" title="Yazılı kanal ekle" aria-label="Yazılı kanal ekle" data-ikon="arti"></button>
+		<div class="kaydir">
+			<div class="baslik bolum-baslik">
+				Yazılı Kanallar
+				<button id="yazi-ekle" class="ikon-dugme kucuk" type="button" title="Yazılı kanal ekle" aria-label="Yazılı kanal ekle" data-ikon="arti"></button>
 			</div>
-			<div id="yazi-kanallari" class="kanal-listesi"></div>
-			<div class="bolum-baslik">
-				<span>Sesli Kanallar</span>
-				<button id="ses-ekle" class="bolum-ekle" type="button" title="Sesli kanal ekle" aria-label="Sesli kanal ekle" data-ikon="arti"></button>
+			<div id="yazi-kanallari"></div>
+			<div class="baslik bolum-baslik">
+				Sesli Kanallar
+				<button id="ses-ekle" class="ikon-dugme kucuk" type="button" title="Sesli kanal ekle" aria-label="Sesli kanal ekle" data-ikon="arti"></button>
 			</div>
-			<div id="ses-kanallari" class="kanal-listesi"></div>
+			<div id="ses-kanallari"></div>
 		</div>
 
-		<!-- Sesli kanaldayken: bağlantı durumu + ayrıl -->
+		<!-- Sesli kanaldayken: bağlantının durumu, ayrılma -->
 		<div id="ses-baglanti" class="ses-baglanti" hidden>
 			<button id="ses-baglanti-ac" class="ses-baglanti-ac" type="button" title="Debug paneli: paket kaybı ve ping">
-				<span id="ses-sinyal" class="sinyal" data-ikon="sinyal"></span>
-				<span class="ses-baglanti-bilgi">
-					<b id="ses-baglanti-durum">Ses bağlı</b>
-					<small id="ses-baglanti-kanal"></small>
-				</span>
+				<span class="sinyal" data-ikon="sinyal"></span>
+				<span class="bilgi"><b id="ses-baglanti-durum"></b><small id="ses-baglanti-kanal"></small></span>
 			</button>
 			<button id="ben-kapat" class="ikon-dugme tehlike" type="button" title="Sesli kanaldan ayrıl" aria-label="Sesli kanaldan ayrıl" data-ikon="ayril"></button>
 		</div>
-
 		<div class="ben-kart">
-			<span id="ben-avatar" class="avatar kucuk-avatar">?</span>
-			<span class="ben-bilgi">
-				<b id="ben-ad">—</b>
-				<small id="ben-alt">çevrimiçi</small>
-			</span>
+			<span id="ben-avatar" class="avatar kucuk"></span>
+			<span class="bilgi"><b id="ben-ad"></b><small id="ben-alt"></small></span>
 			<button id="ben-mikrofon" class="ikon-dugme" type="button" aria-pressed="false" data-ikon="mik"></button>
 			<button id="ben-sagir" class="ikon-dugme" type="button" aria-pressed="false" data-ikon="kulaklik"></button>
 			<button id="ben-ayarlar" class="ikon-dugme" type="button" title="Ses ve paylaşım ayarları" aria-label="Ses ve paylaşım ayarları" data-ikon="ayar"></button>
@@ -102,189 +101,185 @@
 	</aside>
 
 	<main id="ana">
-		<header id="kanal-ust">
+		<header class="ust">
 			<button id="menu" class="ikon-dugme mobil" type="button" aria-label="Kanalları göster" data-ikon="menu"></button>
 			<span class="kanal-ust-isaret" data-ikon="kare"></span>
-			<b id="kanal-ad">—</b>
-			<span id="baglanti-durumu" class="etiket bag" hidden></span>
+			<b id="kanal-ad" class="kesik"></b>
+			<span id="baglanti-durumu" class="etiket" hidden></span>
 			<button id="uye-ac" class="ikon-dugme" type="button" title="Üyeler" aria-label="Üyeleri göster" aria-pressed="true" data-ikon="kisiler"></button>
 		</header>
 
 		<div id="mesaj-alani">
-			<button id="daha-eski" type="button" class="daha-eski" hidden>Daha eski mesajları yükle</button>
+			<button id="daha-eski" type="button" class="dugme ikincil daha-eski" hidden>Daha eski mesajları yükle</button>
 			<div id="mesajlar" aria-live="polite"></div>
 		</div>
-		<button id="yeni-mesaj" class="yeni-mesaj" type="button" hidden>Yeni mesajlar</button>
+		<button id="yeni-mesaj" class="dugme yeni-mesaj" type="button" hidden>Yeni mesajlar</button>
 
-		<!-- Sesli kanal kartı: içindeyken sohbetin altında -->
+		<!-- Sesli kanaldayken sohbetin altında: paylaşılan ekranlar, kişiler -->
 		<section id="ses-karti" aria-label="Sesli kanal" hidden>
 			<header class="ses-kart-ust">
 				<span data-ikon="hoparlor"></span>
-				<b id="ses-kart-kanal"></b>
-				<span id="ses-kart-ozet" class="ses-kart-ozet"></span>
-				<button id="ses-ac" class="ses-ac" type="button" hidden>Sesi başlat (dokun)</button>
+				<b id="ses-kart-kanal" class="kesik"></b>
+				<span id="ses-kart-ozet" class="ses-kart-ozet kesik"></span>
+				<button id="ses-ac" class="dugme yesil" type="button" hidden>Sesi başlat (dokun)</button>
 				<span class="ses-kart-denetim">
 					<button id="kart-mikrofon" class="ikon-dugme" type="button" aria-pressed="false" data-ikon="mik"></button>
 					<button id="kart-sagir" class="ikon-dugme" type="button" aria-pressed="false" data-ikon="kulaklik"></button>
-					<span class="yayin-menu-kap">
-						<button id="yayin-ac" class="ikon-dugme" type="button" title="Ekranını paylaş (ekranlı ya da ekransız, yalnızca ses)" aria-label="Paylaşım menüsü" aria-haspopup="menu" aria-expanded="false" data-ikon="yayin"></button>
-						<div id="yayin-menu" class="yayin-menu" role="menu" hidden></div>
-					</span>
+					<button id="yayin-ac" class="ikon-dugme" type="button" title="Ekranını paylaş (ekranlı ya da ekransız, yalnızca ses)" aria-label="Paylaşım menüsü" aria-haspopup="menu" aria-expanded="false" data-ikon="yayin"></button>
 					<button id="kart-debug" class="ikon-dugme" type="button" title="Debug paneli: paket kaybı ve ping" aria-label="Debug paneli" data-ikon="olcum"></button>
 					<button id="kart-ayril" class="ikon-dugme tehlike" type="button" title="Sesli kanaldan ayrıl" aria-label="Sesli kanaldan ayrıl" data-ikon="ayril"></button>
 					<button id="ses-kucult" class="ikon-dugme" type="button" aria-expanded="true" aria-label="Sesli kanal kartını küçült" title="Küçült / büyüt" data-ikon="asagi"></button>
 				</span>
 			</header>
-			<div id="ses-uyari" class="ses-uyari" hidden></div>
-			<!-- Ekran paylaşımları (kendi paylaşımın ve kanaldakilerinki): ekranlıysa görüntü, sesliyse
-			     ses satırı (seviye, susturma). Ekransız paylaşımda yalnızca ses gelir. -->
+			<div id="yayin-menu" class="yayin-menu" role="menu" hidden></div>
+			<div id="ses-uyari" class="uyari" hidden><span id="ses-uyari-metin"></span><button id="ses-uyari-dene" type="button">Tekrar dene</button></div>
 			<div id="yayinlar" class="yayinlar" hidden></div>
-			<div id="ses-kisiler"><div id="ben-ses-satir" class="ses-kisi ben"></div></div>
+			<div id="ses-kisiler"><div id="ben-ses-satir" class="ses-kisi"></div></div>
 		</section>
 
-		<div id="yaziyor" class="yaziyor"></div>
-
+		<div id="yaziyor"></div>
 		<form id="yazma">
-			<div class="yazma-kutu">
-				<button id="dosya-sec" class="ikon-dugme" type="button" title="Dosya paylaş (sınırsız, doğrudan gönderilir)" aria-label="Dosya paylaş" data-ikon="ekle"></button>
-				<input id="dosya" type="file" multiple hidden>
-				<textarea id="metin" rows="1" maxlength="2000" placeholder="Mesaj yaz…" aria-label="Mesaj"></textarea>
-				<button id="gonder" class="ikon-dugme gonder" type="submit" title="Gönder" aria-label="Gönder" data-ikon="gonder"></button>
-			</div>
+			<button id="dosya-sec" class="ikon-dugme" type="button" title="Dosya paylaş (sınırsız, doğrudan gönderilir)" aria-label="Dosya paylaş" data-ikon="ekle"></button>
+			<input id="dosya" type="file" multiple hidden>
+			<textarea id="metin" rows="1" maxlength="2000" placeholder="Mesaj yaz…" aria-label="Mesaj"></textarea>
+			<button id="gonder" class="ikon-dugme" type="submit" title="Gönder" aria-label="Gönder" data-ikon="gonder"></button>
 		</form>
 		<div id="birak" class="birak" hidden><div><span data-ikon="ekle"></span><b>Dosyayı bırak</b><small id="birak-kanal"></small></div></div>
 	</main>
 
-	<aside id="uye-panosu" aria-label="Üyeler">
-		<header class="uye-ust">
+	<aside id="uye-panosu" class="cekmece" aria-label="Üyeler">
+		<header class="ust">
 			<b>Üyeler</b>
-			<button id="uye-kapat" class="ikon-dugme mobil" type="button" aria-label="Üyeleri kapat" data-ikon="x"></button>
+			<button id="uye-kapat" class="ikon-dugme" type="button" aria-label="Üyeleri kapat" data-ikon="x"></button>
 		</header>
-		<div class="uye-kaydir">
-			<div class="bolum-baslik"><span>Çevrimiçi — <span id="uye-sayi">0</span></span></div>
+		<div class="kaydir">
+			<div class="baslik bolum-baslik"><span>Çevrimiçi — <span id="uye-sayi">0</span></span></div>
 			<div id="uye-listesi"></div>
 		</div>
-		<div class="bolum-bilgi limit-satir">
+		<div class="limit-satir">
 			<span id="beyaz-liste"></span>
-			<button id="limit-az" class="limit-dugme" type="button" title="Kişi limitini azalt" aria-label="Kişi limitini azalt">−</button>
-			<button id="limit-cok" class="limit-dugme" type="button" title="Kişi limitini arttır" aria-label="Kişi limitini arttır">+</button>
+			<button id="limit-az" class="ikon-dugme kucuk" type="button" title="Kişi limitini azalt" aria-label="Kişi limitini azalt">−</button>
+			<button id="limit-cok" class="ikon-dugme kucuk" type="button" title="Kişi limitini arttır" aria-label="Kişi limitini arttır">+</button>
 		</div>
 	</aside>
 	<div id="ortu" class="ortu" hidden></div>
 </div>
 
-<!-- Sağ üstteki bildirim sütunu: içeri girmek isteyenler (kabul/red) ve süren dosya aktarımları -->
+<!-- Sağ üstte: içeri girmek isteyenler, süren dosya aktarımları -->
 <div class="bildirim-sutunu">
-	<div id="istekler" class="istekler" aria-live="polite"></div>
+	<div id="istekler" aria-live="polite"></div>
 	<div id="aktarimlar" class="aktarimlar" aria-label="Dosya aktarımları" hidden></div>
 </div>
 
-<!-- Grup: veritabanı boyutu ve sohbeti temizleme (beyaz liste, kanallar ve ayarlar kalır) -->
+<!-- Grup: veritabanı boyutu ve sohbeti temizleme -->
 <div id="grup-ayar" class="pencere" hidden>
-	<div class="pencere-kart ayar-kart" role="dialog" aria-modal="true" aria-labelledby="grup-ayar-baslik">
-		<header class="ayar-ust">
+	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="grup-ayar-baslik">
+		<header class="pencere-ust">
 			<h2 id="grup-ayar-baslik">Grup</h2>
-			<button id="grup-ayar-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
+			<button class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x" data-kapat></button>
 		</header>
-		<section class="ayar-bolum">
+		<section class="pencere-bolum">
 			<h3>Veritabanı</h3>
-			<dl id="grup-bilgi" class="bilgi-listesi">
+			<dl class="bilgi-listesi">
 				<dt>Boyut</dt><dd id="vt-boyut">…</dd>
 				<dt>Mesaj</dt><dd id="vt-mesaj">…</dd>
 				<dt>Dosya kaydı</dt><dd id="vt-dosya">…</dd>
 				<dt>Diskte boş</dt><dd id="vt-bos">…</dd>
 				<dt>Sürüm</dt><dd id="vt-surum">…</dd>
 			</dl>
-			<p class="ayar-not-ic">Mesajlar yalnızca sunucuda durur ve bir hafta sonra kendiliğinden silinir. Paylaşılan dosyaların kendisi sunucuya yüklenmez; adı ve boyutu durur.</p>
+			<p class="not">Mesajlar yalnızca sunucuda durur ve bir hafta sonra kendiliğinden silinir. Paylaşılan dosyaların kendisi sunucuya yüklenmez; adı ve boyutu durur.</p>
 		</section>
-		<section class="ayar-bolum">
+		<section class="pencere-bolum">
 			<h3>Sohbeti temizle</h3>
-			<p class="ayar-not-ic">Yalnızca yazılı mesajlar (ve dosya kayıtları) silinir. Beyaz liste, kanallar ve ayarlar olduğu gibi kalır.</p>
-			<label class="alan-adi" for="temizle-kanal">Kanal</label>
+			<p class="not">Yalnızca yazılı mesajlar (ve dosya kayıtları) silinir. Beyaz liste, kanallar ve ayarlar olduğu gibi kalır.</p>
+			<label class="baslik" for="temizle-kanal">Kanal</label>
 			<select id="temizle-kanal"></select>
-			<label class="alan-adi" for="temizle-gun">Hangi mesajlar</label>
+			<label class="baslik" for="temizle-gun">Hangi mesajlar</label>
 			<select id="temizle-gun">
 				<option value="0">Hepsi</option>
 				<option value="1">1 günden eski</option>
 			</select>
-			<button id="temizle" class="tehlike-dugme" type="button">Sohbeti temizle</button>
+			<button id="temizle" class="dugme genis tehlike" type="button">Sohbeti temizle</button>
 		</section>
 	</div>
 </div>
 
 <!-- Debug paneli: sesli kanaldaki her kişiyle aramızdaki toplam paket kaybı ve ortalama ping -->
 <div id="debug" class="pencere" hidden>
-	<div class="pencere-kart ayar-kart debug-kart" role="dialog" aria-modal="true" aria-labelledby="debug-baslik">
-		<header class="ayar-ust">
+	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="debug-baslik">
+		<header class="pencere-ust">
 			<h2 id="debug-baslik">Debug paneli</h2>
-			<button id="debug-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
+			<button class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x" data-kapat></button>
 		</header>
-		<div class="ayar-bolum">
-			<p id="debug-durum" class="ayar-not-ic"></p>
+		<div class="pencere-bolum">
+			<p id="debug-durum" class="not"></p>
 			<table id="debug-tablo" class="debug-tablo" hidden>
 				<thead><tr><th scope="col">Kişi</th><th scope="col">Kayıp paket</th><th scope="col">Kayıp</th><th scope="col">Ort. ping</th></tr></thead>
 				<tbody id="debug-kisiler"></tbody>
 			</table>
+			<p class="not">Sayılar, o kişiyle sesli kanalda birlikte olduğun sürenin toplamıdır (ses ve ekran paylaşımı); biriniz kanaldan çıkınca sıfırlanır.</p>
 		</div>
-		<p class="ayar-not">Sayılar, o kişiyle sesli kanalda birlikte olduğun sürenin toplamıdır (ses ve ekran paylaşımı); biriniz kanaldan çıkınca sıfırlanır.</p>
 	</div>
 </div>
 
 <!-- Kanal ekleme / silme / atma onayı -->
 <div id="pencere" class="pencere" hidden>
 	<form id="pencere-form" class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="pencere-baslik">
-		<h2 id="pencere-baslik">Kanal ekle</h2>
-		<p id="pencere-metin" class="pencere-metin"></p>
-		<input id="pencere-girdi" maxlength="24" autocomplete="off" aria-label="Kanal adı">
-		<div class="pencere-dugmeler">
-			<button id="pencere-iptal" class="ikincil" type="button">İptal</button>
-			<button id="pencere-tamam" type="submit">Ekle</button>
+		<header class="pencere-ust"><h2 id="pencere-baslik"></h2></header>
+		<div class="pencere-bolum">
+			<p id="pencere-metin"></p>
+			<input id="pencere-girdi" maxlength="24" autocomplete="off" aria-label="Kanal adı">
+			<div class="pencere-dugmeler">
+				<button class="dugme ikincil" type="button" data-kapat>İptal</button>
+				<button id="pencere-tamam" class="dugme" type="submit"></button>
+			</div>
 		</div>
 	</form>
 </div>
 
 <!-- Ses ve paylaşım ayarları -->
 <div id="ayarlar" class="pencere" hidden>
-	<div class="pencere-kart ayar-kart" role="dialog" aria-modal="true" aria-labelledby="ayarlar-baslik">
-		<header class="ayar-ust">
+	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="ayarlar-baslik">
+		<header class="pencere-ust">
 			<h2 id="ayarlar-baslik">Ses ve paylaşım ayarları</h2>
-			<button id="ayarlar-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
+			<button class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x" data-kapat></button>
 		</header>
-		<section class="ayar-bolum">
+		<section class="pencere-bolum">
 			<h3>Mikrofon</h3>
-			<label class="alan-adi" for="ayar-mik">Giriş aygıtı</label>
+			<label class="baslik" for="ayar-mik">Giriş aygıtı</label>
 			<select id="ayar-mik"></select>
-			<label class="alan-adi" for="ayar-mik-seviye">Mikrofon seviyesi <output id="ayar-mik-seviye-deger" for="ayar-mik-seviye">%100</output></label>
-			<input id="ayar-mik-seviye" type="range" min="0" max="200" step="5" value="100">
-			<div class="olcer-satir">
-				<div class="olcer" aria-hidden="true"><div id="ayar-olcer-dolgu"></div><span id="ayar-olcer-esik" class="olcer-esik"></span></div>
-				<button id="ayar-mik-dene" class="ikincil kucuk" type="button">Mikrofonu dene</button>
+			<label class="baslik" for="ayar-mik-seviye">Mikrofon seviyesi <output id="ayar-mik-seviye-deger" for="ayar-mik-seviye"></output></label>
+			<input id="ayar-mik-seviye" type="range" min="0" max="200" step="5">
+			<div class="yan-yana">
+				<div class="cubuk olcer" aria-hidden="true"><div id="ayar-olcer-dolgu"></div><span id="ayar-olcer-esik"></span></div>
+				<button id="ayar-mik-dene" class="dugme ikincil" type="button">Mikrofonu dene</button>
 			</div>
-			<label class="alan-adi" for="ayar-esik">Konuşma eşiği <output id="ayar-esik-deger" for="ayar-esik">%10</output></label>
-			<input id="ayar-esik" type="range" min="0" max="100" step="1" value="10" title="Sesin bu çizginin altındayken gönderilmez (0: kapalı). Konuşurken çubuğun çizgiyi geçtiği, susunca geçmediği bir yer seç.">
-			<p id="ayar-gurultu-durum" class="ayar-not-ic">Gürültü bastırma: RNNoise (hep açık)</p>
-			<p id="ayar-gurultu-sonuc" class="ayar-not-ic"></p>
-			<label class="anahtar" title="Hoparlörle konuşuyorsan aç: kanaldakilerin sesi hoparlörden mikrofona dönmesin. Kulaklıkta gerekmez."><input id="ayar-yanki" type="checkbox"><span>Yankı engelleme (hoparlörle konuşuyorsan aç)</span></label>
+			<label class="baslik" for="ayar-esik">Konuşma eşiği <output id="ayar-esik-deger" for="ayar-esik"></output></label>
+			<input id="ayar-esik" type="range" min="0" max="100" step="1" title="Sesin bu çizginin altındayken gönderilmez (0: kapalı). Konuşurken çubuğun çizgiyi geçtiği, susunca geçmediği bir yer seç.">
+			<p id="ayar-gurultu-durum" class="not"></p>
+			<p id="ayar-gurultu-sonuc" class="not"></p>
+			<label class="anahtar" title="Hoparlörle konuşuyorsan aç: kanaldakilerin sesi hoparlörden mikrofona dönmesin. Kulaklıkta gerekmez.">Yankı engelleme (hoparlörle konuşuyorsan aç)<input id="ayar-yanki" type="checkbox"></label>
 		</section>
-		<section class="ayar-bolum">
+		<section class="pencere-bolum">
 			<h3>Hoparlör</h3>
-			<label class="alan-adi" for="ayar-cikis">Çıkış aygıtı</label>
+			<label class="baslik" for="ayar-cikis">Çıkış aygıtı</label>
 			<select id="ayar-cikis"></select>
+			<label class="anahtar">Giriş / çıkış sesleri<input id="ayar-sesler" type="checkbox"></label>
 		</section>
-		<section class="ayar-bolum">
+		<section class="pencere-bolum">
 			<h3>Kalite</h3>
-			<label class="alan-adi" for="ayar-kalite">Mikrofonun</label>
-			<div class="kalite-satir">
+			<label class="baslik" for="ayar-kalite">Mikrofonun</label>
+			<div class="yan-yana">
 				<select id="ayar-kalite">
 					<option value="48">Standart · 48 kbps</option>
 					<option value="96">Yüksek · 96 kbps</option>
 					<option value="128">En yüksek · 128 kbps</option>
 				</select>
-				<label class="anahtar red-kutu" id="ayar-mik-red-etiket"><input id="ayar-mik-red" type="checkbox"><span>RED</span></label>
+				<label class="anahtar" id="ayar-mik-red-etiket">RED<input id="ayar-mik-red" type="checkbox"></label>
 			</div>
 			<div id="ayar-paylasim">
-				<label class="alan-adi" for="ayar-yayin-kalite">Paylaştığın ses</label>
-				<div class="kalite-satir">
+				<label class="baslik" for="ayar-yayin-kalite">Paylaştığın ses</label>
+				<div class="yan-yana">
 					<select id="ayar-yayin-kalite">
 						<option value="320">En yüksek · 320 kbps</option>
 						<option value="256">Çok yüksek · 256 kbps</option>
@@ -292,52 +287,46 @@
 						<option value="128">Orta · 128 kbps</option>
 						<option value="96">Düşük · 96 kbps</option>
 					</select>
-					<label class="anahtar red-kutu" id="ayar-yayin-red-etiket"><input id="ayar-yayin-red" type="checkbox"><span>RED</span></label>
+					<label class="anahtar" id="ayar-yayin-red-etiket">RED<input id="ayar-yayin-red" type="checkbox"></label>
 				</div>
 			</div>
-			<label class="anahtar"><input id="ayar-sesler" type="checkbox"><span>Giriş / çıkış sesleri</span></label>
+			<p class="not">RED: kayıplara karşı yedek; yalnızca iki taraf da Chrome tabanlıysa çalışır. Kalabalık kanallarda gönderilen kalite kendiliğinden düşürülür. Kısayollar: Ctrl+Shift+M mikrofon, Ctrl+Shift+D sağırlaştır.</p>
 		</section>
-		<p class="ayar-not">Yankı engelleme varsayılan kapalı: hoparlörle konuşuyorsan aç (kanaldakiler kendi seslerini geri duymasın); kulaklıkta gerekmez, kapalıyken ses daha doğal. Paylaşılan ses tarayıcıda sıkıştırılmadan gönderilemez; 192 kbps'de de aslından ayırt edilmez. RED: kayıplara karşı yedek; her paket bir öncekinin kopyasını da taşır (bit hızı iki katı). Tek tük kayıpta çok işe yarar, art arda kayıpta az. Yalnızca iki taraf da Chrome tabanlıysa (Chrome, Edge, Samsung Internet…) çalışır; Firefox desteklemez. Kalabalık kanallarda gönderilen kalite kendiliğinden düşürülür. Kısayollar: Ctrl+Shift+M mikrofon, Ctrl+Shift+D sağırlaştır.</p>
 	</div>
 </div>
 
-<!-- Paylaşılacak ses: ekran paylaşımı ses vermeyen tarayıcılarda (Firefox, Safari) bir ses aygıtından.
-     Linux'ta bilgisayarın sesi "Monitor of …" aygıtıdır. -->
+<!-- Paylaşılacak ses aygıtı: ekran paylaşımı ses vermeyen tarayıcılarda (Firefox, Safari) -->
 <div id="ses-kaynagi" class="pencere" hidden>
-	<div class="pencere-kart ayar-kart" role="dialog" aria-modal="true" aria-labelledby="ses-kaynagi-baslik">
-		<header class="ayar-ust">
+	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="ses-kaynagi-baslik">
+		<header class="pencere-ust">
 			<h2 id="ses-kaynagi-baslik">Hangi ses paylaşılsın?</h2>
-			<button id="ses-kaynagi-kapat" class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x"></button>
+			<button class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x" data-kapat></button>
 		</header>
-		<section class="ayar-bolum">
-			<p class="ayar-not-ic">Bu tarayıcı ekran paylaşımında ses vermiyor; paylaşılan ses bir ses aygıtından alınır.</p>
-			<label class="alan-adi" for="ses-kaynagi-aygit">Ses aygıtı</label>
+		<div class="pencere-bolum">
+			<p class="not">Bu tarayıcı ekran paylaşımında ses vermiyor; paylaşılan ses bir ses aygıtından alınır.</p>
+			<label class="baslik" for="ses-kaynagi-aygit">Ses aygıtı</label>
 			<select id="ses-kaynagi-aygit"></select>
-			<p id="ses-kaynagi-ipucu" class="ayar-not-ic" hidden>Bilgisayarın sesi listede görünmüyor. Linux'ta "Monitor of …" adıyla gelir; Windows'ta Ses ayarlarından "Stereo Karışımı"nı (Stereo Mix) aç; Mac'te BlackHole gibi sanal bir ses aygıtı gerekir.</p>
-			<p class="ayar-not-ic">Bilgisayarın sesinde kanaldakilerin konuşması da var: o, bu sesten kendiliğinden çıkarılır (kimse kendi sesini geri duymaz). Müzik olduğu gibi, kesilmeden gider.</p>
-		</section>
-		<div class="pencere-dugmeler ayar-dugmeler">
-			<button id="ses-kaynagi-iptal" class="ikincil" type="button">İptal</button>
-			<button id="ses-kaynagi-paylas" type="button">Paylaş</button>
+			<p id="ses-kaynagi-ipucu" class="not" hidden>Bilgisayarın sesi listede görünmüyor. Linux'ta "Monitor of …" adıyla gelir; Windows'ta Ses ayarlarından "Stereo Karışımı"nı (Stereo Mix) aç; Mac'te BlackHole gibi sanal bir ses aygıtı gerekir.</p>
+			<p class="not">Bilgisayarın sesinde kanaldakilerin konuşması da var: o, bu sesten kendiliğinden çıkarılır (kimse kendi sesini geri duymaz). Müzik olduğu gibi, kesilmeden gider.</p>
+			<div class="pencere-dugmeler">
+				<button class="dugme ikincil" type="button" data-kapat>İptal</button>
+				<button id="ses-kaynagi-paylas" class="dugme" type="button">Paylaş</button>
+			</div>
 		</div>
 	</div>
 </div>
 
-<!-- Resim büyüteci: sığdırılmış açılır; resme dokununca tam genişlik (uzun resimler kaydırılarak gezilir) -->
+<!-- Resim büyüteci -->
 <div id="buyutec" class="buyutec" role="dialog" aria-modal="true" aria-label="Resim" hidden>
-	<div id="buyutec-kaydir" class="buyutec-kaydir">
-		<img id="buyutec-resim" alt="">
-	</div>
+	<div id="buyutec-kaydir" class="buyutec-kaydir"><img id="buyutec-resim" alt=""></div>
 	<div class="buyutec-dugmeler">
-		<button id="buyutec-boy" class="buyutec-dugme" type="button" title="Büyüt / sığdır" aria-label="Tam boy göster" data-ikon="buyut"></button>
-		<a id="buyutec-ac" class="buyutec-dugme" target="_blank" rel="noopener" title="Orijinalini yeni sekmede aç" aria-label="Orijinalini yeni sekmede aç" data-ikon="disari"></a>
-		<button id="buyutec-kapat" class="buyutec-dugme" type="button" title="Kapat (Esc)" aria-label="Kapat" data-ikon="x"></button>
+		<button id="buyutec-boy" class="ikon-dugme" type="button" title="Büyüt / sığdır" aria-label="Tam boy göster" data-ikon="buyut"></button>
+		<a id="buyutec-ac" class="ikon-dugme" target="_blank" rel="noopener" title="Orijinalini yeni sekmede aç" aria-label="Orijinalini yeni sekmede aç" data-ikon="disari"></a>
+		<button id="buyutec-kapat" class="ikon-dugme" type="button" title="Kapat (Esc)" aria-label="Kapat" data-ikon="x"></button>
 	</div>
 </div>
 
-<!-- Gelen sesler. Görünmez ama ekranda çizilir: iOS Safari display:none bir <audio>'yu çalmıyor. -->
 <div id="ses-akislari" class="ses-akislari" aria-hidden="true"></div>
-
 <p id="durum" class="tost" role="status" aria-live="polite"></p>
 </body>
 </html>

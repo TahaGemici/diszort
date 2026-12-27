@@ -32,6 +32,7 @@ type YayinBilgi struct {
 
 type SesKisi struct {
 	Ad     string      `json:"ad"`
+	Kanal  string      `json:"-"` // hangi sesli kanalda
 	Sessiz bool        `json:"sessiz"`
 	Sagir  bool        `json:"sagir"`
 	Askida bool        `json:"askida"`
@@ -43,11 +44,6 @@ type Kanal struct {
 	Ad      string    `json:"ad"`
 	Tur     string    `json:"tur"` // "yazi" | "ses"
 	Kisiler []SesKisi `json:"kisiler"`
-}
-
-type Kim struct {
-	Ad  string  `json:"ad"`
-	Ses *string `json:"ses"`
 }
 
 type DosyaBilgi struct {
@@ -64,14 +60,6 @@ type Mesaj struct {
 	Dosya *DosyaBilgi `json:"dosya"`
 }
 
-type iceAyari struct {
-	ICEServers []struct {
-		URLs       json.RawMessage `json:"urls"`
-		Username   string          `json:"username"`
-		Credential string          `json:"credential"`
-	} `json:"iceServers"`
-}
-
 // Gelen: sunucudan gelen ileti (alanların anlamı türe göre; bkz. sunucu/protokol.go).
 type Gelen struct {
 	Type             string                     `json:"type"`
@@ -80,7 +68,7 @@ type Gelen struct {
 	Grup             Grup                       `json:"grup"`
 	Kanal            string                     `json:"kanal"`
 	Kanallar         []Kanal                    `json:"kanallar"`
-	Kimler           []Kim                      `json:"kimler"`
+	Kimler           []string                   `json:"kimler"`
 	BeyazListeAdlari []string                   `json:"beyazListeAdlari"`
 	MaxKullanici     int                        `json:"maxKullanici"`
 	Max              int                        `json:"max"`
@@ -88,7 +76,6 @@ type Gelen struct {
 	Surum            string                     `json:"surum"`
 	TurnNesli        string                     `json:"turnNesli"`
 	GirisAralikMs    float64                    `json:"girisAralikMs"`
-	GirisKova        float64                    `json:"girisKova"`
 	SunulanDosyalar  []string                   `json:"sunulanDosyalar"`
 	Anahtar          string                     `json:"anahtar"`
 	AnahtarGecersiz  bool                       `json:"anahtarGecersiz"`
@@ -97,15 +84,12 @@ type Gelen struct {
 	Bekle            float64                    `json:"bekle"`
 	Kayitli          bool                       `json:"kayitli"`
 	Kabul            bool                       `json:"kabul"`
-	Kisiler          json.RawMessage            `json:"kisiler"`
+	Kisiler          []string                   `json:"kisiler"`
 	Mesaj            json.RawMessage            `json:"mesaj"`
 	Mesajlar         []Mesaj                    `json:"mesajlar"`
-	Bitti            bool                       `json:"bitti"`
 	Ilk              int64                      `json:"ilk"`  // geçmiş: kanalda duran en eski mesaj (0: yok)
 	Once             int64                      `json:"once"` // geçmiş: hangi isteğin yanıtı; temizlik: bundan (ms) eskiler
 	Devam            bool                       `json:"devam"`
-	Sessiz           bool                       `json:"sessiz"`
-	Sagir            bool                       `json:"sagir"`
 	From             string                     `json:"from"`
 	Sdp              *webrtc.SessionDescription `json:"sdp"`
 	Oturum           string                     `json:"oturum"`
@@ -155,7 +139,6 @@ type Uygulama struct {
 	sunucuSurumu string
 	turnNesli    string
 	girisAraligi float64
-	girisKovasi  float64
 	gruplar      []Grup // son alınan liste (nil: henüz alınmadı)
 
 	// Kaçıncı grup, bağlanma ve sesli kanala giriş denemesi: eskisinin gecikmiş sonucu sayılmaz.
@@ -200,7 +183,7 @@ type grupDurumu struct {
 	beyazListeAdlari []string
 	maxKullanici     int
 	kanallar         []Kanal
-	kimler           []Kim
+	kimler           []string
 	ice              []webrtc.ICEServer
 	iceZamani        time.Time
 	aktifKanal       string
@@ -252,7 +235,6 @@ func yeniUygulama(ayar *Ayar, betik bool) *Uygulama {
 		cikis:        make(chan error, 1),
 		sekme:        rastgeleKimlik(16),
 		girisAraligi: 10000,
-		girisKovasi:  1,
 		grupDurumu:   yeniGrupDurumu(),
 	}
 	if !betik {
@@ -310,6 +292,8 @@ func (u *Uygulama) Calis() error {
 		case f := <-u.is:
 			f()
 		case <-saniye:
+			u.canlilikDenetle()
+			u.iceTazele()
 			u.sesSaniyelik()
 			u.dosyaSaniyelik()
 		case <-konusan:
@@ -578,6 +562,7 @@ func (u *Uygulama) kanallarGeldi(liste []Kanal) {
 			continue
 		}
 		for _, p := range k.Kisiler {
+			p.Kanal = k.ID
 			u.sesDurumlari[p.Ad] = p
 		}
 	}
@@ -593,6 +578,7 @@ func (u *Uygulama) kanallarGeldi(liste []Kanal) {
 		}
 	}
 	if u.sesKanal != "" && u.kanalBilgi(u.sesKanal) == nil {
+		u.durum("Kanal silindi; sesli kanaldan çıkarıldın.", true)
 		u.sesKapat(false)
 	}
 }
@@ -810,16 +796,13 @@ func (u *Uygulama) gecmisGeldi(m Gelen) {
 		bilinen[x.ID] = true
 	}
 	yeniler := mesajSuz(gelen, func(x Mesaj) bool { return !bilinen[x.ID] })
-	// Bu sayfa eldekilerin başına kadar uzanıyorsa kanalın başına gelinip gelinmediğini o söyler.
-	if len(gelen) == 0 || len(eldeki) == 0 || gelen[0].ID <= eldeki[0].ID {
-		u.gecmisBitti = m.Bitti
-	}
 	don := func() {}
 	if u.ekran != nil {
 		don = u.ekran.yeriTut()
 	}
 	u.mesajlar = append(slices.Clone(eldeki), yeniler...)
 	slices.SortStableFunc(u.mesajlar, func(a, b Mesaj) int { return cmp.Compare(a.ID, b.ID) })
+	u.gecmisBitti = len(u.mesajlar) == 0 || u.mesajlar[0].ID <= m.Ilk
 	don()
 	if u.ekran == nil {
 		u.mesajlariYaz(yeniler[max(0, len(yeniler)-25):], "")
@@ -896,13 +879,12 @@ const enUzunYazi = 2000
 
 // yaziTemizle: sunucunun mesajda yaptığı sadeleştirmenin aynısı (yankısı gönderilenle eşleşsin).
 func yaziTemizle(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0x7f {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < ' ' && r != '\n' && r != '\t' || r == 0x7f {
 			return -1
 		}
 		return r
-	}, strings.ToValidUTF8(s, "\uFFFD"))
-	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+	}, strings.ToValidUTF8(s, "\uFFFD")))
 }
 
 // yaziGonder: açık kanala mesaj. Dönüş false: gönderilmedi (yazılan kaybolmasın).
@@ -1059,8 +1041,6 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 		u.kanallarGeldi(m.Kanallar)
 	case "kimler":
 		u.kimler, u.beyazListeAdlari, u.maxKullanici = m.Kimler, m.BeyazListeAdlari, m.MaxKullanici
-	case "beyaz-liste":
-		u.beyazListeGeldi(m)
 	case "giris-istegi":
 		u.istekEkle(m.ID, m.Ad, m.Kayitli)
 	case "istek-kapandi":
@@ -1089,13 +1069,6 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 		if u.sesKanal != "" && m.Kanal == u.sesKanal {
 			u.esCikti(m.Ad)
 		}
-	case "ses-kapatildi":
-		u.durum("Kanal silindi; sesli kanaldan çıkarıldın.", true)
-		u.sesKapat(false)
-	case "sessiz":
-		d := u.sesDurumlari[m.Ad]
-		d.Sessiz, d.Sagir = m.Sessiz, m.Sagir
-		u.sesDurumlari[m.Ad] = d
 	case "sdp":
 		u.sdpGeldi(m.From, m.Sdp, m.Oturum)
 	case "ice":
@@ -1140,7 +1113,7 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 	ilk := !u.oturumVardi
 	turnYenilendi := u.turnNesli != "" && m.TurnNesli != u.turnNesli
 	u.turnNesli = m.TurnNesli
-	u.girisAraligi, u.girisKovasi = m.GirisAralikMs, m.GirisKova
+	u.girisAraligi = m.GirisAralikMs
 	u.asama = ""
 	u.bagli = true
 	u.oturumVardi = true
@@ -1245,30 +1218,6 @@ func (u *Uygulama) oturumuBitir(metin string) {
 	u.durum(metin, true)
 }
 
-func (u *Uygulama) beyazListeGeldi(m Gelen) {
-	var kisiler []struct {
-		Ad       string  `json:"ad"`
-		SonGiris float64 `json:"son_giris"`
-	}
-	json.Unmarshal(m.Kisiler, &kisiler)
-	cevrimici := map[string]bool{}
-	for _, k := range u.kimler {
-		cevrimici[k.Ad] = true
-	}
-	u.maxKullanici = m.MaxKullanici
-	u.ui.Yaz(u.ui.Kalin(fmt.Sprintf("Beyaz liste %d/%d", len(kisiler), u.maxKullanici)))
-	for _, k := range kisiler {
-		durum := "çevrimdışı"
-		if cevrimici[k.Ad] {
-			durum = "çevrimiçi"
-		}
-		if k.SonGiris > 0 {
-			durum += " · son giriş " + time.UnixMilli(int64(k.SonGiris)).Format("02.01.2006 15:04")
-		}
-		u.ui.Yaz("  " + u.ui.Ad(k.Ad) + " " + u.ui.Soluk(durum))
-	}
-}
-
 func (u *Uygulama) sunucuBilgisiGeldi(m Gelen) {
 	var mesajSayisi, dosyaSayisi float64
 	json.Unmarshal(m.Mesaj, &mesajSayisi)
@@ -1320,35 +1269,23 @@ func (u *Uygulama) sohbetTemizlendi(m Gelen) {
 	}
 }
 
-// iceAyarla: sunucunun verdiği STUN/TURN (TURN şifresi bir günlük).
+// iceAyarla: sunucunun verdiği STUN/TURN.
 func (u *Uygulama) iceAyarla(ham json.RawMessage) {
-	var a iceAyari
+	var a webrtc.Configuration
 	if json.Unmarshal(ham, &a) != nil {
 		return
 	}
-	var liste []webrtc.ICEServer
-	for _, s := range a.ICEServers {
-		var urls []string
-		if json.Unmarshal(s.URLs, &urls) != nil {
-			var tek string
-			if json.Unmarshal(s.URLs, &tek) == nil {
-				urls = []string{tek}
-			}
-		}
-		if len(urls) == 0 {
-			continue
-		}
-		liste = append(liste, webrtc.ICEServer{URLs: urls, Username: s.Username, Credential: s.Credential})
-	}
-	u.ice = liste
+	u.ice = a.ICEServers
 	u.iceZamani = time.Now()
 	for _, es := range u.esler {
 		es.sunuculariTazele()
 	}
 }
 
-func (u *Uygulama) iceTazeMi() {
-	if time.Since(u.iceZamani) > 6*time.Hour {
+// iceTazele: TURN şifresi bir günlüktür: uzun süre açık kalan program tazesini ister.
+func (u *Uygulama) iceTazele() {
+	if u.bagli && time.Since(u.iceZamani) > 6*time.Hour {
+		u.iceZamani = time.Now()
 		u.gonder(map[string]any{"type": "ice-iste"})
 	}
 }

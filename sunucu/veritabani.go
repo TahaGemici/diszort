@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,8 +38,7 @@ CREATE INDEX IF NOT EXISTS mesaj_dosya ON mesaj (dosya_id) WHERE dosya_id IS NOT
 CREATE TABLE IF NOT EXISTS kisi (
 	ad TEXT PRIMARY KEY,
 	anahtar TEXT NOT NULL UNIQUE,
-	olusturma INTEGER NOT NULL,
-	son_giris INTEGER
+	olusturma INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS kanal (
@@ -124,11 +124,6 @@ func metinler(v sorgulanan, sorgu string, params ...any) ([]string, error) {
 	return sonuc, satirlar.Err()
 }
 
-func (v *veritabani) sayi(sorgu string, params ...any) (n int64, err error) {
-	err = v.QueryRow(sorgu, params...).Scan(&n)
-	return
-}
-
 func simdiMs() int64 { return time.Now().UnixMilli() }
 
 // boyut: veritabanı dosyalarının diskteki boyutu (WAL günlüğü dahil).
@@ -212,18 +207,15 @@ func (v *veritabani) mesajlar(kanal string, once int64, adet int) (liste []*mesa
 		if id.Valid {
 			m.Dosya = &dosya{id.String, ad.String, boyut.Int64, tur.String}
 		}
-		liste = append([]*mesaj{m}, liste...)
+		liste = append(liste, m)
 	}
 	if err := satirlar.Err(); err != nil {
 		return nil, 0, err
 	}
 	satirlar.Close()
-	ilk, err = v.ilkMesaj(kanal)
+	slices.Reverse(liste)
+	err = v.QueryRow("SELECT COALESCE(MIN(id), 0) FROM mesaj WHERE kanal = ?", kanal).Scan(&ilk)
 	return
-}
-
-func (v *veritabani) ilkMesaj(kanal string) (int64, error) {
-	return v.sayi("SELECT COALESCE(MIN(id), 0) FROM mesaj WHERE kanal = ?", kanal)
 }
 
 // sahipDosyalari: idler içinden, sohbette ad kişisinin paylaştığı dosyalar (kişi yalnızca kendi paylaştığı
@@ -274,27 +266,8 @@ func (v *veritabani) kucult() error {
 
 // ---------------------------------------------------------------- beyaz liste (kişiler + anahtarları)
 
-type kisi struct {
-	Ad        string `json:"ad"`
-	Olusturma int64  `json:"olusturma"`
-	SonGiris  *int64 `json:"son_giris"`
-}
-
-func (v *veritabani) kisiler() ([]kisi, error) {
-	satirlar, err := v.Query("SELECT ad, olusturma, son_giris FROM kisi ORDER BY olusturma, ad")
-	if err != nil {
-		return nil, err
-	}
-	defer satirlar.Close()
-	liste := []kisi{}
-	for satirlar.Next() {
-		var k kisi
-		if err := satirlar.Scan(&k.Ad, &k.Olusturma, &k.SonGiris); err != nil {
-			return nil, err
-		}
-		liste = append(liste, k)
-	}
-	return liste, satirlar.Err()
+func (v *veritabani) uyeler() ([]string, error) {
+	return metinler(v, "SELECT ad FROM kisi ORDER BY olusturma, ad")
 }
 
 // kisiAnahtarla: anahtarın sahibi ("" = yok).
@@ -307,13 +280,7 @@ func (v *veritabani) kisiAnahtarla(anahtar string) (ad string, err error) {
 
 // kisiKaydet: kişiyi beyaz listeye ekler; ad zaten varsa anahtarı yenilenir (cihaz değişti / yeniden onay).
 func (v *veritabani) kisiKaydet(ad, anahtar string) error {
-	_, err := v.Exec(`INSERT INTO kisi (ad, anahtar, olusturma, son_giris) VALUES (?1, ?2, ?3, ?3)
-		ON CONFLICT(ad) DO UPDATE SET anahtar = excluded.anahtar, son_giris = excluded.son_giris`, ad, anahtar, simdiMs())
-	return err
-}
-
-func (v *veritabani) kisiSonGiris(ad string) error {
-	_, err := v.Exec("UPDATE kisi SET son_giris = ? WHERE ad = ?", simdiMs(), ad)
+	_, err := v.Exec("INSERT INTO kisi (ad, anahtar, olusturma) VALUES (?, ?, ?) ON CONFLICT(ad) DO UPDATE SET anahtar = excluded.anahtar", ad, anahtar, simdiMs())
 	return err
 }
 

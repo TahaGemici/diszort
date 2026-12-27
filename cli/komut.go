@@ -75,7 +75,6 @@ func init() {
 			{[]string{"reddet"}, "<ad>", "kapıyı çalanı reddet", func(u *Uygulama, a string) { u.kKarar(a, false) }, false},
 			{[]string{"at"}, "<ad>", "beyaz listeden çıkar (anahtarı iptal olur)", (*Uygulama).kAt, false},
 			{[]string{"limit"}, "<2-50>", "beyaz liste sınırı", (*Uygulama).kLimit, false},
-			{[]string{"beyazliste"}, "", "beyaz listedekiler ve son girişleri", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "beyaz-liste"}) }, false},
 			{[]string{"sunucu"}, "", "grubun veritabanı boyutu, mesaj/dosya sayısı, sürüm", func(u *Uygulama, _ string) { u.gonder(map[string]any{"type": "sunucu-bilgi"}) }, false},
 			{[]string{"temizle"}, "[#kanal] [gün]", "sohbeti temizle (hepsi ya da 1 günden eskiler)", (*Uygulama).kTemizle, false},
 		}},
@@ -273,10 +272,8 @@ func (u *Uygulama) kIptal(arg string) {
 	case arg != "":
 		dosyayla((*Uygulama).aktarimIptal)(u, arg)
 	case u.bekleyenIstek:
-		if s := u.ws; s != nil {
-			go s.yaz(map[string]any{"type": "giris-iptal"})
-			time.AfterFunc(300*time.Millisecond, s.kapat)
-		}
+		u.ws.kapat()
+		u.ws = nil
 		u.durduruldu = true
 		u.bekleyenIstek = false
 		u.durum("İstek geri çekildi. (yeniden istemek: /bağlan · başka grup: /gruplar)", false)
@@ -425,8 +422,8 @@ func (u *Uygulama) kisiArgumani(arg string) (string, bool, string) {
 
 func (u *Uygulama) bilinenAdlar() []string {
 	adlar := map[string]bool{}
-	for _, k := range u.kimler {
-		adlar[k.Ad] = true
+	for _, ad := range u.kimler {
+		adlar[ad] = true
 	}
 	for _, a := range u.beyazListeAdlari {
 		adlar[a] = true
@@ -586,17 +583,17 @@ func (u *Uygulama) kEkranlar(string) {
 func (u *Uygulama) kKisiler(string) {
 	cevrimici := map[string]bool{}
 	u.ui.Yaz(u.ui.Kalin(fmt.Sprintf("Çevrimiçi — %d", len(u.kimler))))
-	for _, k := range u.kimler {
-		cevrimici[k.Ad] = true
+	for _, ad := range u.kimler {
+		cevrimici[ad] = true
 		ek := "çevrimiçi"
-		if k.Ses != nil {
-			ek = "♪ " + u.kanalAdi(*k.Ses)
+		if d, seste := u.sesDurumlari[ad]; seste {
+			ek = "♪ " + u.kanalAdi(d.Kanal)
 		}
 		ben := ""
-		if k.Ad == u.ben {
+		if ad == u.ben {
 			ben = " (sen)"
 		}
-		u.ui.Yaz("  " + u.ui.Ad(k.Ad) + ben + u.ui.Soluk(" "+ek))
+		u.ui.Yaz("  " + u.ui.Ad(ad) + ben + u.ui.Soluk(" "+ek))
 	}
 	var disarida []string
 	for _, a := range u.beyazListeAdlari {

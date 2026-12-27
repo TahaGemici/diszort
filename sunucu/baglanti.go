@@ -131,17 +131,6 @@ func (b *baglanti) oku() {
 	}
 }
 
-// girissizIletiler: bunların dışındaki her ileti oturum ister; denetim tek yerdedir (isle), yeni eklenen
-// bir ileti türü yanlışlıkla herkese açık kalmasın.
-var girissizIletiler = map[string]bool{"giris": true, "giris-iptal": true, "ping": true}
-
-// Girişsiz gelince yanıtsız atlananlar: kullanıcının isteği değil, arka planda akanlar (WebRTC tanışması,
-// durum bildirimleri). Yeniden bağlanan istemci bunları 'hazir' gelmeden yollayabilir; hata görmesin.
-var sessizceAtlananlar = map[string]bool{
-	"sdp": true, "ice": true, "yenile": true, "izle": true, "yayin": true, "sessiz": true, "yaziyor": true, "ses-cik": true,
-	"dosya-sun": true, "dosya-sinyal": true, "ice-iste": true, "tani": true,
-}
-
 func (b *baglanti) isle(m ileti) {
 	tur := m.metin("type")
 	is := isleyiciler[tur]
@@ -150,13 +139,9 @@ func (b *baglanti) isle(m ileti) {
 	}
 	b.g.s.kilit.Lock()
 	defer b.g.s.kilit.Unlock()
-	if b.g.kapali {
-		return
-	}
-	if b.ad == "" && !girissizIletiler[tur] {
-		if !sessizceAtlananlar[tur] {
-			b.gonder(o{"type": "hata", "message": "Önce giriş yap.", "kod": "giris-gerekli"})
-		}
+	// Girmemiş olandan yalnızca bu ikisi kabul edilir. Gerisi yanıtsız atlanır: yeniden bağlanan istemci arka
+	// planda akanları (WebRTC tanışması…) 'hazir' gelmeden yollayabilir.
+	if b.g.kapali || b.ad == "" && tur != "giris" && tur != "ping" {
 		return
 	}
 	// Bir iletideki beklenmedik hata sunucuyu (ve herkesin bağlantısını) düşürmesin.
@@ -181,7 +166,7 @@ func jsonYaz(v any) []byte {
 
 func (b *baglanti) gonder(ileti any) { b.yaz(jsonYaz(ileti)) }
 
-// hata: kullanıcıya gösterilecek ileti; ek: istemcinin ayrıca davranacağı kod.
+// hata: kullanıcıya gösterilir. hataKodlu: istemci ayrıca koda göre davranır.
 func (b *baglanti) hata(ileti string) { b.gonder(o{"type": "hata", "message": ileti}) }
 
 func (b *baglanti) hataKodlu(kod, ileti string) {

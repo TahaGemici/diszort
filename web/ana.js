@@ -1,111 +1,100 @@
-// Çekmeceler, klavye, açılış ve kapanış.
+// Sunucudan gelen iletilerin dağıtımı, klavye, açılış ve kapanış. (Son yüklenen betik.)
 'use strict';
 
-// ---------------------------------------------------------------- çekmeceler (dar ekran)
+// ileti türü -> işleyicisi (iletiler: sunucu/protokol.go)
+const ILETILER = {
+	hazir: oturumHazir,
+	bekleniyor: kapiCalindi,
+	'giris-red': girisReddi,
+	'oturum-devralindi'(m) {
+		oturumuBitir(m.message);
+		girisFormu('baska', m.message, true);
+	},
+	atildi(m) {
+		anahtarSil();
+		oturumuBitir(m.message);
+	},
 
-function cekmeceleriKapat() {
-	$('kanal-panosu').classList.remove('acik');
-	$('uye-panosu').classList.remove('acik');
-	$('ortu').hidden = true;
-}
-$('menu').addEventListener('click', () => {
-	const acik = !$('kanal-panosu').classList.contains('acik');
-	cekmeceleriKapat();
-	if (acik) {
-		$('kanal-panosu').classList.add('acik');
-		$('ortu').hidden = false;
-	}
-});
-$('kenar-kapat').addEventListener('click', cekmeceleriKapat);
-$('uye-kapat').addEventListener('click', cekmeceleriKapat);
-$('ortu').addEventListener('click', cekmeceleriKapat);
-// Geniş ekranda üye panelini gizle/göster (kalıcı); dar ekranda çekmece olarak aç.
-if (depoOku('uyeler-gizli', '') === '1') {
-	$('uygulama').classList.add('uyeler-gizli');
-	$('uye-ac').setAttribute('aria-pressed', 'false');
-}
-$('uye-ac').addEventListener('click', () => {
-	if (medyaSorgu('(max-width: 1100px)')) {
-		const acik = !$('uye-panosu').classList.contains('acik');
-		cekmeceleriKapat();
-		if (acik) {
-			$('uye-panosu').classList.add('acik');
-			$('ortu').hidden = false;
+	kanallar: kanallarGeldi,
+	kimler: kimlerGeldi,
+	'giris-istegi': istekGeldi,
+	'istek-kapandi': istekKapandi,
+	'sunucu-bilgi': grupBilgisiGeldi,
+
+	yazi: mesajGeldi,
+	gecmis: gecmisGeldi,
+	yaziyor: yaziyorGeldi,
+	'sohbet-temizlendi': sohbetTemizlendi,
+
+	'dosya-durum': sunulanlarGeldi,
+	'dosya-sun': sunduklarimOnaylandi,
+	'dosya-sinyal': dosyaSinyaliGeldi,
+
+	'ses-girdi': sesKatil,
+	'ses-kisi-girdi'(m) {
+		if (m.kanal !== sesKanal) return;
+		esGirdi(m.ad, m.devam);
+		if (!m.devam) sesCal('kisi-girdi');
+	},
+	'ses-kisi-cikti'(m) {
+		if (m.kanal !== sesKanal || !esler.has(m.ad)) return;
+		esKapat(m.ad);
+		sesCal('kisi-cikti');
+	},
+	sdp: sdpGeldi,
+	ice: iceGeldi,
+	yenile: yenileGeldi,
+	izle: izleGeldi,
+	'ice-sunuculari': iceAyarla,
+
+	hata(m) {
+		durum(m.message, true);
+		if (m.kod === 'ses-dolu' || m.kod === 'ses-kanal-yok') sesGirisiBasarisiz();
+		else if (m.kod === 'yazi-red') yaziReddedildi();
+		else if (m.kod === 'dosya-red') paylasimiBirak(m.id, false);
+		else if ($('temizle').disabled) {
+			$('temizle').disabled = false; // temizlik olmadı
+			grupBilgisiIste();
 		}
-		return;
-	}
-	const gizli = $('uygulama').classList.toggle('uyeler-gizli');
-	$('uye-ac').setAttribute('aria-pressed', String(!gizli));
-	depoYaz('uyeler-gizli', gizli ? '1' : null);
-});
+	},
+};
 
 // ---------------------------------------------------------------- klavye
 
 document.addEventListener('keydown', (e) => {
-	if (e.key === 'Escape') {
-		if (!$('buyutec').hidden) buyutecKapat();
-		else if (!$('yayin-menu').hidden) yayinMenuKapat();
-		else if (!$('ses-kaynagi').hidden) sesKaynagiKapat();
-		else if (!$('pencere').hidden) pencereKapat();
-		else if (!$('ayarlar').hidden) ayarlarKapat();
-		else if (!$('grup-ayar').hidden) grupAyariKapat();
-		else if (!$('debug').hidden) debugKapat();
+	const tus = e.key.toLowerCase();
+	if (tus === 'escape') {
+		if (!$('yayin-menu').hidden) yayinMenuKapat();
+		else if (pencereKapat()) return;
 		else if (acikEkran === 'gruplar' && oturumVardi) ekran('uygulama');
 		else cekmeceleriKapat();
-		return;
 	}
-	if (e.ctrlKey && e.shiftKey && !e.altKey && oturumVardi) {
-		const tus = e.key.toLowerCase();
-		if (tus === 'm') {
-			e.preventDefault();
-			mikDegistir();
-		} else if (tus === 'd') {
-			e.preventDefault();
-			sagirDegistir();
-		}
+	const kisayol = { m: mikDegistir, d: sagirDegistir }[tus];
+	if (kisayol && e.ctrlKey && e.shiftKey && !e.altKey && oturumVardi) {
+		e.preventDefault();
+		kisayol();
 	}
-	if (sesKanal) sesleriAc();
 });
 
 // ---------------------------------------------------------------- kapanış
 
-// Sekme kapanırken sesli kanaldan açıkça çık (sunucu yeri askıda tutmasın).
+// Sekme kapanıyor: sesli kanaldan çıkılır (sunucu yerimi askıda tutmasın), dosya bağlantıları kapanır.
 window.addEventListener('pagehide', () => {
-	if (sesKanal && bagliyim) gonder({ type: 'ses-cik' });
 	durduruldu = true;
-	sesKapat(false); // arka planda kapatılma notunu da siler: normal kapanışta sese geri dönülmez
+	sesKapat();
 	for (const bag of [...dosyaBaglari.values()]) bagKapat(bag, '');
-	if (ws) soketBirak(ws);
+	soketBirak();
 });
+// Geri/ileri önbelleğinden dönüldü.
 window.addEventListener('pageshow', (e) => {
-	// Geri/ileri önbelleğinden dönüldü: bağlantıyı yeniden kur.
-	if (e.persisted && (oturumVardi || anahtar)) {
-		durduruldu = false;
-		baglan();
-	}
+	if (e.persisted && (oturumVardi || anahtar)) baglan();
 });
 
 // ---------------------------------------------------------------- açılış
 
-simgeleriCiz(document);
-mikDugmeleriCiz();
-yayinMenusuCiz(); // paylaş düğmesi yalnızca tarayıcı ekran paylaşımı sunuyorsa görünür (çoğu telefonda yok)
+for (const e of document.querySelectorAll('[data-ikon]')) ikonKoy(e, e.dataset.ikon);
+mikCiz();
+yayinMenusuCiz();
 eskiIndirmeleriSil();
 $('ad').value = depoOku('ad');
-// Adresteki grup, yoksa son girilen: anahtarı varsa doğrudan girilir. Değilse liste; adresteki grup listede
-// varsa onun girişi.
-{
-	const adresteki = adresOku().grup;
-	const id = adresteki || depoOku('grup');
-	if (id && depoOku('anahtar-' + id)) grubaGir(id);
-	else {
-		gruplariAc().then(() => {
-			if (!adresteki || acikEkran !== 'gruplar' || !gruplar) return;
-			if (gruplar.some((g) => g.id === adresteki)) grubaGir(adresteki);
-			else {
-				gruplarDurumu('Adresteki grup artık yok.', true);
-				gruplarNotu = true;
-			}
-		});
-	}
-}
+ilkGrubuAc();

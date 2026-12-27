@@ -81,7 +81,7 @@ func gecmisGonder(b *baglanti, m ileti) {
 		b.hata("Sohbet geçmişi okunamadı.")
 		return
 	}
-	b.gonder(o{"type": "gecmis", "kanal": k, "once": once, "mesajlar": mesajlar, "bitti": len(mesajlar) == 0 || mesajlar[0].ID <= ilk, "ilk": ilk})
+	b.gonder(o{"type": "gecmis", "kanal": k, "once": once, "mesajlar": mesajlar, "ilk": ilk})
 }
 
 func yaziyor(b *baglanti, m ileti) {

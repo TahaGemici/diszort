@@ -21,11 +21,11 @@ import (
 	"github.com/pion/turn/v5"
 )
 
-// Dışarıdan denenemeyen ya da uzun süren davranışlar; gerisi test/dene.js ve test/sunucu.js'te.
+// Dışarıdan denenemeyen ya da uzun süren davranışlar; gerisi test/protokol.js ve test/sunucu.js'te.
 
 func denemeSunucusu(t *testing.T) (*sunucu, *grup) {
 	t.Helper()
-	s := &sunucu{a: &ayarlar{kisiLimiti: 10, maxKisi: 10, girisKova: 1, sesAski: time.Minute}, turn: &turnSunucusu{sir: []byte("x")}, gruplar: map[string]*grup{}, dosyalar: webDosyalari(), grupKlasoru: t.TempDir()}
+	s := &sunucu{a: &ayarlar{kisiLimiti: 10, maxKisi: 10, sesAski: time.Minute}, turn: &turnSunucusu{sir: []byte("x")}, gruplar: map[string]*grup{}, dosyalar: webDosyalari(), grupKlasoru: t.TempDir()}
 	s.birKezler.son = map[string]string{}
 	s.turn.adresAyarla(netip.MustParseAddr("192.0.2.7"), nil)
 	if err := os.Mkdir(filepath.Join(s.grupKlasoru, "deneme"), 0o700); err != nil {
@@ -49,7 +49,8 @@ func baglantiEkle(g *grup) *baglanti {
 
 func kisiEkle(g *grup, ad string) *baglanti {
 	b := baglantiEkle(g)
-	g.uyeYap(b, ad, "eklendi")
+	kapiCal(b, ad, false)
+	g.karar(b.istek, true, "deneme")
 	return b
 }
 
@@ -94,13 +95,6 @@ func gonderilen(alanlar o) (m ileti) {
 	return
 }
 
-func iletiTurleri(iletiler []ileti) (liste []string) {
-	for _, m := range iletiler {
-		liste = append(liste, m.metin("type"))
-	}
-	return
-}
-
 // Terminale yazılan yanıt sorulan kişiye gider; kimin için olduğu belli değilse kimse kabul edilmez.
 func TestKonsol(t *testing.T) {
 	s, g := denemeSunucusu(t)
@@ -125,7 +119,7 @@ func TestKonsol(t *testing.T) {
 	}
 	okundu := func(b *baglanti) { b.istek.zaman = b.istek.zaman.Add(-konsolOkuma) }
 
-	cal("terminalsiz").isle(gonderilen(o{"type": "giris-iptal"}))
+	g.baglantiKoptu(cal("terminalsiz"))
 	yazildi("terminalsiz girmek istiyor. Soracak kimse yok")
 	s.konsol = true
 
@@ -215,18 +209,19 @@ func TestEskiMesajlarSaatteBirSilinir(t *testing.T) {
 func TestYazilamayanVeritabani(t *testing.T) {
 	_, g := denemeSunucusu(t)
 	b := kisiEkle(g, "taha")
-	anahtar := gidenler(b)[0].metin("anahtar")
+	gidenler(b)
 	if _, err := g.db.Exec("PRAGMA query_only=ON"); err != nil {
 		t.Fatal(err)
-	}
-	// Son giriş zamanı yazılamasa da (disk dolu) girene hata gösterilmez.
-	b.isle(gonderilen(o{"type": "giris", "anahtar": anahtar}))
-	if m := iletiTurleri(gidenler(b)); !slices.Contains(m, "hazir") || slices.Contains(m, "hata") {
-		t.Fatal(m)
 	}
 	b.isle(gonderilen(o{"type": "yazi", "kanal": "genel", "metin": "x"}))
 	if m := gidenler(b); len(m) != 1 || m[0].metin("kod") != "yazi-red" {
 		t.Fatalf("%s", jsonYaz(m))
+	}
+	// Kabul yazılamıyorsa kapıdaki beklemeye devam eder.
+	yeni := baglantiEkle(g)
+	kapiCal(yeni, "ayşe", false)
+	if g.karar(yeni.istek, true, "deneme") == "" || yeni.istek == nil || yeni.ad != "" {
+		t.Fatal("kaydedilemeyen kişi içeri alındı ya da isteği düştü")
 	}
 }
 
@@ -450,7 +445,12 @@ func TestTurnAktarimdanAktarima(t *testing.T) {
 
 func aktarimdanAktarima(t *testing.T, ag string) {
 	s, adres := turnAc(t)
-	a, err := turnIstemcisi(t, s, ag, adres).Allocate()
+	istemci := turnIstemcisi(t, s, ag, adres)
+	// STUN: tarayıcı dışarıdan görünen adresini buradan öğrenir.
+	if gorunen, err := istemci.SendBindingRequest(); err != nil || !strings.HasPrefix(gorunen.String(), "127.0.0.1:") {
+		t.Fatal(gorunen, err)
+	}
+	a, err := istemci.Allocate()
 	if err != nil {
 		t.Fatal(err)
 	}

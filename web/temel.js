@@ -1,75 +1,77 @@
 // Diszort — tarayıcı tarafı.
-// Discord'umsu: önce grup seçilir, sonra solda yazılı/sesli kanallar, ortada sohbet, sağda üyeler. Açık sayfa
-// tek bir gruba aittir; başka gruba geçince sayfa yenilenir, öncekinden bir şey kalmaz.
-// Yazılı mesajlar yalnızca sunucuda saklanır (bir hafta), tarayıcıya yazılmaz; sesli kanallarda ses ve ekran paylaşımı
-// (ekranlı ya da ekransız, yalnızca ses) P2P akar (mesh WebRTC, doğrudan bağlanamayanlar TURN
-// üzerinden). Dosyalar da P2P'dir: sunucuya yüklenmez, paylaşanın tarayıcısından doğrudan alınır.
 //
-// Sunucuyla bağlantı koparsa (ağ değişti, sunucu güncellendi) ses bağlantıları KAPATILMAZ: ses
-// sunucudan geçmediği için konuşma sürer; geri bağlanınca kanala "devam" denir ve yalnızca bozulan
-// eş bağlantıları yeniden kurulur. Her eş bağlantısının bir "oturum" kimliği vardır (teklif eden
-// üretir); eski bağlantıya ait yanıt/adaylar bununla ayıklanır.
+// Önce grup seçilir; sonra solda yazılı/sesli kanallar, ortada sohbet, sağda üyeler. Açık sayfa tek bir gruba
+// aittir: başka gruba geçince sayfa yenilenir. Yazılı mesajlar yalnızca sunucuda durur (bir hafta); ses, ekran
+// ve dosyalar kişiler arasında P2P akar (WebRTC; doğrudan bağlanamayanlar TURN üzerinden).
+//
+// Betikler index.html'deki sırayla yüklenir ve üst düzey adlarını paylaşır. Sunucudan gelen iletilerin hangi
+// işleve gittiği ve açılış ana.js'tedir.
 'use strict';
 
 // ---------------------------------------------------------------- yardımcılar
 
 const $ = (id) => document.getElementById(id);
-function el(etiket, sinif, metin) {
+// el('div', 'sınıf', 'yazı', öğe…): boş (null, false) içerik atlanır.
+function el(etiket, sinif, ...icerik) {
 	const e = document.createElement(etiket);
 	if (sinif) e.className = sinif;
-	if (metin != null) e.textContent = metin;
+	e.append(...icerik.filter((x) => x != null && x !== false));
 	return e;
 }
-function depoOku(ad, varsayilan = '') {
-	try {
-		const d = localStorage.getItem(ad);
-		return d === null ? varsayilan : d;
-	} catch {
-		return varsayilan;
-	}
+// icerik yazı ya da simgedir; baslik ipucu, simgeli düğmede okunan ad da.
+function dugme(sinif, icerik, tikla, baslik) {
+	const d = el('button', sinif, icerik);
+	d.type = 'button';
+	d.onclick = tikla;
+	if (baslik) d.title = baslik;
+	if (baslik && icerik instanceof Element) d.setAttribute('aria-label', baslik);
+	return d;
 }
-function depoYaz(ad, deger) {
-	dene(() => (deger == null ? localStorage.removeItem(ad) : localStorage.setItem(ad, String(deger))));
+function secenek(deger, metin) {
+	const o = el('option', '', metin);
+	o.value = deger;
+	return o;
 }
-// Sekmenin deposu (sayfa yenilenince kalır, sekme kapanınca gider): JSON; okununca silinir.
-function oturumAl(ad) {
-	try {
-		const v = JSON.parse(sessionStorage.getItem(ad) || 'null');
-		sessionStorage.removeItem(ad);
-		return v;
-	} catch {
-		return null;
-	}
-}
-function oturumYaz(ad, deger) {
-	dene(() => (deger == null ? sessionStorage.removeItem(ad) : sessionStorage.setItem(ad, JSON.stringify(deger))));
-}
-const medyaSorgu = (q) => typeof window.matchMedia === 'function' && window.matchMedia(q).matches;
-const dokunmatik = () => medyaSorgu('(pointer: coarse)');
-const rastgeleBayt = (n) => crypto.getRandomValues(new Uint8Array(n));
-function rastgeleKimlik(n = 12) {
-	const harf = 'abcdefghijklmnopqrstuvwxyz0123456789';
-	let s = '';
-	for (const b of rastgeleBayt(n)) s += harf[b % harf.length];
-	return s;
-}
-const rastgeleHex = (n = 24) => [...rastgeleBayt(Math.ceil(n / 2))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, n);
-// Hata verirse yok say (kapanmış bir şeyi kapatmak, her tarayıcıda olmayan bir özellik gibi zararsız
-// durumlar için).
+// Hata verirse yok say: kapanmış bir şeyi kapatmak, tarayıcıda olmayan bir özellik gibi zararsız durumlar için.
 function dene(is) {
 	try {
 		return is();
 	} catch {}
 }
-// Düğme (type=button: bir formun içindeyse formu göndermesin).
-function dugme(sinif, metin, tikla, baslik) {
-	const d = el('button', sinif, metin);
-	d.type = 'button';
-	if (baslik) d.title = baslik;
-	if (tikla) d.onclick = tikla;
-	return d;
+const hataYazi = (h) => String(h?.message || h || '');
+const rastgele = (hane = 24) => [...crypto.getRandomValues(new Uint8Array(hane / 2))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const bekle = (ms) => new Promise((tamam) => setTimeout(tamam, ms));
+const medyaSorgu = (q) => matchMedia(q).matches;
+const dokunmatik = () => medyaSorgu('(pointer: coarse)');
+const ANDROID = /Android/.test(navigator.userAgent);
+const FIREFOX = /Firefox\//.test(navigator.userAgent);
+const akisiDurdur = (akis) => akis?.getTracks().forEach((iz) => iz.stop());
+
+// Tarayıcının deposu kapalı olabilir: okuma boş döner, yazma yok sayılır.
+const depoOku = (ad, varsayilan = '') => dene(() => localStorage.getItem(ad)) ?? varsayilan;
+const depoYaz = (ad, deger) => dene(() => (deger == null ? localStorage.removeItem(ad) : localStorage.setItem(ad, deger)));
+// Sekmenin deposu: sayfa yenilenince kalır, sekme kapanınca gider. Okunan silinir.
+const oturumYaz = (ad, deger) => dene(() => (deger == null ? sessionStorage.removeItem(ad) : sessionStorage.setItem(ad, JSON.stringify(deger))));
+function oturumAl(ad) {
+	const deger = dene(() => JSON.parse(sessionStorage.getItem(ad)));
+	oturumYaz(ad, null);
+	return deger;
 }
-const hataYazi = (h) => String((h && h.message) || h || '');
+
+const sayiYaz = (n) => n.toLocaleString('tr-TR');
+const yuzdeYaz = (oran, hane = 0) => '%' + (oran * 100).toLocaleString('tr-TR', { maximumFractionDigits: hane });
+function boyutYaz(n) {
+	const birim = n < 1024 ? 0 : n < 1024 ** 2 ? 1 : n < 1024 ** 3 ? 2 : 3;
+	return (n / 1024 ** birim).toLocaleString('tr-TR', { maximumFractionDigits: birim > 1 ? 1 : 0 }) + ' ' + ['B', 'KB', 'MB', 'GB'][birim];
+}
+// "4:05", "1:02:03"
+function sureYaz(sn) {
+	sn = Math.max(0, Math.round(sn));
+	const iki = (x) => String(x).padStart(2, '0');
+	const saat = Math.floor(sn / 3600);
+	const dk = Math.floor(sn / 60) % 60;
+	return saat ? `${saat}:${iki(dk)}:${iki(sn % 60)}` : `${dk}:${iki(sn % 60)}`;
+}
 
 // ---------------------------------------------------------------- simgeler (satır içi SVG)
 
@@ -120,44 +122,31 @@ const SIMGELER = {
 	geri: '<path d="M20 12H5M11 5.5 4.5 12l6.5 6.5"/>',
 	olcum: '<path d="M4 4v16h16"/><path d="m7.5 14 3.5-4.5 3 3 5-6.5"/>',
 };
-const SVG_NS = 'http://www.w3.org/2000/svg';
-function ikon(ad, sinif) {
-	const svg = document.createElementNS(SVG_NS, 'svg');
-	svg.setAttribute('viewBox', '0 0 24 24');
-	svg.setAttribute('aria-hidden', 'true');
-	svg.setAttribute('focusable', 'false');
-	svg.setAttribute('class', 'ikon' + (sinif ? ' ' + sinif : ''));
-	svg.innerHTML = SIMGELER[ad] || '';
+function ikon(ad) {
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', 'aria-hidden': 'true', class: 'ikon' })) svg.setAttribute(k, v);
+	svg.innerHTML = SIMGELER[ad];
 	return svg;
 }
 function ikonKoy(e, ad) {
-	if (!e || e.dataset.ikonAdi === ad) return;
+	if (e.dataset.ikonAdi === ad) return;
 	e.dataset.ikonAdi = ad;
 	e.replaceChildren(ikon(ad));
 }
-function simgeleriCiz(kok) {
-	for (const e of kok.querySelectorAll('[data-ikon]')) ikonKoy(e, e.dataset.ikon);
-}
 
-// ---------------------------------------------------------------- bildirim
+// ---------------------------------------------------------------- bildirim ve pencereler
 
 let tostZaman = null;
-// hata=true: bildirim kırmızı gösterilir (kullanıcı hatayı normal bilgiden ayırsın).
 function durum(metin, hata = false) {
 	const e = $('durum');
 	clearTimeout(tostZaman);
-	e.textContent = metin || '';
-	e.classList.toggle('hata', !!hata);
+	e.textContent = metin;
+	e.classList.toggle('hata', hata);
 	e.classList.toggle('gorunur', !!metin);
 	if (metin) tostZaman = setTimeout(() => e.classList.remove('gorunur'), hata ? 6000 : 3500);
 }
-function girisDurum(metin, hata = false, bekliyor = false) {
-	const e = $('giris-durum');
-	e.textContent = metin || '';
-	e.classList.toggle('hata', !!hata);
-	e.classList.toggle('bekliyor', !!bekliyor && !!metin);
-}
-// 'gruplar' (grup listesi; grubun içindeyken uygulamanın üstünde açılır), 'giris' (ad), 'uygulama'.
+
+// 'gruplar' (grup listesi; grubun içindeyken uygulamanın üstünde açılır), 'giris' (ad) ya da 'uygulama'.
 let acikEkran = '';
 function ekran(hangi) {
 	acikEkran = hangi;
@@ -168,101 +157,66 @@ function ekran(hangi) {
 	$('uygulama').hidden = !oturumVardi || hangi === 'giris';
 }
 
-// ---------------------------------------------------------------- kalıcı ses ayarları
+// Pencereler (ayarlar, grup, debug, onay, büyüteç…): açılınca odak içine girer, kapanınca eski yerine döner.
+// ✕ (data-kapat), karartılmış arka plan ve Escape kapatır.
+const acikPencereler = []; // [{ id, onceki, kapaninca }], en üstteki sonda
+function pencereAc(id, kapaninca) {
+	if (!$(id).hidden) return;
+	cekmeceleriKapat();
+	acikPencereler.push({ id, onceki: document.activeElement, kapaninca });
+	$(id).hidden = false;
+	$(id).querySelector('[data-kapat]')?.focus({ preventScroll: true });
+}
+// id verilmezse en üstteki. Kapanan bir pencere var mı?
+function pencereKapat(id = acikPencereler.at(-1)?.id) {
+	const i = acikPencereler.findIndex((p) => p.id === id);
+	if (i < 0) return false;
+	const [{ onceki, kapaninca }] = acikPencereler.splice(i, 1);
+	$(id).hidden = true;
+	kapaninca?.();
+	onceki?.focus({ preventScroll: true });
+	return true;
+}
+document.addEventListener('click', (e) => {
+	const pencere = e.target.closest('.pencere');
+	if (pencere && (e.target === pencere || e.target.closest('[data-kapat]'))) pencereKapat(pencere.id);
+});
 
-// Paylaşılan sesin bit hızı seçenekleri (kbps, stereo Opus). Tarayıcılar sesi sıkıştırmadan
-// gönderemez (Firefox'ta Opus'tan başka müzik kodeği yok); kodlayıcıya giden ses her tarayıcıda 16
-// bit. En yükseği 320: Spotify'ın en yüksek kayıplı kalitesi ("Çok yüksek", Ogg Vorbis 320 kbps); Opus
-// aynı hızda Vorbis'ten verimli. (Opus 510'a kadar çıkabilir; kayıpsız göndermenin yolu yok.)
-const YAYIN_SES_SECENEKLERI = [320, 256, 192, 128, 96];
-// Kayıplara karşı yedek (RED): her paket bir önceki çerçevenin kopyasını da taşır (libwebrtc yalnızca
-// bir önceki: kRedNumberOfRedundantEncodings = 1; sayfa değiştiremez). Paket 1200 baytı geçemez:
-// gerçek müzikte 192'de sığıyor (%10 rastgele kayıpta uydurulan ses %3,1 → %0,4), 256'da çoğu zaman
-// sığmıyor (%3,6 → %1,5), 320'de (çerçeve ~800 bayt) hiç. Kayıplar art arda gelince (ortalama 3 paket) kazancı az:
-// konuşmada %27-54, müzikte %5-27 (test/kayip.js). Firefox RED'i hiç bilmiyor (ne gönderir ne alır).
-const RED_SIGAN_HIZ = 192;
+// Onay (ya da girdi: true ise kanal adı) sorar; boş ad kabul edilmez.
+function sor({ baslik, metin, girdi = false, tamam, tehlike = false, onay }) {
+	$('pencere-baslik').textContent = baslik;
+	$('pencere-metin').textContent = metin;
+	$('pencere-girdi').hidden = !girdi;
+	$('pencere-girdi').value = '';
+	$('pencere-tamam').textContent = tamam;
+	$('pencere-tamam').classList.toggle('tehlike', tehlike);
+	$('pencere-form').onsubmit = (e) => {
+		e.preventDefault();
+		const yazilan = $('pencere-girdi').value.trim();
+		if (girdi && !yazilan) return $('pencere-girdi').focus();
+		pencereKapat('pencere');
+		onay(yazilan);
+	};
+	pencereAc('pencere');
+	$(girdi ? 'pencere-girdi' : 'pencere-tamam').focus();
+}
 
-const AYAR_VARSAYILAN = {
+// ---------------------------------------------------------------- ayarlar
+
+const ayar = {
 	mikId: '', // seçili mikrofon ('' = sistemin varsayılanı)
-	cikisId: '', // seçili hoparlör ('' = varsayılan)
-	// Yankı engelleme: varsayılan kapalı, çıkış aygıtından bağımsız (hoparlörle konuşan açar).
-	yankiEngel: false,
-	mikSeviye: 100, // gönderilen mikrofon seviyesi (%; mikrofonun yolunda, RNNoise'dan sonra)
-	// Konuşma eşiği (%, 0 = kapalı): mikrofonun seviyesi bunun altındayken ses gönderilmez. Ayarlardaki
-	// seviye çubuğuyla aynı ölçek: dBFS = -60 + % / 2 (varsayılan %10 = -55 dBFS).
-	esik: 10,
-	kalite: 96, // mikrofonun Opus bit hızı tavanı (kbps)
-	yayinSes: 192, // paylaşılan sesin bit hızı (kbps): YAYIN_SES_SECENEKLERI'nden biri
-	mikRed: true, // mikrofonda kayıplara karşı yedek (RED; tarayıcı ve karşısı biliyorsa)
-	yayinRed: true, // paylaşılan seste kayıplara karşı yedek (yalnızca RED_SIGAN_HIZ ve altında)
+	cikisId: '', // seçili hoparlör
+	yankiEngel: false, // yankı engelleme (hoparlörle konuşan açar)
+	mikSeviye: 100, // gönderilen mikrofon seviyesi (%, 0-200)
+	esik: 10, // konuşma eşiği (%, 0 = kapalı): altında ses gönderilmez; dBFS = -60 + % / 2
+	kalite: 96, // mikrofonun bit hızı tavanı (kbps)
+	yayinSes: 192, // paylaşılan sesin bit hızı (kbps, stereo)
+	mikRed: true, // mikrofonda kayıplara karşı yedek (RED)
+	yayinRed: true, // paylaşılan seste (yalnızca RED_SIGAN_HIZ'a kadar)
 	sesler: true, // giriş/çıkış sesleri
-	mikKapali: false, // kendini susturdun (kanala girerken de geçerli; susturulmuşken mikrofon kapalıdır)
+	mikKapali: false, // kendini susturdun (kanala girerken de geçerli)
 	sagir: false, // gelen sesleri kapattın
-	// Ekran paylaşımı ses vermeyen tarayıcıda (Firefox, Safari) paylaşılan sesin alındığı aygıt
-	// ('' = henüz seçilmedi).
-	yayinAygitId: '',
+	yayinAygitId: '', // ekran paylaşımı ses vermeyen tarayıcıda paylaşılan sesin aygıtı ('' = seçilmedi)
+	...dene(() => JSON.parse(depoOku('ses-ayarlari'))),
 };
-const ayar = { ...AYAR_VARSAYILAN };
-try {
-	const kayitli = JSON.parse(depoOku('ses-ayarlari', '{}'));
-	for (const k of Object.keys(AYAR_VARSAYILAN)) {
-		if (kayitli && typeof kayitli[k] === typeof AYAR_VARSAYILAN[k]) ayar[k] = kayitli[k];
-	}
-} catch {}
-ayar.mikSeviye = Math.min(200, Math.max(0, Math.round(ayar.mikSeviye / 5) * 5));
-if (![48, 96, 128].includes(ayar.kalite)) ayar.kalite = AYAR_VARSAYILAN.kalite;
-if (!YAYIN_SES_SECENEKLERI.includes(ayar.yayinSes)) ayar.yayinSes = AYAR_VARSAYILAN.yayinSes;
-ayar.esik = Number.isFinite(ayar.esik) ? Math.min(100, Math.max(0, Math.round(ayar.esik))) : AYAR_VARSAYILAN.esik;
 const ayarKaydet = () => depoYaz('ses-ayarlari', JSON.stringify(ayar));
-
-// ---------------------------------------------------------------- durum
-
-// Aynı sekme yeniden bağlanınca sunucu eski bağlantıyı tanısın.
-const SEKME = dene(() => sessionStorage.getItem('sekme')) || rastgeleKimlik(16);
-dene(() => sessionStorage.setItem('sekme', SEKME));
-
-let ws = null; // geçerli WebSocket (eskilerinin işleyicileri kendini yok sayar)
-let bagliyim = false; // sunucuya girildi ('hazir') ve bağlantı açık
-let oturumVardi = false; // bu sayfada girildi: koparsa uygulama ekranında kalıp kendiliğinden döner
-let durduruldu = false; // kalıcı durum (atıldın, başka sekme, red): kendiliğinden bağlanma
-let bekleyenIstek = false; // kapıyı çaldık, karar bekleniyor
-let yenidenZamanlayici = null;
-let yenidenDene = 0;
-let frenDenemesi = 0;
-let grup = { id: '', ad: '' }; // girilen (ya da girilmek istenen) grup
-let girisAdi = ''; // girişte gönderilen ad (anahtarla girerken boş: ad anahtardan gelir)
-let benimAdim = '';
-let anahtar = ''; // bu grubun anahtarı
-let sunucu = { max: 10 };
-let beyazListeAdlari = [];
-let maxKullanici = 10;
-let kanallar = [];
-let kimlerListesi = [];
-let aktifKanal = '';
-let ice = { iceServers: [] };
-let iceZamani = 0;
-
-let mesajVerisi = []; // aktif kanalın mesajları (eskiden yeniye)
-let gecmisBitti = true;
-let gecmisIstegi = { kanal: '', zaman: 0 }; // yanıtı beklenen geçmiş isteği (aynı kanala üst üste istenmesin)
-let gidenYazilar = []; // gönderilen, sunucudan yankısı gelmeyen mesajlar: { kanal, metin, sinir, kopuk }
-const okunmamis = new Map(); // kanal id -> okunmamış mesaj sayısı
-const yaziyorlar = new Map(); // ad -> son "yazıyor" zamanı
-const istekler = new Map(); // giriş isteği id -> kartı
-
-// Ses
-let sesKanal = ''; // içinde olduğum sesli kanal
-let sesGirisZamani = 0; // ona girdiğim an
-let sesHedef = ''; // girmeye çalıştığım kanal ('ses-girdi' bekleniyor)
-let sesVazgecilen = ''; // yanıtı beklenirken vazgeçilen giriş: 'ses-girdi' geç gelse de girilmez
-let sesGiriliyor = false;
-let mikrofon = null; // getUserMedia akışı
-let mikIslem = null; // mikrofonun yolu: RNNoise ({ dugum, ... }) ya da, RNNoise yokken, kazanç ({ kazanc, ... })
-let gidenIz = null; // eşlere gönderilen iz: yolun çıkışı ya da ham mikrofon
-let mikHatasi = ''; // mikrofon alınamadıysa nedeni (yalnızca dinleme)
-let mikBirakildi = false; // susturulduğu için mikrofon bırakıldı; açınca yeniden alınır
-let mikAliniyor = null; // susturma kalkınca mikrofon yeniden alınıyor (söz)
-let kendiOlcer = null;
-const esler = new Map(); // ad -> eş (bağlantı + arayüz)
-const sesDurumlari = new Map(); // ad -> { sessiz, sagir, askida } (sunucudan)
-const konusanlar = new Set(); // şu an konuşanlar (benim kanalımda, ben dahil)

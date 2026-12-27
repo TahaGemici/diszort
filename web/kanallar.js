@@ -1,227 +1,159 @@
-// Kanal ve üye listeleri, giriş istekleri, onay penceresi.
+// Kanal ve üye listeleri, giriş istekleri.
 'use strict';
 
-// ---------------------------------------------------------------- avatar / renk
+let kanallar = [];
+let aktifKanal = ''; // açık yazılı kanal
+const okunmamis = new Map(); // kanal id -> okunmamış mesaj sayısı
 
+const kanalBilgi = (id) => kanallar.find((k) => k.id === id);
+const kanalAdi = (id) => kanalBilgi(id)?.ad || id;
+const turdeki = (tur) => kanallar.filter((k) => k.tur === tur);
+
+// Adın rengi (0-360 arası bir tür; kırmızımsılar hata rengiyle karışmasın diye baştan 25'i atlanır).
 function renkBul(ad) {
 	let h = 0;
-	for (const ch of String(ad)) h = (h * 31 + ch.codePointAt(0)) % 360;
+	for (const ch of ad) h = (h * 31 + ch.codePointAt(0)) % 360;
 	return Math.round(25 + h * 0.85);
 }
-const basHarf = (ad) => [...String(ad).trim()][0]?.toLocaleUpperCase('tr') || '?';
-function avatarYap(ad, sinif = 'avatar') {
-	const e = el('span', sinif, basHarf(ad));
+const basHarf = (ad) => [...ad.trim()][0]?.toLocaleUpperCase('tr') || '?';
+function avatarYap(ad, sinif = '') {
+	const e = el('span', 'avatar ' + sinif, basHarf(ad));
 	e.style.setProperty('--renk', renkBul(ad));
 	return e;
 }
 
-// ---------------------------------------------------------------- kanal listesi / üyeler
+// ---------------------------------------------------------------- kanallar
 
-const kanalBilgi = (id) => kanallar.find((k) => k.id === id) || null;
-const kanalAdi = (id) => kanalBilgi(id)?.ad || id;
-
-function kanallarGeldi(liste) {
-	kanallar = liste;
-	// Silinen kanalın okunmamışları sekme başlığındaki sayıda kalmasın.
-	for (const id of [...okunmamis.keys()]) if (!kanalBilgi(id)) okunmamis.delete(id);
+function kanallarGeldi(m) {
+	kanallar = m.kanallar;
+	for (const id of okunmamis.keys()) if (!kanalBilgi(id)) okunmamis.delete(id);
 	const onceki = new Map(sesDurumlari);
 	sesDurumlari.clear();
-	for (const k of kanallar) {
-		if (k.tur !== 'ses') continue;
-		for (const p of k.kisiler || []) {
-			sesDurumlari.set(p.ad, { sessiz: !!p.sessiz, sagir: !!p.sagir, askida: !!p.askida, kanal: k.id, yayin: p.yayin || null });
-		}
-	}
+	for (const k of turdeki('ses')) for (const p of k.kisiler) sesDurumlari.set(p.ad, { ...p, kanal: k.id });
+	// Listede olmayan ama bağlantısı duran kişinin dönmesi bekleniyor (sunucu yeniden başladı): paylaşımı bitmiş sayılmaz.
+	for (const ad of esler.keys()) if (!sesDurumlari.has(ad) && onceki.has(ad)) sesDurumlari.set(ad, onceki.get(ad));
 	yayinDurumlariDegisti(onceki);
-	// Baktığım kanal silindiyse ilk yazılı kanala geç; sesli kanalım silindiyse çık.
+	// Baktığım kanal silindiyse ilk yazılı kanala geçilir; sesli kanalım silindiyse çıkılır.
 	if (aktifKanal && !kanalBilgi(aktifKanal)) {
 		aktifKanal = '';
 		mesajVerisi = [];
 		$('mesajlar').replaceChildren();
-		const ilk = ilkKanal();
-		if (ilk) kanalSec(ilk, false);
-		else $('kanal-ad').textContent = '—';
+		$('kanal-ad').textContent = '—';
+		kanalSec(ilkKanal(), false);
 	}
-	if (sesKanal && !kanalBilgi(sesKanal)) sesKapat(false);
-	for (const es of esler.values()) esDurumIkonlariCiz(es);
+	if (sesKanal && !kanalBilgi(sesKanal)) {
+		durum('Kanal silindi; sesli kanaldan çıkarıldın.', true);
+		sesKapat(false);
+	}
+	esler.forEach(esKutusuCiz);
 	kanalListesiCiz();
 	sesKartiOzetCiz();
 	yayinlarCiz();
 }
 
+// Adresteki, son bakılan ya da ilk yazılı kanal.
 function ilkKanal() {
-	for (const a of [adresOku().kanal, depoOku('kanal-' + grup.id)]) {
-		const k = kanalBilgi(a);
-		if (k && k.tur === 'yazi') return a;
-	}
-	return (kanallar.find((k) => k.tur === 'yazi') || {}).id || '';
-}
-
-function cevrimiciSayaci() {
-	$('cevrimici-sayac').textContent = String(kimlerListesi.length);
-	$('uye-sayi').textContent = String(kimlerListesi.length);
-}
-
-function kanalSatiri(kanal, parcalar, { aktif, okunmamisVar }, tikla) {
-	const satir = el('div', 'kanal-satir');
-	const d = dugme('kanal' + (aktif ? ' aktif' : '') + (okunmamisVar ? ' okunmamis' : ''), null, tikla);
-	d.append(...parcalar);
-	if (aktif) d.setAttribute('aria-current', 'true');
-	const sil = dugme(
-		'kanal-sil',
-		null,
-		(e) => {
-			e.stopPropagation();
-			kanalSilIste(kanal);
-		},
-		'Kanalı sil',
-	);
-	sil.setAttribute('aria-label', `${kanal.ad} kanalını sil`);
-	sil.append(ikon('x'));
-	satir.append(d, sil);
-	return satir;
-}
-
-function isaret(ad) {
-	const s = el('span', 'kanal-isaret');
-	s.append(ikon(ad));
-	return s;
+	const yazili = turdeki('yazi').map((k) => k.id);
+	return [adresOku().kanal, depoOku('kanal-' + grup.id)].find((id) => yazili.includes(id)) || yazili[0];
 }
 
 function kanalListesiCiz() {
-	const y = $('yazi-kanallari');
-	const s = $('ses-kanallari');
-	y.replaceChildren();
-	s.replaceChildren();
-	for (const k of kanallar.filter((x) => x.tur === 'yazi')) {
-		const n = okunmamis.get(k.id) || 0;
-		const parcalar = [isaret('kare'), el('span', 'kanal-adi', k.ad)];
-		if (n) parcalar.push(el('span', 'rozet', n > 99 ? '99+' : String(n)));
-		y.append(kanalSatiri(k, parcalar, { aktif: k.id === aktifKanal, okunmamisVar: n > 0 }, () => kanalSec(k.id)));
-	}
-	for (const k of kanallar.filter((x) => x.tur === 'ses')) {
-		const kisi = k.kisiler || [];
-		const parcalar = [isaret('hoparlor'), el('span', 'kanal-adi', k.ad)];
-		if (kisi.length) parcalar.push(el('span', 'rozet-yazi', `${kisi.length}/${sunucu.max}`));
-		s.append(kanalSatiri(k, parcalar, { aktif: k.id === sesKanal }, () => sesAc(k.id)));
-		if (kisi.length) {
-			const liste = el('div', 'ses-uyeleri');
-			for (const p of kisi) liste.append(sesUyesiSatiri(p, k.id));
-			s.append(liste);
-		}
-	}
-	cevrimiciSayaci();
-	baslikGuncelle();
-}
-
-function durumIkonlari(sessiz, sagir) {
-	const kap = el('span', 'durum-ikon');
-	if (sagir) kap.append(ikon('kulaklik-kapali'));
-	else if (sessiz) kap.append(ikon('mik-kapali'));
-	kap.title = sagir ? 'sağırlaştırılmış' : sessiz ? 'mikrofonu kapalı' : '';
-	return kap;
+	const satir = (k, simge, ek, aktif, tikla) => {
+		const d = dugme('kanal' + (aktif ? ' aktif' : '') + (okunmamis.has(k.id) ? ' okunmamis' : ''), null, tikla);
+		d.append(ikon(simge), el('span', 'kesik', k.ad), ...ek);
+		if (aktif) d.setAttribute('aria-current', 'true');
+		return el('div', 'kanal-satir', d, dugme('ikon-dugme kucuk tehlike kanal-sil', ikon('x'), () => kanalSilIste(k), `${k.ad} kanalını sil`));
+	};
+	$('yazi-kanallari').replaceChildren(
+		...turdeki('yazi').map((k) => {
+			const n = okunmamis.get(k.id);
+			return satir(k, 'kare', n ? [el('span', 'etiket rozet', n > 99 ? '99+' : n)] : [], k.id === aktifKanal, () => kanalSec(k.id));
+		}),
+	);
+	$('ses-kanallari').replaceChildren(
+		...turdeki('ses').flatMap((k) => {
+			const n = k.kisiler.length;
+			const s = satir(k, 'hoparlor', n ? [el('span', 'etiket', `${n}/${sunucu.max}`)] : [], k.id === sesKanal, () => sesAc(k.id));
+			return [s, ...k.kisiler.map((p) => sesUyesiSatiri(p, k.id))];
+		}),
+	);
+	const toplam = [...okunmamis.values()].reduce((t, n) => t + n, 0);
+	document.title = (toplam ? `(${toplam}) ` : '') + `${grup.ad} · Diszort`;
 }
 
 function sesUyesiSatiri(p, kanal) {
 	const ben = p.ad === benimAdim;
-	const satir = el('div', 'ses-uyesi' + (ben ? ' ben' : '') + (p.askida ? ' askida' : '') + (kanal === sesKanal && konusanlar.has(p.ad) ? ' konusuyor' : ''));
+	const siniflar = { ben, askida: p.askida, konusuyor: kanal === sesKanal && konusanlar.has(p.ad) };
+	const satir = el('div', ['ses-uyesi', ...Object.keys(siniflar).filter((s) => siniflar[s])].join(' '), avatarYap(p.ad, 'mini'), el('span', 'ad kesik', p.ad + (ben ? ' (sen)' : '')), yayinRozeti(p), durumIkonlari(p));
 	satir.dataset.ad = p.ad;
-	satir.append(avatarYap(p.ad, 'avatar mini-avatar'), el('span', 'ad', p.ad + (ben ? ' (sen)' : '')));
 	if (p.askida) satir.title = 'Bağlantısı koptu; geri dönmesi bekleniyor';
-	const rozet = yayinRozeti(p);
-	if (rozet) satir.append(rozet);
-	if (p.sessiz || p.sagir) satir.append(durumIkonlari(p.sessiz, p.sagir));
 	return satir;
 }
-
-// Üye panelinde önce çevrimiçiler, sonra beyaz listede olup şu an bağlı olmayanlar.
-// Çevrimdışı satırlar soluk ve "çevrimdışı" yazılı; atma düğmesi onlarda da var (anahtarı iptal eder).
-function uyeSatiri(ad, k, cevrimdisi) {
-	const ben = ad === benimAdim;
-	const d = el('div', 'uye' + (cevrimdisi ? ' cevrimdisi' : '') + (ben ? ' ben' : ''));
-	const av = avatarYap(ad, 'avatar kucuk-avatar');
-	av.append(el('span', 'durum-nokta' + (cevrimdisi ? ' kapali' : '')));
-	const bilgi = el('span', 'uye-bilgi');
-	bilgi.append(el('span', 'ad', ad + (ben ? ' (sen)' : '')));
-	const alt = el('small');
-	if (cevrimdisi) alt.textContent = 'çevrimdışı';
-	else if (k && k.ses) {
-		alt.append(ikon('hoparlor'), document.createTextNode(kanalAdi(k.ses)));
-	} else alt.textContent = 'çevrimiçi';
-	bilgi.append(alt);
-	d.append(av, bilgi);
-	if (!ben) {
-		const at = dugme('uye-at', null, () => kisiAtIste(ad), cevrimdisi ? 'Beyaz listeden çıkar (anahtarı iptal edilir)' : 'Gruptan at (anahtarı iptal edilir)');
-		at.setAttribute('aria-label', ad + ' kişisini gruptan at');
-		at.append(ikon('x'));
-		d.append(at);
-	}
-	return d;
+function durumIkonlari({ sessiz, sagir }) {
+	if (!sessiz && !sagir) return null;
+	const e = el('span', 'durum-ikon', ikon(sagir ? 'kulaklik-kapali' : 'mik-kapali'));
+	e.title = sagir ? 'sağırlaştırılmış' : 'mikrofonu kapalı';
+	return e;
 }
 
+function kanalEkleIste(tur) {
+	const sesli = tur === 'ses';
+	sor({
+		baslik: sesli ? 'Sesli kanal ekle' : 'Yazılı kanal ekle',
+		metin: `Kanala bir ad ver (örn. ${sesli ? 'Oyun Odası' : 'duyurular'}).`,
+		girdi: true,
+		tamam: 'Ekle',
+		onay: (ad) => istekGonder({ type: 'kanal-ekle', tur, ad }),
+	});
+}
+function kanalSilIste(k) {
+	sor({
+		baslik: 'Kanalı sil',
+		metin: `"${k.ad}" kanalı silinecek` + (k.tur === 'yazi' ? ' ve içindeki mesajlar ile dosyalar da silinecek.' : k.kisiler.length ? '; içindeki kişiler kanaldan çıkarılacak.' : '.'),
+		tamam: 'Sil',
+		tehlike: true,
+		onay: () => istekGonder({ type: 'kanal-sil', kanal: k.id }),
+	});
+}
+$('yazi-ekle').addEventListener('click', () => kanalEkleIste('yazi'));
+$('ses-ekle').addEventListener('click', () => kanalEkleIste('ses'));
+
+// ---------------------------------------------------------------- üyeler
+
+function kimlerGeldi(m) {
+	Object.assign(sunucu, m);
+	uyeleriCiz();
+}
+
+// Önce çevrimiçiler, sonra beyaz listede olup bağlı olmayanlar. Atılanın anahtarı iptal olur.
 function uyeleriCiz() {
-	const kap = $('uye-listesi');
-	kap.replaceChildren();
-	for (const k of kimlerListesi) kap.append(uyeSatiri(k.ad, k, false));
-	const cevrimici = new Set(kimlerListesi.map((k) => k.ad));
-	const disarida = beyazListeAdlari.filter((ad) => ad && !cevrimici.has(ad)).sort((a, b) => a.localeCompare(b, 'tr'));
-	if (disarida.length) {
-		const b = el('div', 'bolum-baslik uye-bolum');
-		b.append(el('span', null, `Çevrimdışı — ${disarida.length}`));
-		kap.append(b);
-		for (const ad of disarida) kap.append(uyeSatiri(ad, null, true));
-	}
-	$('beyaz-liste').textContent = `Beyaz liste ${beyazListeAdlari.length}/${maxKullanici}`;
-	$('limit-az').disabled = !bagliyim || maxKullanici <= 2;
-	$('limit-cok').disabled = !bagliyim || maxKullanici >= 50;
-	cevrimiciSayaci();
-}
-
-function baslikGuncelle() {
-	let toplam = 0;
-	for (const n of okunmamis.values()) toplam += n;
-	document.title = (toplam ? `(${toplam}) ` : '') + `${grup.ad} · Diszort`;
-}
-
-// ---------------------------------------------------------------- giriş istekleri (kapıyı çalanlar)
-
-function istekEkle(id, ad, kayitli) {
-	if (istekler.has(id)) return;
-	const kart = el('div', 'istek');
-	const ust = el('div', 'istek-ust');
-	const yazi = el('div');
-	yazi.append(el('b', null, ad), document.createTextNode(' girmek istiyor.'));
-	ust.append(avatarYap(ad, 'avatar kucuk-avatar'), yazi);
-	kart.append(ust);
-	if (kayitli) {
-		// Ad zaten beyaz listede: yeni cihaz da olabilir, adı taklit eden biri de. Kabul edilirse
-		// o kişinin eski cihazındaki anahtar iptal olur.
-		const u = el('div', 'istek-uyari');
-		u.append(ikon('uyari'), el('span', null, 'Bu ad beyaz listede kayıtlı. Kabul edersen eski cihazının anahtarı iptal olur; gerçekten o mu, emin ol.'));
-		kart.append(u);
-	}
-	const dugmeler = el('div', 'istek-dugmeler');
-	const karar = (kabul) => () => {
-		gonder({ type: 'giris-karari', id, kabul });
-		istekSil(id);
+	const { kimler, beyazListeAdlari, maxKullanici } = sunucu;
+	const disarida = beyazListeAdlari.filter((ad) => !kimler.includes(ad)).sort((a, b) => a.localeCompare(b, 'tr'));
+	const seste = (ad) => sesDurumlari.get(ad)?.kanal;
+	const satir = (ad, cevrimici, ...alt) => {
+		const ben = ad === benimAdim;
+		const avatar = avatarYap(ad, 'kucuk');
+		avatar.append(el('span', 'durum-nokta' + (cevrimici ? '' : ' kapali')));
+		return el(
+			'div',
+			'uye' + (cevrimici ? '' : ' cevrimdisi') + (ben ? ' ben' : ''),
+			avatar,
+			el('span', 'bilgi', el('b', null, ad + (ben ? ' (sen)' : '')), el('small', null, ...alt)),
+			!ben && dugme('ikon-dugme kucuk tehlike uye-at', ikon('x'), () => kisiAtIste(ad), `${ad} kişisini ${cevrimici ? 'gruptan at' : 'beyaz listeden çıkar'} (anahtarı iptal edilir)`),
+		);
 	};
-	dugmeler.append(dugme(null, 'Kabul et', karar(true)), dugme('red', 'Reddet', karar(false)));
-	kart.append(dugmeler, el('div', 'istek-sure'));
-	$('istekler').append(kart);
-	istekler.set(id, kart);
-	sesCal('kapi');
+	$('uye-listesi').replaceChildren(
+		...kimler.map((ad) => satir(ad, true, ...(seste(ad) ? [ikon('hoparlor'), kanalAdi(seste(ad))] : ['çevrimiçi']))),
+		...(disarida.length ? [el('div', 'baslik bolum-baslik', `Çevrimdışı — ${disarida.length}`)] : []),
+		...disarida.map((ad) => satir(ad, false, 'çevrimdışı')),
+	);
+	$('cevrimici-sayac').textContent = $('uye-sayi').textContent = kimler.length;
+	$('beyaz-liste').textContent = `Beyaz liste ${beyazListeAdlari.length}/${maxKullanici}`;
+	$('limit-az').disabled = maxKullanici <= 2;
+	$('limit-cok').disabled = maxKullanici >= 50;
 }
-
-function istekSil(id) {
-	istekler.get(id)?.remove();
-	istekler.delete(id);
-}
-function istekleriTemizle() {
-	for (const id of [...istekler.keys()]) istekSil(id);
-}
-
 function kisiAtIste(ad) {
-	pencereAc({
+	sor({
 		baslik: 'Gruptan at',
 		metin: `"${ad}" beyaz listeden çıkarılacak ve anahtarı iptal edilecek. Tekrar girmek için izin istemesi gerekir.`,
 		tamam: 'At',
@@ -229,81 +161,67 @@ function kisiAtIste(ad) {
 		onay: () => istekGonder({ type: 'at', ad }),
 	});
 }
+// Kişi limiti: beyaz listedekiler arttırıp azaltabilir.
+$('limit-az').addEventListener('click', () => istekGonder({ type: 'kisi-limiti', deger: sunucu.maxKullanici - 1 }));
+$('limit-cok').addEventListener('click', () => istekGonder({ type: 'kisi-limiti', deger: sunucu.maxKullanici + 1 }));
 
-// ---------------------------------------------------------------- pencere (kanal ekle / sil / at)
+// ---------------------------------------------------------------- giriş istekleri (kapıyı çalanlar)
 
-let pencereOnay = null;
-let pencereOncekiOdak = null;
-
-// girdi: kanal adı sorulur (boş bırakılamaz), onay onu alır.
-function pencereAc({ baslik, metin, girdi, tamam, tehlike, onay }) {
-	pencereOncekiOdak = document.activeElement;
-	$('pencere-baslik').textContent = baslik;
-	$('pencere-metin').textContent = metin;
-	const g = $('pencere-girdi');
-	g.hidden = !girdi;
-	g.value = '';
-	$('pencere-tamam').textContent = tamam;
-	$('pencere-tamam').classList.toggle('tehlike', !!tehlike);
-	pencereOnay = onay;
-	$('pencere').hidden = false;
-	(girdi ? g : $('pencere-tamam')).focus();
+const istekler = new Map(); // istek id -> kartı
+function istekGeldi({ id, ad, kayitli }) {
+	if (istekler.has(id)) return;
+	const karar = (kabul) => () => {
+		gonder({ type: 'giris-karari', id, kabul });
+		istekSil(id);
+	};
+	const kart = el(
+		'div',
+		'istek',
+		el('div', null, avatarYap(ad, 'kucuk'), el('span', null, el('b', null, ad), ' girmek istiyor.')),
+		kayitli && el('div', 'uyari', ikon('uyari'), el('span', null, 'Bu ad beyaz listede kayıtlı. Kabul edersen eski cihazının anahtarı iptal olur; gerçekten o mu, emin ol.')),
+		el('div', null, dugme('dugme yesil', 'Kabul et', karar(true)), dugme('dugme ikincil', 'Reddet', karar(false))),
+		el('div', 'istek-sure'),
+	);
+	$('istekler').append(kart);
+	istekler.set(id, kart);
+	sesCal('kapi');
+}
+function istekSil(id) {
+	istekler.get(id)?.remove();
+	istekler.delete(id);
+}
+function istekKapandi(m) {
+	istekSil(m.id);
+	if (m.kabul) durum(`${m.ad} içeri alındı.`);
+}
+function istekleriTemizle() {
+	for (const id of istekler.keys()) istekSil(id);
 }
 
-function pencereKapat() {
-	if ($('pencere').hidden) return;
-	$('pencere').hidden = true;
-	pencereOnay = null;
-	if (pencereOncekiOdak && pencereOncekiOdak.focus) pencereOncekiOdak.focus();
-}
+// ---------------------------------------------------------------- çekmeceler (dar ekranda kanal ve üye panoları)
 
-function kanalEkleIste(tur) {
-	const sesli = tur === 'ses';
-	pencereAc({
-		baslik: sesli ? 'Sesli kanal ekle' : 'Yazılı kanal ekle',
-		metin: sesli ? 'Kanala bir ad ver (örn. Oyun Odası).' : 'Kanala bir ad ver (örn. duyurular).',
-		girdi: true,
-		tamam: 'Ekle',
-		onay: (ad) => istekGonder({ type: 'kanal-ekle', tur, ad }),
-	});
+function cekmeceleriKapat() {
+	$('kanal-panosu').classList.remove('acik');
+	$('uye-panosu').classList.remove('acik');
+	$('ortu').hidden = true;
 }
-
-function kanalSilIste(kanal) {
-	const dolu = kanal.tur === 'ses' && (kanal.kisiler || []).length;
-	pencereAc({
-		baslik: 'Kanalı sil',
-		metin:
-			`"${kanal.ad}" kanalı silinecek` +
-			(kanal.tur === 'yazi' ? ' ve içindeki mesajlar ile dosyalar da silinecek.' : dolu ? '; içindeki kişiler kanaldan çıkarılacak.' : '.'),
-		tamam: 'Sil',
-		tehlike: true,
-		onay: () => istekGonder({ type: 'kanal-sil', kanal: kanal.id }),
-	});
+function cekmeceyiAcKapat(id) {
+	const acik = $(id).classList.contains('acik');
+	cekmeceleriKapat();
+	$(id).classList.toggle('acik', !acik);
+	$('ortu').hidden = acik;
 }
+for (const id of ['kenar-kapat', 'uye-kapat', 'ortu']) $(id).addEventListener('click', cekmeceleriKapat);
+$('menu').addEventListener('click', () => cekmeceyiAcKapat('kanal-panosu'));
 
-$('pencere-iptal').addEventListener('click', pencereKapat);
-$('pencere').addEventListener('click', (e) => {
-	if (e.target === $('pencere')) pencereKapat();
+// Geniş ekranda üye panosu gizlenir/gösterilir (kalıcı).
+function uyePanosu(gizli) {
+	$('uygulama').classList.toggle('uyeler-gizli', gizli);
+	$('uye-ac').setAttribute('aria-pressed', !gizli);
+	depoYaz('uyeler-gizli', gizli ? '1' : null);
+}
+uyePanosu(depoOku('uyeler-gizli') === '1');
+$('uye-ac').addEventListener('click', () => {
+	if (medyaSorgu('(max-width: 1100px)')) cekmeceyiAcKapat('uye-panosu');
+	else uyePanosu(!$('uygulama').classList.contains('uyeler-gizli'));
 });
-$('pencere-form').addEventListener('submit', (e) => {
-	e.preventDefault();
-	const girdiVar = !$('pencere-girdi').hidden;
-	const girdi = girdiVar ? $('pencere-girdi').value.trim() : '';
-	if (girdiVar && !girdi) {
-		$('pencere-girdi').focus();
-		return;
-	}
-	const onay = pencereOnay;
-	pencereKapat();
-	if (onay) onay(girdi);
-});
-$('yazi-ekle').addEventListener('click', () => kanalEkleIste('yazi'));
-$('ses-ekle').addEventListener('click', () => kanalEkleIste('ses'));
-
-// Kişi limiti: beyaz listedekiler arttırıp azaltabilir (sunucu değeri veritabanına yazar).
-$('limit-az').addEventListener('click', () => kisiLimitiDegistir(-1));
-$('limit-cok').addEventListener('click', () => kisiLimitiDegistir(1));
-function kisiLimitiDegistir(fark) {
-	const yeni = Math.min(50, Math.max(2, maxKullanici + fark));
-	if (yeni !== maxKullanici) istekGonder({ type: 'kisi-limiti', deger: yeni });
-}

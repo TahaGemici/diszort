@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,8 +52,7 @@ type grup struct {
 	koltuklar   []*koltuk            // sesli kanallardakiler, giriş sırasıyla
 	istekler    []*istek             // kapıda bekleyenler
 
-	girisJetonu float64 // giriş freni (ayarlar.girisAralik)
-	girisZamani time.Time
+	sonGiris time.Time // giriş freni (ayarlar.girisAralik)
 
 	sunulanBekliyor bool // dosya-durum yayını yolda
 }
@@ -111,7 +111,7 @@ func (s *sunucu) klasoreBak() {
 func (s *sunucu) grupAc(klasorAdi string) (err error) {
 	g := &grup{
 		s: s, ad: cmp.Or(sadeMetin(klasorAdi, 40), "grup"), klasor: filepath.Join(s.grupKlasoru, klasorAdi), kisiLimiti: s.a.kisiLimiti,
-		baglantilar: map[*baglanti]bool{}, icerde: map[string]*baglanti{}, girisJetonu: float64(s.a.girisKova), girisZamani: time.Now(),
+		baglantilar: map[*baglanti]bool{}, icerde: map[string]*baglanti{},
 	}
 	if g.db, err = veritabaniAc(filepath.Join(g.klasor, "sohbet.db")); err != nil {
 		return err
@@ -153,7 +153,7 @@ func (s *sunucu) grupAc(klasorAdi string) (err error) {
 	if n, _ := strconv.Atoi(limit); n >= enAzKisiLimiti && n <= enCokKisiLimiti {
 		g.kisiLimiti = n
 	}
-	if err = g.uyeleriOku(); err != nil {
+	if g.uyeler, err = g.db.uyeler(); err != nil {
 		return err
 	}
 	if err = g.eskileriSil(time.Now()); err != nil {
@@ -190,38 +190,13 @@ func (g *grup) herkes(ileti any, haric *baglanti) {
 	}
 }
 
-func (g *grup) uyeleriOku() error {
-	kisiler, err := g.db.kisiler()
-	if err != nil {
-		return err
-	}
-	g.uyeler = []string{}
-	for _, k := range kisiler {
-		g.uyeler = append(g.uyeler, k.Ad)
-	}
-	return nil
-}
-
 func (g *grup) uye(ad string) bool { return slices.Contains(g.uyeler, ad) }
 
-type kimse struct {
-	Ad     string  `json:"ad"`
-	Sessiz bool    `json:"sessiz"`
-	Sagir  bool    `json:"sagir"`
-	Ses    *string `json:"ses"`
-}
-
-func (g *grup) kimler() []kimse {
-	liste := []kimse{}
-	for _, b := range g.icerde {
-		k := kimse{Ad: b.ad, Sessiz: b.sessiz, Sagir: b.sagir}
-		if b.koltuk != nil {
-			k.Ses = &b.koltuk.kanal
-		}
-		liste = append(liste, k)
-	}
-	turkceSirala(liste, func(k kimse) string { return k.Ad })
-	return liste
+// kimler: içeridekilerin adları.
+func (g *grup) kimler() []string {
+	adlar := slices.Collect(maps.Keys(g.icerde))
+	turkceSirala(adlar, func(ad string) string { return ad })
+	return adlar
 }
 
 // durumYayinla: kim girdi/çıktı, hangi sesli kanalda kim var: herkese tek seferde.

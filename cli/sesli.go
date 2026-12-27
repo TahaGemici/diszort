@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -72,7 +71,6 @@ func (u *Uygulama) sesAc(kanal string) {
 	u.motor.Cikis(true, u.ayar.Ses.Hoparlor)
 	u.motor.Sagir(u.ayar.Ses.Sagir)
 	u.mikUygula()
-	u.iceTazeMi()
 	u.gonder(map[string]any{"type": "ses-gir", "kanal": kanal, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
 	u.sonra(girisSuresi, func() {
 		if u.sesGiriliyor && u.sesGirisi == bu {
@@ -113,10 +111,8 @@ func (u *Uygulama) sesKatil(m Gelen) {
 		}
 	}
 	u.sesKanal = kanal
-	var kisiler []string
-	json.Unmarshal(m.Kisiler, &kisiler)
 	liste := map[string]bool{}
-	for _, a := range kisiler {
+	for _, a := range m.Kisiler {
 		if a != "" && a != u.ben {
 			liste[a] = true
 		}
@@ -406,7 +402,6 @@ func (u *Uygulama) opusYenile() {
 // ---------------------------------------------------------------- saniyelik işler
 
 func (u *Uygulama) sesSaniyelik() {
-	u.canlilikDenetle()
 	if u.sesKanal == "" {
 		return
 	}
@@ -432,7 +427,7 @@ func (u *Uygulama) sesSaniyelik() {
 
 // donusBeklemesi: sunucu yeniden başlayınca listede olmayan eş ne kadar beklenir.
 func (u *Uygulama) donusBeklemesi() time.Duration {
-	ms := math.Max(25000, u.girisAraligi/math.Max(1, u.girisKovasi)*float64(len(u.esler)+1)+15000)
+	ms := max(25000, u.girisAraligi*float64(len(u.esler)+1)+15000)
 	return time.Duration(ms) * time.Millisecond
 }
 

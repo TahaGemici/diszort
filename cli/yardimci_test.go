@@ -30,7 +30,7 @@ func denemeUygulamasi(t *testing.T) *Uygulama {
 		{ID: "k2", Ad: "oyun", Tur: "yazi"},
 		{ID: "s1", Ad: "Sesli Sohbet", Tur: "ses", Kisiler: []SesKisi{{Ad: "zeynep"}, {Ad: "ali", Sessiz: true, Yayin: &YayinBilgi{Goruntu: true}}}},
 	}
-	u.kimler = []Kim{{Ad: "taha"}, {Ad: "zeynep"}, {Ad: "ali"}}
+	u.kimler = []string{"taha", "zeynep", "ali"}
 	u.aktifKanal = "k1"
 	u.okunmamis["k2"] = 3
 	simdi := time.Now().UnixMilli()

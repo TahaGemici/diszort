@@ -123,10 +123,7 @@ func (e *TamEkran) kenarCubugu(w, h int) []string {
 	}
 	s = append(s, "")
 	baslik(fmt.Sprintf("ÇEVRİMİÇİ · %d", len(u.kimler)))
-	adlar := make([]string, 0, len(u.kimler))
-	for _, k := range u.kimler {
-		adlar = append(adlar, k.Ad)
-	}
+	adlar := slices.Clone(u.kimler)
 	slices.SortFunc(adlar, func(a, b string) int { return cmp.Compare(trKucuk(a), trKucuk(b)) })
 	for _, ad := range adlar {
 		s = append(s, "  "+ui.Ad(ad))

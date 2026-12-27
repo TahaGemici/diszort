@@ -188,8 +188,7 @@ func (s *sunucu) saglik() o {
 	disIP, _ := s.turn.adres()
 	return o{
 		"durum": "tamam", "surum": surum, "grup": len(s.gruplar), "cevrimici": cevrimici, "seste": s.seste(),
-		"disIp":         disIP, // STUN/TURN'ün duyurduğu adres (yanlışsa doğrudan bağlanamayanların sesi kurulmaz)
-		"girisAralikMs": s.a.girisAralik.Milliseconds(), "girisKova": s.a.girisKova, "sesAskiMs": s.a.sesAski.Milliseconds(), "maxKisi": s.a.maxKisi,
+		"disIp": disIP, // STUN/TURN'ün duyurduğu adres (yanlışsa doğrudan bağlanamayanların sesi kurulmaz)
 	}
 }
 

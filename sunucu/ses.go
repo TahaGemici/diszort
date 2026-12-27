@@ -199,14 +199,12 @@ func sesCik(b *baglanti, _ ileti) {
 	g.durumYayinla()
 }
 
-// kanaliBosalt: silinen sesli kanaldakileri çıkarır (askıdakiler dahil).
+// kanaliBosalt: silinen sesli kanaldakiler çıkar (askıdakiler dahil). İstemciler silindiğini kanal listesinden
+// anlar.
 func (g *grup) kanaliBosalt(id string) {
 	for _, k := range g.kanaldakiler(id) {
-		if k.aski == nil {
-			k.b.koltuk = nil
-			k.b.gonder(o{"type": "ses-kapatildi", "kanal": id})
-		}
 		k.askiyiKaldir()
+		k.b.koltuk = nil
 	}
 	g.koltuklar = slices.DeleteFunc(g.koltuklar, func(k *koltuk) bool { return k.kanal == id })
 	g.s.sesteDegisti()
@@ -214,7 +212,6 @@ func (g *grup) kanaliBosalt(id string) {
 
 func sessizlik(b *baglanti, m ileti) {
 	b.sessiz, b.sagir = m.evet("sessiz"), m.evet("sagir")
-	b.g.herkes(o{"type": "sessiz", "ad": b.ad, "sessiz": b.sessiz, "sagir": b.sagir}, nil)
 	b.g.durumYayinla()
 }
 

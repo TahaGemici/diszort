@@ -30,13 +30,9 @@ type ayarlar struct {
 	maxKisi    int // bir sesli kanalda en fazla
 	kisiLimiti int // yeni grubun beyaz liste sınırı (içeridekiler çalışırken değiştirir)
 
-	// Giriş freni: bir gruptaki TÜM giriş denemeleri (tüm bağlantılar, tüm kişiler) tek bir jeton kovasından
-	// düşer: kova her girisAralik'ta 1 dolar, en fazla girisKova jeton birikir. Varsayılanda art arda iki
-	// deneme arası en az 10 saniyedir (üretimde böyle kalmalı). İlk deneme, yeni bağlantı, geçerli anahtar
-	// ayrımı YOKTUR. Yalnızca sunucuda uygulanır; istemci kodu değiştirilerek aşılamaz. Reddedilen istemci
-	// söylenen süre kadar bekleyip kendiliğinden yeniden dener.
+	// Giriş freni: bir gruba art arda iki giriş denemesi arasında en az bu kadar olur; kimden geldiği, anahtarının
+	// geçerli olup olmadığı ayrılmaz. Reddedilen istemci söylenen süre kadar bekleyip kendiliğinden yeniden dener.
 	girisAralik time.Duration
-	girisKova   int
 
 	// Sesli kanaldayken bağlantısı beklenmedik şekilde kopan kişinin yeri bu süre kadar "askıda" tutulur.
 	// Aynı kişi bu sürede geri bağlanıp kanala devam ederse diğerlerine çıktı/girdi denmez: P2P ses sunucudan
@@ -125,7 +121,6 @@ func ayarlariOku(klasor string) (*ayarlar, error) {
 		maxKisi:     sayi("MAX_KISI", 10, 2, 50),
 		kisiLimiti:  sayi("MAX_KULLANICI", 10, enAzKisiLimiti, enCokKisiLimiti),
 		girisAralik: ms("GIRIS_ARALIK_MS", 10000, 600000),
-		girisKova:   sayi("GIRIS_KOVA", 1, 1, 100),
 		sesAski:     ms("SES_ASKI_MS", 60000, 300000),
 		tani:        oku("TANI", "1") != "0",
 		guncelleme:  ms("GUNCELLEME_ARALIGI_MS", 3600000, 86400000),

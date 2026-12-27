@@ -11,11 +11,11 @@ import (
 )
 
 // Ekran: denemeye özel, 1280×720'lik görünmez bir ekran (Xvfb; DISPLAY ayarlanır); deneme bitince
-// kapanır. Xvfb kurulu değilse deneme atlanır (CLI_ZORUNLU=1: patlar).
+// kapanır. Xvfb kurulu değilse deneme atlanır (ZORUNLU=1: patlar).
 func Ekran(t *testing.T) {
 	t.Helper()
 	atla := t.Skipf
-	if os.Getenv("CLI_ZORUNLU") == "1" {
+	if os.Getenv("ZORUNLU") == "1" {
 		atla = t.Fatalf
 	}
 	oku, yaz, err := os.Pipe()

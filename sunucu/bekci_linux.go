@@ -134,19 +134,22 @@ func bekcilik(a *ayarlar, ayarHatasi error, calisan yenisurum.Calisan) {
 	sinyal := make(chan os.Signal, 1)
 	kapanmaSinyalleri(sinyal)
 
-	guncellenir := a.guncelleme > 0 && !calisan.Gelistirme()
 	yeni := make(chan string, 1) // indirilip denenen sürümün dosyası ("" = yok)
 	bak := func(sure time.Duration) { yeni <- b.yeniSurum(sure) }
 	hazirYeni, bakiliyor, sonBakis := "", false, time.Now()
-	if guncellenir && b.onceki == "" && b.atla == "" {
-		// Açılışta: eski bir kopya baştan güncel açılsın. İnternet yoksa ya da yavaşsa çok beklenmez.
-		go bak(5 * time.Second)
-		select {
-		case hazirYeni = <-yeni:
-		case <-time.After(30 * time.Second):
-			bakiliyor = true
-		case <-sinyal:
-			return
+	var arada <-chan time.Time // güncelleme kapalıysa hiç çalmaz
+	if a.guncelleme > 0 && !calisan.Gelistirme() {
+		arada = time.Tick(max(a.guncelleme/60, 100*time.Millisecond)) // varsayılanda dakikada bir
+		if b.onceki == "" && b.atla == "" {
+			// Açılışta: eski bir kopya baştan güncel açılsın. İnternet yoksa ya da yavaşsa çok beklenmez.
+			go bak(5 * time.Second)
+			select {
+			case hazirYeni = <-yeni:
+			case <-time.After(30 * time.Second):
+				bakiliyor = true
+			case <-sinyal:
+				return
+			}
 		}
 	}
 
@@ -161,7 +164,6 @@ func bekcilik(a *ayarlar, ayarHatasi error, calisan yenisurum.Calisan) {
 			b.cik(err)
 		}
 		basladi, seste := time.Now(), 0
-		arada := time.NewTicker(max(a.guncelleme/60, 100*time.Millisecond)) // varsayılanda dakikada bir
 		var sure <-chan time.Time
 		if b.onceki != "" {
 			sure = time.After(acilmaSuresi)
@@ -200,17 +202,16 @@ func bekcilik(a *ayarlar, ayarHatasi error, calisan yenisurum.Calisan) {
 				calisiyor = false
 			case dosya := <-yeni:
 				hazirYeni, bakiliyor, sonBakis = dosya, false, time.Now()
-			case <-arada.C:
+			case <-arada:
 				if hazirYeni != "" && seste == 0 {
 					c.durdur()
 					calisiyor = false
-				} else if guncellenir && hazirYeni == "" && !bakiliyor && time.Since(sonBakis) >= a.guncelleme {
+				} else if hazirYeni == "" && !bakiliyor && time.Since(sonBakis) >= a.guncelleme {
 					bakiliyor = true
 					go bak(30 * time.Second)
 				}
 			}
 		}
-		arada.Stop()
 	}
 }
 

@@ -13,11 +13,11 @@ import (
 )
 
 // PulseAudio: denemeye özel ses sunucusu (çıkış "hoparlor", giriş "mik"); deneme bitince kapanır.
-// PulseAudio kurulu değilse deneme atlanır (CLI_ZORUNLU=1: patlar).
+// PulseAudio kurulu değilse deneme atlanır (ZORUNLU=1: patlar).
 func PulseAudio(t *testing.T) {
 	t.Helper()
 	atla := t.Skipf
-	if os.Getenv("CLI_ZORUNLU") == "1" {
+	if os.Getenv("ZORUNLU") == "1" {
 		atla = t.Fatalf
 	}
 	if _, err := exec.LookPath("pulseaudio"); err != nil {

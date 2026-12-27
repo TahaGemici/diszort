@@ -1,176 +1,150 @@
-// Sesli kanalın arayüzü.
+// Sesli kanalın arayüzü: kişiler, kendi satırın ve düğmelerin, bağlantı paneli.
 'use strict';
 
-// ---------------------------------------------------------------- sesli kanal arayüzü
-
-function esKutusuOlustur(es) {
-	const kutu = el('div', 'ses-kisi');
-	kutu.dataset.ad = es.ad;
-	const bilgi = el('div', 'ses-kisi-bilgi');
-	const adSatir = el('div', 'ad-satir');
-	const durumIkon = durumIkonlari(false, false);
-	adSatir.append(el('b', 'ad', es.ad), durumIkon);
-	const istatistik = el('span', 'ses-istatistik', 'bağlanıyor…');
-	bilgi.append(adSatir, istatistik);
-	const sus = dugme('ikon-dugme sus', null, () => {
-		es.susturuldu = !es.susturuldu;
-		depoYaz('ses-sustur-' + es.ad, es.susturuldu ? '1' : null);
-		esSesUygula(es);
-		konusmaGuncelle(es.ad, es.konusuyor && !es.susturuldu && !ayar.sagir);
-	});
-	sus.setAttribute('aria-label', es.ad + ' kişisini sustur veya aç');
-	const seviye = seviyeKaydirici(es.seviye, es.ad + ' kişisinin ses seviyesi', (v) => {
-		es.seviye = v;
-		esSesUygula(es);
-		depoYaz('ses-seviye-' + es.ad, v);
-	});
-	kutu.append(avatarYap(es.ad, 'avatar orta-avatar'), bilgi, sus, seviye);
-	$('ses-kisiler').append(kutu);
-	Object.assign(es, { kutu, istatistik, susDugme: sus, seviyeGirdi: seviye, durumIkon });
-	esSesUygula(es);
-	esDurumIkonlariCiz(es);
+// Kanala girince ve çıkınca.
+function sesArayuzuCiz() {
+	$('ses-karti').hidden = $('ses-baglanti').hidden = !sesKanal;
+	$('ses-kart-kanal').textContent = kanalAdi(sesKanal);
+	$('ses-ac').hidden = true;
+	sesKartiOzetCiz();
+	mikCiz();
+	sesPaneliCiz();
+	kanalListesiCiz();
+	yayinlarCiz();
 }
+function sesKartiOzetCiz() {
+	$('ses-kart-ozet').textContent = esler.size ? `· ${esler.size + 1} kişi` : '· kanalda yalnızsın';
+}
+function sesKartiAc(ac = true) {
+	$('ses-karti').classList.toggle('kucuk', !ac);
+	$('ses-kucult').setAttribute('aria-expanded', ac);
+}
+$('ses-kucult').addEventListener('click', () => sesKartiAc($('ses-karti').classList.contains('kucuk')));
 
-function esDurumIkonlariCiz(es) {
-	if (!es.durumIkon) return;
+// ---------------------------------------------------------------- kişiler
+
+function esKutusuYap(es) {
+	es.adSatiri = el('div', 'ad-satir');
+	es.istatistik = el('small', 'ses-istatistik');
+	es.kutu = el('div', 'ses-kisi', avatarYap(es.ad), el('div', 'bilgi', es.adSatiri, es.istatistik), ...sesDenetimleri(es, es.mik, `${es.ad} kişisinin`));
+	es.kutu.dataset.ad = es.ad;
+	$('ses-kisiler').append(es.kutu);
+	esDurumuYaz(es);
+}
+function esKutusuCiz(es) {
 	const d = sesDurumlari.get(es.ad) || {};
-	const yeni = durumIkonlari(d.sessiz, d.sagir);
-	es.durumIkon.replaceWith(yeni);
-	es.durumIkon = yeni;
-	es.kutu.classList.toggle('sessiz', !!(d.sessiz || d.sagir));
+	es.adSatiri.replaceChildren(...[el('b', null, es.ad), yayinRozeti(d), durumIkonlari(d)].filter(Boolean));
 	es.kutu.classList.toggle('askida', !!d.askida);
-	if (es.yayinRozeti) es.yayinRozeti.remove();
-	es.yayinRozeti = yayinRozeti(d);
-	if (es.yayinRozeti) es.durumIkon.after(es.yayinRozeti);
+	es.kutu.classList.toggle('susturuldu', es.mik.susturuldu);
+	es.mik.ciz();
 }
-
 // Ekranını paylaşana (ekransız da) "CANLI".
-function yayinRozeti(d) {
-	if (!d.yayin) return null;
+function yayinRozeti({ yayin }) {
+	if (!yayin) return null;
 	const r = el('span', 'canli', 'CANLI');
-	r.title = d.yayin.goruntu ? 'Ekranını paylaşıyor' : 'Ekransız paylaşıyor (yalnızca ses)';
+	r.title = yayin.goruntu ? 'Ekranını paylaşıyor' : 'Ekransız paylaşıyor (yalnızca ses)';
 	return r;
 }
 
-function esIstatistikYaz(es, metin, sinif) {
-	if (!es.istatistik) return;
-	es.istatistik.textContent = metin;
-	es.istatistik.className = 'ses-istatistik' + (sinif ? ' ' + sinif : '');
-}
-
-function benSatiriCiz() {
-	const s = $('ben-ses-satir');
-	if (!sesKanal) {
-		s.replaceChildren();
-		return;
-	}
-	const bilgi = el('div', 'ses-kisi-bilgi');
-	const adSatir = el('div', 'ad-satir');
-	adSatir.append(el('b', 'ad', benimAdim + ' (sen)'), durumIkonlari(ayar.mikKapali || !gidenIz, ayar.sagir));
-	const alt = ayar.sagir ? 'sağırlaştırıldın' : !gidenIz ? mikHatasi || 'mikrofon yok' : ayar.mikKapali ? 'mikrofon kapalı' : 'mikrofon açık';
-	bilgi.append(adSatir, el('span', 'ses-istatistik' + (!gidenIz ? ' kotu' : ''), alt));
-	const cubuk = el('div', 'seviye-cubuk');
-	cubuk.append(el('div'));
-	cubuk.title = 'Mikrofon seviyen';
-	s.replaceChildren(avatarYap(benimAdim, 'avatar orta-avatar'), bilgi, cubuk);
-	s.classList.toggle('konusuyor', konusanlar.has(benimAdim));
-}
-
-function sesUyarisiCiz() {
-	const u = $('ses-uyari');
-	// Susturulduğu için bırakılan mikrofon bir sorun değildir (açınca yeniden alınır).
-	if (!sesKanal || gidenIz || mikBirakildi || mikAliniyor) {
-		u.hidden = true;
-		return;
-	}
-	const tekrar = dugme(null, 'Tekrar dene', async () => {
-		const tamam = await mikrofonHazirla();
-		if (tamam) {
-			durum('Mikrofon açıldı.');
-			gonder({ type: 'sessiz', sessiz: mikSessizMi(), sagir: ayar.sagir });
-		} else durum(mikHatasi, true);
-		mikDugmeleriCiz();
+// Gelen bir sesin (konuşma ya da paylaşım) susturma düğmesi ve seviyesi. kimin: "bora kişisinin".
+function sesDenetimleri(es, ses, kimin) {
+	const degisti = () => {
+		gelenSesiKaydet(ses);
+		esSesUygula(es);
+	};
+	const sus = dugme('ikon-dugme', null, () => {
+		ses.susturuldu = !ses.susturuldu;
+		degisti();
 	});
-	u.replaceChildren(document.createTextNode((mikHatasi || 'Mikrofon yok') + '; yalnızca dinliyorsun, seni kimse duymuyor.'), tekrar);
-	u.hidden = false;
+	const seviye = el('input', 'ses-seviye');
+	Object.assign(seviye, { type: 'range', min: 0, max: 100, value: ses.seviye, title: 'Ses seviyesi (yalnızca sende)' });
+	seviye.setAttribute('aria-label', `${kimin} ses seviyesi`);
+	seviye.oninput = () => {
+		ses.seviye = Number(seviye.value);
+		degisti();
+	};
+	ses.ciz = () => {
+		ikonKoy(sus, ses.susturuldu ? 'hoparlor-kapali' : 'hoparlor');
+		sus.classList.toggle('kapali', ses.susturuldu);
+		sus.title = ses.susturuldu ? `${kimin} sesini aç` : `${kimin} sesini yalnızca kendin için kapat`;
+		sus.setAttribute('aria-label', sus.title);
+	};
+	ses.ciz();
+	return [sus, seviye];
 }
 
-function sesArayuzuAc() {
-	$('ses-karti').hidden = false;
-	$('ses-kart-kanal').textContent = kanalAdi(sesKanal);
-	$('ses-baglanti').hidden = false;
-	$('ses-baglanti-kanal').textContent = kanalAdi(sesKanal);
-	benSatiriCiz();
-	sesUyarisiCiz();
-	mikDugmeleriCiz();
-	kanalListesiCiz();
-	sesKartiOzetCiz();
-	sesPaneliCiz();
-}
-function sesArayuzuKapat() {
-	$('ses-karti').hidden = true;
-	$('ses-baglanti').hidden = true;
-	$('ses-ac').hidden = true;
-	$('ses-uyari').hidden = true;
-	$('ben-ses-satir').replaceChildren();
-	$('ben-ses-satir').classList.remove('konusuyor');
-	$('ben-avatar').classList.remove('konusuyor');
-	mikDugmeleriCiz();
-	kanalListesiCiz();
-}
-function sesKartiAc() {
-	$('ses-karti').classList.remove('kucuk');
-	$('ses-kucult').setAttribute('aria-expanded', 'true');
-}
-$('ses-kucult').addEventListener('click', () => {
-	const kucuk = $('ses-karti').classList.toggle('kucuk');
-	$('ses-kucult').setAttribute('aria-expanded', String(!kucuk));
-});
-
-function sesKartiOzetCiz() {
-	if (!sesKanal) return;
-	const n = esler.size + 1;
-	$('ses-kart-ozet').textContent = n === 1 ? '· kanalda yalnızsın' : `· ${n} kişi`;
-}
-
-// Sol alttaki ses bağlantısı paneli: genel durum (bağlanıyor / bağlı / zayıf / sunucu koptu).
-// "Bağlantı zayıf" (kırmızı) yalnızca HERKESTEN gelen ses gerçekten bozulduğunda (sorun büyük
-// olasılıkla bizim bağlantımızda) ya da mikrofonumuz gitmiyorsa çıkar. Tek bir kişinin bağlantısı
-// kötüyse panel yeşil kalır, alt satırda ve o kişinin kutusunda belirtilir.
-let sonOzet = null;
-function sesPaneliCiz(ozet) {
-	if (!sesKanal) return;
-	if (ozet) sonOzet = ozet;
-	else ozet = sonOzet;
-	const panel = $('ses-baglanti');
-	const sinyal = $('ses-sinyal');
-	let durumMetni = 'Ses bağlı';
-	let sinif = '';
-	let ek = ozet && ozet.metin ? ozet.metin : '';
-	const durumlar = [...esler.values()].filter((e) => e.pc).map((e) => e.pc.connectionState);
-	const kotuler = ozet ? ozet.kotu.filter((ad) => esler.has(ad)) : [];
-	const ortalar = ozet ? ozet.orta.filter((ad) => esler.has(ad)) : [];
-	if (!bagliyim) {
-		durumMetni = 'Sunucuya yeniden bağlanılıyor';
-		sinif = 'orta';
-	} else if (durumlar.some((d) => d !== 'connected')) {
-		durumMetni = durumlar.some((d) => d === 'connected') ? 'Bazı bağlantılar kuruluyor' : 'Ses bağlanıyor…';
-		sinif = 'bekliyor';
-	} else if (ozet && ozet.mikSorun) {
-		durumMetni = 'Mikrofonun gitmiyor';
-		sinif = 'kotu';
-	} else if (ozet && ozet.olculen && kotuler.length >= ozet.olculen) {
-		durumMetni = 'Bağlantı zayıf';
-		sinif = 'kotu';
-	} else if (ozet && ozet.olculen && kotuler.length + ortalar.length >= ozet.olculen) {
-		durumMetni = 'Ses bağlı · dalgalı';
-		sinif = 'orta';
-	} else if (kotuler.length) {
-		ek = `${kotuler.join(', ')}: bağlantısı zayıf`;
+// Kutudaki bağlantı satırı: tür ve gecikme; sorun varsa o. Sunucu üzerinden (TURN) gidenler turuncu, sorunlular kırmızı.
+function esDurumuYaz(es, ipucu = '') {
+	const { yol, kalite } = es;
+	const durum = es.pc?.connectionState;
+	let sinif = { failed: 'kotu', disconnected: 'orta' }[durum] || '';
+	let metin = { failed: 'bağlantı koptu · yeniden deneniyor', disconnected: 'bağlantı kesiliyor…' }[durum] || 'bağlanıyor…';
+	if (durum === 'connected' && yol) {
+		const mikGitmiyor = es.sifirGiden >= 3;
+		const calmiyor = duranSesler().includes(es.mik.oge);
+		metin = [yol.turn ? 'TURN' : 'P2P', yol.ms != null && `${yol.ms} ms`, kalite && 'ses takılıyor', mikGitmiyor && 'mikrofon gitmiyor', calmiyor && '⚠ çalmıyor'].filter(Boolean).join(' · ');
+		sinif = kalite === 'kotu' || mikGitmiyor ? 'kotu' : yol.turn ? 'turn' : kalite || calmiyor || yol.ms > 400 ? 'orta' : '';
 	}
-	$('ses-baglanti-durum').textContent = durumMetni;
-	panel.classList.toggle('orta', sinif === 'orta' || sinif === 'bekliyor');
-	panel.classList.toggle('kotu', sinif === 'kotu');
-	sinyal.className = 'sinyal' + (sinif ? ' ' + sinif : '');
-	$('ses-baglanti-kanal').textContent = kanalAdi(sesKanal) + (ek ? ' · ' + ek : '');
+	es.istatistik.textContent = metin;
+	es.istatistik.title = ipucu;
+	es.istatistik.className = 'ses-istatistik ' + sinif;
+}
+
+// ---------------------------------------------------------------- kendim
+
+// Mikrofonun ya da sağırlığın durumu değişti: düğmeler (kullanıcı kartında ve ses kartında), kendi satırım, uyarı.
+function mikCiz() {
+	const kapali = mikKapaliMi();
+	const cizDugme = (id, simge, basili, baslik, tus) => {
+		const d = $(id);
+		ikonKoy(d, simge);
+		d.classList.toggle('kapali', basili);
+		d.setAttribute('aria-pressed', basili);
+		d.setAttribute('aria-label', baslik);
+		d.title = `${baslik} (Ctrl+Shift+${tus})`;
+	};
+	for (const yer of ['ben', 'kart']) {
+		cizDugme(yer + '-mikrofon', kapali ? 'mik-kapali' : 'mik', kapali, kapali ? 'Mikrofonu aç' : 'Mikrofonu kapat', 'M');
+		cizDugme(yer + '-sagir', ayar.sagir ? 'kulaklik-kapali' : 'kulaklik', ayar.sagir, ayar.sagir ? 'Sesleri aç' : 'Sağırlaştır: gelen sesleri kapat', 'D');
+	}
+	const dinliyor = mikGerekli() && !gidenIz && !mikAliniyor;
+	const halim = ayar.sagir ? 'sağırlaştırıldın' : kapali ? 'mikrofon kapalı' : mikAliniyor ? 'mikrofon açılıyor…' : dinliyor ? 'yalnızca dinliyorsun' : '';
+	$('ben-alt').textContent = sesKanal ? halim || kanalAdi(sesKanal) : sesGirisi ? 'bağlanıyor…' : 'çevrimiçi';
+	if (!sesKanal) return $('ben-ses-satir').replaceChildren();
+	const cubuk = el('div', 'cubuk', el('div'));
+	cubuk.title = 'Mikrofon seviyen';
+	const alt = el('small', 'ses-istatistik' + (dinliyor ? ' kotu' : ''), dinliyor ? mikHatasi || 'mikrofon yok' : halim || 'mikrofon açık');
+	const ad = el('div', 'ad-satir', el('b', null, benimAdim + ' (sen)'), durumIkonlari({ sessiz: kapali || dinliyor, sagir: ayar.sagir }));
+	$('ben-ses-satir').replaceChildren(avatarYap(benimAdim), el('div', 'bilgi', ad, alt), cubuk);
+	$('ses-uyari').hidden = !dinliyor;
+	$('ses-uyari-metin').textContent = `${mikHatasi || 'Mikrofon yok'}; yalnızca dinliyorsun, seni kimse duymuyor.`;
+}
+$('ses-uyari-dene').addEventListener('click', mikrofonuUydur);
+
+// ---------------------------------------------------------------- bağlantı paneli (sol altta)
+
+// "Bağlantı zayıf" ancak herkesten gelen ses bozuksa: sorun büyük olasılıkla bizdedir. Tek kişinin sorunu alt satırda ve
+// onun kutusunda görünür.
+function sesPaneliCiz() {
+	if (!sesKanal) return;
+	const baglantilar = [...esler.values()].filter((es) => es.pc);
+	const bagli = baglantilar.filter((es) => es.pc.connectionState === 'connected');
+	const olculen = bagli.filter((es) => es.kalite != null);
+	const kotu = olculen.filter((es) => es.kalite === 'kotu');
+	const [metin, sinif] = !bagliyim
+		? ['Sunucuya yeniden bağlanılıyor', 'orta']
+		: bagli.length < baglantilar.length
+			? [bagli.length ? 'Bazı bağlantılar kuruluyor' : 'Ses bağlanıyor…', 'orta bekliyor']
+			: bagli.some((es) => es.sifirGiden >= 3)
+				? ['Mikrofonun gitmiyor', 'kotu']
+				: olculen.length && kotu.length === olculen.length
+					? ['Bağlantı zayıf', 'kotu']
+					: olculen.length && olculen.every((es) => es.kalite)
+						? ['Ses bağlı · dalgalı', 'orta']
+						: ['Ses bağlı', ''];
+	const yollar = bagli.map((es) => es.yol).filter((yol) => yol?.ms != null);
+	const ek = !sinif && kotu.length ? kotu.map((es) => es.ad).join(', ') + ': bağlantısı zayıf' : yollar.length && `${yollar.some((yol) => yol.turn) ? 'TURN' : 'P2P'} · ${Math.min(...yollar.map((yol) => yol.ms))} ms`;
+	$('ses-baglanti').className = 'ses-baglanti ' + sinif;
+	$('ses-baglanti-durum').textContent = metin;
+	$('ses-baglanti-kanal').textContent = [kanalAdi(sesKanal), ek].filter(Boolean).join(' · ');
 }

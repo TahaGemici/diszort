@@ -43,33 +43,28 @@ func (b *baglanti) girisRed(kod, neden string) {
 	b.gonder(o{"type": "giris-red", "kod": kod, "message": neden})
 }
 
-// girisFreni: her deneme bir jeton harcar. Bekleme sunucuda tutulmaz: jeton yoksa istek hemen reddedilir ve
-// ne kadar beklenmesi gerektiği söylenir. 0 = geçebilir.
+// girisFreni: gruba girişler arasında en az girisAralik (ayarlar.go). Geçebilirse 0, değilse beklemesi gereken
+// süre: bekleme sunucuda tutulmaz, istemci o kadar sonra yeniden dener.
 func (g *grup) girisFreni() time.Duration {
-	aralik := g.s.a.girisAralik
-	if aralik == 0 {
-		return 0
+	if kalan := g.s.a.girisAralik - time.Since(g.sonGiris); kalan > 0 {
+		return kalan
 	}
-	simdi := time.Now() // tekdüze saat: sistem saati geri alınsa da kova dolmaya devam eder
-	g.girisJetonu = min(float64(g.s.a.girisKova), g.girisJetonu+simdi.Sub(g.girisZamani).Seconds()/aralik.Seconds())
-	g.girisZamani = simdi
-	if g.girisJetonu >= 1 {
-		g.girisJetonu--
-		return 0
-	}
-	return max(time.Millisecond, time.Duration((1-g.girisJetonu)*float64(aralik)))
+	g.sonGiris = time.Now()
+	return 0
 }
 
 func girisYap(b *baglanti, m ileti) {
+	if b.ad != "" || b.istek != nil {
+		return // bir bağlantı bir kez girer
+	}
 	g := b.g
 	ad := sadeMetin(m.metin("ad"), enUzunAd)
-	kimlik := kes(m.metin("id"), 64)
 	anahtar := strings.TrimSpace(m.metin("anahtar"))
-	b.kimlik = kimlik
+	b.kimlik = kes(m.metin("id"), 64)
 
 	// Önce fren: veritabanına bile gitmeden reddedilir.
 	if kalan := g.girisFreni(); kalan > 0 {
-		b.gonder(o{"type": "giris-red", "kod": "fren", "bekle": int64(math.Ceil(float64(kalan) / 1e6)),
+		b.gonder(o{"type": "giris-red", "kod": "fren", "bekle": kalan.Milliseconds() + 1,
 			"message": fmt.Sprintf("Çok sık deneme; %.0f saniye sonra tekrar dene.", math.Ceil(kalan.Seconds()))})
 		return
 	}
@@ -86,9 +81,6 @@ func girisYap(b *baglanti, m ileti) {
 			// sekmesidir ya da ağ değişince kopmuş eski bağlantının yerine gelendir.
 			g.oturumAc(b, sahibi, anahtar, m.metin("ses"))
 			g.logla("%s anahtarıyla girdi", sahibi)
-			if err := g.db.kisiSonGiris(sahibi); err != nil {
-				g.logla("son giriş zamanı yazılamadı: %v", err) // girişe engel değil
-			}
 			return
 		}
 	}
@@ -102,57 +94,26 @@ func girisYap(b *baglanti, m ileti) {
 		}
 		return
 	}
-	if sahibi := g.icerde[ad]; sahibi != nil && sahibi != b && (kimlik == "" || sahibi.kimlik != kimlik) {
+	if sahibi := g.icerde[ad]; sahibi != nil && (b.kimlik == "" || sahibi.kimlik != b.kimlik) {
 		b.girisRed("ad-kullaniliyor", fmt.Sprintf("\"%s\" adı şu anda kullanılıyor; başka bir ad seç.", ad))
 		return
 	}
 	kapiCal(b, ad, anahtar != "")
 }
 
-// uyeYap: kişiyi beyaz listeye al, anahtarını ver, içeri al.
-func (g *grup) uyeYap(b *baglanti, ad, nasil string) bool {
-	anahtar := rastgeleHex(anahtarBayt)
-	if err := g.db.kisiKaydet(ad, anahtar); err != nil {
-		g.logla("%s kaydedilemedi: %v", ad, err)
-		return false
-	}
-	ek := ""
-	if g.uye(ad) {
-		ek = " (eski anahtarı iptal)"
-	} else {
-		g.uyeler = append(g.uyeler, ad)
-	}
-	if b.istek != nil {
-		g.istekKapat(b.istek, true)
-	}
-	g.oturumAc(b, ad, anahtar, "")
-	g.logla("%s %s%s", ad, nasil, ek)
-	return true
-}
-
-// oturumAc: b artık ad olarak içeride. sesDevam: istemcinin döndüğünde süreceği sesli kanal.
+// oturumAc: b artık ad olarak içeride. sesDevam: istemcinin sürdüreceği sesli kanal (bağlantısı kopup dönen).
 func (g *grup) oturumAc(b *baglanti, ad, anahtar, sesDevam string) {
 	// Aynı adla açık başka bir bağlantı varsa (sekme yenilendi / yeniden onaylandı) o bırakır. Başka
 	// sekme/cihazsa ona haber verilir ve kendiliğinden yeniden bağlanmaz ("Burada devam et" düğmesi çıkar).
 	// Sesli kanaldaki yeri askıya alınır: yeni bağlantı 'ses-gir {devam:true}' derse ses kesilmeden sürer.
-	if eski := g.icerde[ad]; eski != nil && eski != b {
+	if eski := g.icerde[ad]; eski != nil {
 		g.ayril(eski)
 		if b.kimlik == "" || eski.kimlik != b.kimlik {
 			eski.gonder(o{"type": "oturum-devralindi", "message": "Bu gruba aynı kişi olarak başka bir sekmede ya da cihazda girildi."})
 		}
 		eski.bitir(websocket.CloseNormalClosure, "")
 	}
-	// Bu bağlantı içeride başka bir adlaydı: o ad çıkar. Sesli kanaldaki yeri askıda da tutulmaz, dönecek
-	// kimse yok.
-	if b.ad != "" && b.ad != ad {
-		g.sesCikar(b)
-		g.ayril(b)
-	}
-	if b.istek != nil {
-		g.istekKapat(b.istek, false) // kapıyı çaldıktan sonra anahtarıyla girdi
-	}
-	b.ad, b.sessiz, b.sagir, b.sunulan = ad, false, false, map[string]bool{}
-	delete(b.sayaclar, "yazi")
+	b.ad, b.sunulan = ad, map[string]bool{}
 	g.icerde[ad] = b
 	// Askıdaki sesli kanal yeri: istemci o kanala devam etmeyecekse hemen bırak (diğerleri boşuna beklemesin).
 	if k := g.askidaki(ad); k != nil && k.kanal != sesDevam {
@@ -177,9 +138,8 @@ func (g *grup) oturumAc(b *baglanti, ad, anahtar, sesDevam string) {
 		"ice":              g.s.turn.iceSunuculari(),
 		"turnNesli":        nesil,
 		// İstemci, sunucu yeniden başladıktan sonra henüz dönmemiş eşleri ne kadar bekleyeceğini giriş
-		// frenine göre hesaplar (fren sıkıysa son kişi dakikalar sonra dönebilir).
+		// frenine göre hesaplar (son kişi dakikalar sonra dönebilir).
 		"girisAralikMs": a.girisAralik.Milliseconds(),
-		"girisKova":     a.girisKova,
 	})
 	// Bu kişi bağlı değilken kapıyı çalanlar da ona sorulsun (yeni gelen ya da bağlantısı kopup dönen).
 	for _, i := range g.istekler {
@@ -188,12 +148,9 @@ func (g *grup) oturumAc(b *baglanti, ad, anahtar, sesDevam string) {
 	g.durumYayinla()
 }
 
-// ayril: bağlantı adı bırakır. Sesli kanaldaysa yeri askıya alınır (ses P2P olduğu için konuşma bu sürede
-// kesilmeyebilir); kendi isteğiyle çıkan zaten 'ses-cik' göndermiştir.
+// ayril: içerideki bağlantı adı bırakır (durumu çağıran yayınlar). Sesli kanaldaysa yeri askıya alınır (ses
+// P2P olduğu için konuşma bu sürede kesilmeyebilir); kendi isteğiyle çıkan zaten 'ses-cik' göndermiştir.
 func (g *grup) ayril(b *baglanti) {
-	if b.ad == "" {
-		return
-	}
 	if b.koltuk != nil {
 		g.askiyaAl(b)
 	}
@@ -204,16 +161,19 @@ func (g *grup) ayril(b *baglanti) {
 		b.sunulan = nil
 		g.sunulanDegisti()
 	}
-	g.durumYayinla()
 }
 
 func (g *grup) baglantiKoptu(b *baglanti) {
 	delete(g.baglantilar, b)
-	if g.kapali {
-		return
+	switch {
+	case g.kapali:
+	case b.istek != nil:
+		g.logla("%s girmekten vazgeçti", b.istek.ad)
+		g.istekKapat(b.istek, false)
+	case b.ad != "":
+		g.ayril(b)
+		g.durumYayinla()
 	}
-	girisIptal(b, nil)
-	g.ayril(b)
 }
 
 // ---------------------------------------------------------------- kapı
@@ -236,16 +196,12 @@ func kapiCal(b *baglanti, ad string, anahtarGecersiz bool) {
 		b.girisRed("dolu", fmt.Sprintf("Grup dolu (en fazla %d kişi).", g.kisiLimiti))
 		return
 	}
-	// Bu bağlantının ve bu adın eski isteği düşer (adını düzeltip yeniden çalan kendi sınırına takılmasın).
-	// Aynı adla başka biri bekliyorsa ona söylenir; yoksa karşılığı hiç gelmeyecek bir yanıtı beklerdi.
-	for _, i := range slices.Clone(g.istekler) {
-		if i.b != b && i.ad != ad {
-			continue
-		}
-		g.istekKapat(i, false)
-		if i.b != b {
-			i.b.girisRed("yeni-istek", "Aynı adla yeni bir istek geldi; bu istek düştü.")
-		}
+	// Aynı adla bekleyen varsa yenisi yerine geçer. Eskisine söylenir; yoksa karşılığı hiç gelmeyecek bir
+	// yanıtı beklerdi.
+	if n := slices.IndexFunc(g.istekler, func(i *istek) bool { return i.ad == ad }); n >= 0 {
+		eski := g.istekler[n]
+		g.istekKapat(eski, false)
+		eski.b.girisRed("yeni-istek", "Aynı adla yeni bir istek geldi; bu istek düştü.")
 	}
 	bekleyen := 0
 	for _, i := range g.istekler {
@@ -266,13 +222,6 @@ func kapiCal(b *baglanti, ad string, anahtarGecersiz bool) {
 	g.s.konsolaSor(i)
 }
 
-func girisIptal(b *baglanti, _ ileti) {
-	if i := b.istek; i != nil {
-		b.g.istekKapat(i, false)
-		b.g.logla("%s girmekten vazgeçti", i.ad)
-	}
-}
-
 // girisKarari: içerideki biri kabul/red verir.
 func girisKarari(b *baglanti, m ileti) {
 	g, id := b.g, m.metin("id")
@@ -286,7 +235,8 @@ func girisKarari(b *baglanti, m ileti) {
 	}
 }
 
-// karar: kapıda bekleyene verilen yanıtı uygular; uygulanamadıysa nedenini döndürür. kim: yanıtlayan.
+// karar: kapıda bekleyene verilen yanıtı uygular: kabul edilen beyaz listeye yazılır, anahtarını alıp girer.
+// Uygulanamadıysa nedenini döndürür. kim: yanıtlayan.
 func (g *grup) karar(i *istek, kabul bool, kim string) string {
 	if !kabul {
 		g.istekKapat(i, false)
@@ -295,19 +245,29 @@ func (g *grup) karar(i *istek, kabul bool, kim string) string {
 		return ""
 	}
 	select {
-	case <-i.b.bitti: // kapıyı çalan az önce vazgeçti: anahtar kimseye ulaşmayacak
-		girisIptal(i.b, nil)
+	case <-i.b.bitti: // az önce vazgeçti (baglantiKoptu sırada): anahtarı kimseye ulaşmaz
 		return ""
 	default:
 	}
-	if !g.uye(i.ad) && len(g.uyeler) >= g.kisiLimiti {
+	kayitli := g.uye(i.ad)
+	if !kayitli && len(g.uyeler) >= g.kisiLimiti {
 		g.istekKapat(i, false)
 		i.b.girisRed("dolu", fmt.Sprintf("Grup dolu (en fazla %d kişi).", g.kisiLimiti))
 		return fmt.Sprintf("Beyaz liste dolu (%d/%d); önce birini at.", len(g.uyeler), g.kisiLimiti)
 	}
-	if !g.uyeYap(i.b, i.ad, "kabul edildi ("+kim+")") {
+	anahtar := rastgeleHex(anahtarBayt)
+	if err := g.db.kisiKaydet(i.ad, anahtar); err != nil {
+		g.logla("%s kaydedilemedi: %v", i.ad, err)
 		return "Kişi kaydedilemedi; tekrar dene." // istek duruyor
 	}
+	ek := " (eski anahtarı iptal)"
+	if !kayitli {
+		g.uyeler = append(g.uyeler, i.ad)
+		ek = ""
+	}
+	g.istekKapat(i, true)
+	g.oturumAc(i.b, i.ad, anahtar, "")
+	g.logla("%s kabul edildi (%s)%s", i.ad, kim, ek)
 	return ""
 }
 
@@ -328,14 +288,6 @@ func (g *grup) kapiyaBak() {
 }
 
 // ---------------------------------------------------------------- beyaz liste
-
-func beyazListe(b *baglanti, _ ileti) {
-	kisiler, err := b.g.db.kisiler()
-	if err != nil {
-		panic(err)
-	}
-	b.gonder(o{"type": "beyaz-liste", "kisiler": kisiler, "maxKullanici": b.g.kisiLimiti})
-}
 
 // kisiLimitiAyarla: beyaz listedekiler sınırı çalışırken arttırıp azaltabilir (veritabanına yazılır).
 func kisiLimitiAyarla(b *baglanti, m ileti) {

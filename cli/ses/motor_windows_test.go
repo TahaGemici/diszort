@@ -12,17 +12,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Windows'ta motor bilgisayarın kendi aygıtlarıyla denenir: varsayılan hoparlörün sesi varsayılan
-// mikrofona dönmeli (sanal ses kablosu; Wine'da PulseAudio'nun "monitor"ü). Dönmüyorsa bu denemeler
-// atlanır (SES_ZORUNLU=1: patlar).
-
-func atla(t *testing.T, neden string, a ...any) {
-	t.Helper()
-	if os.Getenv("SES_ZORUNLU") == "1" {
-		t.Fatalf(neden, a...)
-	}
-	t.Skipf(neden, a...)
-}
+// Windows'ta motor bilgisayarın kendi aygıtlarıyla denenir: varsayılan hoparlörün sesi varsayılan mikrofona
+// dönmeli (sanal ses kablosu). Dönmüyorsa bu denemeler atlanır.
 
 // olcer: motorun verdiği Opus paketlerinin enerjisi.
 type olcer struct {
@@ -69,14 +60,14 @@ func konusanMotor(t *testing.T) (m *Motor, mik, pay *olcer) {
 	t.Cleanup(m.Kapat)
 	girisler, cikislar, err := m.Aygitlar()
 	if err != nil {
-		atla(t, "ses aygıtları okunamadı: %v", err)
+		t.Skipf("ses aygıtları okunamadı: %v", err)
 	}
 	mikrofon := false
 	for _, a := range girisler {
 		mikrofon = mikrofon || !a.Monitor
 	}
 	if len(cikislar) == 0 || !mikrofon {
-		atla(t, "hoparlör ya da mikrofon yok")
+		t.Skipf("hoparlör ya da mikrofon yok")
 	}
 	mik, pay = yeniOlcer(t), yeniOlcer(t)
 	m.MikPaketi, m.PaylasimPaketi = mik.paketGeldi, pay.paketGeldi
@@ -98,7 +89,7 @@ func TestWindowsYanki(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	kapali := mik.olc()
 	if kapali < 0.1 {
-		atla(t, "varsayılan hoparlörün sesi varsayılan mikrofona dönmüyor (%.3f)", kapali)
+		t.Skipf("varsayılan hoparlörün sesi varsayılan mikrofona dönmüyor (%.3f)", kapali)
 	}
 	ayar.YankiEngel = true
 	m.Mikrofon(true, ayar)
@@ -134,7 +125,7 @@ func TestWindowsPaylasim(t *testing.T) {
 	m.Paylasim(true, "")
 	time.Sleep(1500 * time.Millisecond)
 	if s := m.PaylasimSorunu(); s != "" {
-		atla(t, "%s", s)
+		t.Skipf("%s", s)
 	}
 	kendi := pay.olc()
 

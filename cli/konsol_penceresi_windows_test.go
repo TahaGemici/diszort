@@ -26,8 +26,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Yayınlanan program (CLI_IKILI) gerçek bir Windows konsolunda: cmd'den başlatılır, tuşlara basılır,
-// ekranda görünene bakılır. Konsol sözdedir (ConPTY): Windows Terminal de konsolu böyle açar.
+// Derlenmiş program (cikti/diszort-windows-x64.exe) gerçek bir Windows konsolunda: cmd'den başlatılır, tuşlara
+// basılır, ekranda görünene bakılır. Konsol sözdedir (ConPTY): Windows Terminal de konsolu böyle açar.
 
 // ---------------------------------------------------------------- konsol
 
@@ -345,15 +345,10 @@ const (
 // ---------------------------------------------------------------- deneme
 
 func TestWindowsKonsolu(t *testing.T) {
-	ikili := os.Getenv("CLI_IKILI")
-	if ikili == "" {
-		if os.Getenv("CLI_ZORUNLU") == "1" {
-			t.Fatal("CLI_IKILI verilmedi")
-		}
-		t.Skip("CLI_IKILI (denenecek program) verilmedi")
-	}
-	icerik, err := os.ReadFile(ikili)
-	if err != nil {
+	icerik, err := os.ReadFile("../cikti/diszort-windows-x64.exe")
+	if err != nil && os.Getenv("ZORUNLU") != "1" {
+		t.Skip("program derlenmemiş")
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	klasor := t.TempDir()
@@ -404,7 +399,7 @@ func TestWindowsKonsolu(t *testing.T) {
 		}
 		s.yolla(t, baglanti, hazirIletisi)
 		al("gecmis")
-		s.yolla(t, baglanti, fmt.Sprintf(`{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"bitti":true,"mesajlar":[{"id":1,"ad":"zeynep","metin":"Hoş geldin, çığ öşü ĞÜİ","zaman":%d}]}`, time.Now().UnixMilli()))
+		s.yolla(t, baglanti, fmt.Sprintf(`{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":[{"id":1,"ad":"zeynep","metin":"Hoş geldin, çığ öşü ĞÜİ","zaman":%d}]}`, time.Now().UnixMilli()))
 		baglanti++
 	}
 	yazi := func(beklenen string) {

@@ -10,7 +10,7 @@ import (
 
 const (
 	ikiGrup = `[{"id":"g1","ad":"Arkadaşlar","cevrimici":2},{"id":"g2","ad":"Oyun Gecesi","cevrimici":0}]`
-	hazirG2 = `{"type":"hazir","ad":"taha","grup":{"id":"g2","ad":"Oyun Gecesi"},"anahtar":"b","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[{"ad":"taha"}]}`
+	hazirG2 = `{"type":"hazir","ad":"taha","grup":{"id":"g2","ad":"Oyun Gecesi"},"anahtar":"b","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":["taha"]}`
 )
 
 // yeniAcilan: hiçbir gruba girmemiş bir tam ekran uygulaması, sahte sunucuya bağlı.
@@ -131,9 +131,9 @@ func TestKapidaBekleyen(t *testing.T) {
 	s.bekle(t, u, "giris")
 	s.yolla(t, 0, `{"type":"bekleniyor","anahtarGecersiz":false}`)
 	gorunsun(t, u, "izin bekleniyor")
-	// Vazgeçilir: sunucuya söylenir; yeniden istenebilir.
+	// Vazgeçilir: bağlantı kapanır (sunucu isteği düşürür); yeniden istenebilir.
 	u.satirGeldi("iptal")
-	s.bekle(t, u, "giris-iptal")
+	donene(t, u, "bağlantının kapanması", func() bool { _, acik := s.sayilar(); return acik == 0 })
 	gorunsun(t, u, "Bağlı değil")
 	u.satirGeldi("bağlan")
 	gorunsun(t, u, "Adın [taha]")

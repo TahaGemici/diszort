@@ -92,7 +92,7 @@ func TestKomutBolmesineDosya(t *testing.T) {
 func TestTamamlama(t *testing.T) {
 	u := denemeUygulamasi(t)
 	u.kanallar = append(u.kanallar, Kanal{ID: "k3", Ad: "Film Gecesi", Tur: "yazi"})
-	u.kimler = append(u.kimler, Kim{Ad: "Ali Veli"})
+	u.kimler = append(u.kimler, "Ali Veli")
 	for girdi, beklenen := range map[string]string{
 		"kanall": "kanallar ", "/kanall": "/kanallar ", "git oy": "git oyun ", "ayar kal": "ayar kalite ",
 		"/git Film G": "/git Film Gecesi ", "/git fi": "/git Film Gecesi ", "/kanal sil film ge": "/kanal sil Film Gecesi ",
@@ -140,7 +140,7 @@ func TestTamamlama(t *testing.T) {
 func TestBenzerAdlar(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenler := gidenleriTut(u)
-	u.kimler = []Kim{{Ad: "taha"}, {Ad: "cagla"}, {Ad: "çağla"}}
+	u.kimler = []string{"taha", "cagla", "çağla"}
 	u.kanallar = append(u.kanallar, Kanal{ID: "c1", Ad: "cay", Tur: "yazi"}, Kanal{ID: "c2", Ad: "çay", Tur: "yazi"})
 	for _, ad := range []string{"cagla", "çağla", "ÇAĞLA"} {
 		if v := u.kisiAdi(ad); trKucuk(v) != trKucuk(ad) {
@@ -262,13 +262,13 @@ func TestKopukkenSilinenler(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
 	gelsin(t, u, yenidenHazir)
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":41,"mesajlar":%s,"bitti":true}`, sayfa(41, 60))
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":41,"mesajlar":%s}`, sayfa(41, 60))
 	if !aralikMi(u, 41, 60) || !u.gecmisBitti {
 		t.Fatalf("kalan: %v, bitti %v", mesajNolari(u), u.gecmisBitti)
 	}
 	// Kanal tümüyle temizlenmiş.
 	gelsin(t, u, yenidenHazir)
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":0,"mesajlar":[],"bitti":true}`)
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":0,"mesajlar":[]}`)
 	if len(u.mesajlar) != 0 {
 		t.Fatalf("kalan: %v", mesajNolari(u))
 	}
@@ -280,7 +280,7 @@ func TestKacirilanlarCanliyla(t *testing.T) {
 	gidenleriTut(u)
 	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"yazi","kanal":"k1","mesaj":{"id":71,"ad":"ali","metin":"canlı","zaman":%d}}`, time.Now().UnixMilli())
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(22, 71))
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s}`, sayfa(22, 71))
 	if !aralikMi(u, 1, 71) {
 		t.Fatalf("%v", mesajNolari(u))
 	}
@@ -292,7 +292,7 @@ func TestKacirilanlarCok(t *testing.T) {
 	gidenler := gidenleriTut(u)
 	u.gecmisBitti = true
 	gelsin(t, u, yenidenHazir)
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(101, 150))
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s}`, sayfa(101, 150))
 	if !aralikMi(u, 101, 150) || u.gecmisBitti {
 		t.Fatalf("%v, bitti %v", mesajNolari(u), u.gecmisBitti)
 	}
@@ -302,7 +302,7 @@ func TestKacirilanlarCok(t *testing.T) {
 	if g := turleri(gidenler(), "gecmis"); len(g) != 1 || g[0]["once"] != int64(101) {
 		t.Fatalf("istek: %v", g)
 	}
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":101,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(51, 100))
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":101,"ilk":1,"mesajlar":%s}`, sayfa(51, 100))
 	if !aralikMi(u, 51, 150) {
 		t.Fatalf("%v", mesajNolari(u))
 	}
@@ -316,14 +316,14 @@ func TestEskilerSilinince(t *testing.T) {
 	e := u.ekran
 	e.boyutla(160, 120)
 	u.kanalSec("k2")
-	gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(1, 50))
+	gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":0,"ilk":1,"mesajlar":%s}`, sayfa(11, 60))
 	gidenler()
 	istek := 0
 	for i := 0; i < 5; i++ {
 		e.olustur()
 		if g := turleri(gidenler(), "gecmis"); len(g) > 0 {
 			istek++
-			gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":%v,"ilk":1,"mesajlar":[],"bitti":true}`, g[0]["once"])
+			gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":%v,"ilk":11,"mesajlar":[]}`, g[0]["once"])
 		}
 	}
 	if istek != 1 || !u.gecmisBitti {
@@ -357,7 +357,7 @@ func TestKaydirmaYeriKorunur(t *testing.T) {
 	}
 	gelsin(t, u, yenidenHazir) // kenar çubuğu (kanallar, kişiler) değişir
 	once := govde()
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(31, 80))
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s}`, sayfa(31, 80))
 	if sonra := govde(); sonra != once {
 		t.Fatalf("görünen yer kaydı:\n%s\n---\n%s", once, sonra)
 	}
@@ -450,7 +450,7 @@ func TestYoldaKopan(t *testing.T) {
 	yaz(e, "ulaşan")
 	yaz(e, "ulaşmayan")
 	gelsin(t, u, yenidenHazir)
-	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":[{"id":60,"ad":"zeynep","metin":"mesaj 60","zaman":1},{"id":61,"ad":"taha","metin":"ulaşan","zaman":2}],"bitti":false}`)
+	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":[{"id":60,"ad":"zeynep","metin":"mesaj 60","zaman":1},{"id":61,"ad":"taha","metin":"ulaşan","zaman":2}]}`)
 	if s := e.girdi.metin(); s != "ulaşmayan" {
 		t.Fatalf("kutuda %q", s)
 	}
@@ -598,13 +598,34 @@ func TestSilinenKanalinOkunmamislari(t *testing.T) {
 	}
 }
 
+func TestTurnSifresiTazelenir(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenler := gidenleriTut(u)
+	u.iceAyarla(json.RawMessage(`{"iceServers":[{"urls":["stun:1.2.3.4:3478"]},{"urls":["turn:1.2.3.4:3478?transport=udp"],"username":"k","credential":"s"}]}`))
+	if len(u.ice) != 2 || u.ice[1].Username != "k" || u.ice[1].Credential != "s" {
+		t.Fatalf("%+v", u.ice)
+	}
+	u.iceTazele()
+	if g := gidenler(); len(g) != 0 {
+		t.Fatalf("şifre taze: %v", g)
+	}
+	// Bir günde geçersiz olur; program günlerce açık kalabilir.
+	u.iceZamani = time.Now().Add(-7 * time.Hour)
+	u.iceTazele()
+	u.iceTazele()
+	if g := turleri(gidenler(), "ice-iste"); len(g) != 1 {
+		t.Fatalf("%d kez istendi", len(g))
+	}
+}
+
 // Beyaz listenin sınırı sunucunun söylediğidir (küçültülünce eski, büyük sınır yazılıyordu).
 func TestBeyazListeSiniri(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
 	u.maxKullanici = 20
-	gelsin(t, u, `{"type":"beyaz-liste","kisiler":[{"ad":"ali","son_giris":0}],"maxKullanici":5}`)
-	if s := komutlarda(u); !strings.Contains(s, "Beyaz liste 1/5") {
+	gelsin(t, u, `{"type":"kimler","kimler":["taha"],"beyazListeAdlari":["ali","taha"],"maxKullanici":5}`)
+	u.kKisiler("")
+	if s := komutlarda(u); !strings.Contains(s, "Beyaz liste 2/5") {
 		t.Fatal(s)
 	}
 }
