@@ -1,1197 +1,686 @@
-// Gerçek tarayıcı denemesi: Playwright + Chromium, sahte mikrofon (konuşmaya benzeyen sentetik ses).
-// Arayüzün kendisiyle (tıklayarak) girer, sesli kanalda gerçek WebRTC bağlantılarını ölçer:
-//   - giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul; başka gruba geçip dönmek
-//   - üç kişilik mesh: herkes herkesi duyuyor mu (gelen sesin ENERJİSİ artıyor mu, yalnızca bayt değil);
-//     mert ayrı bir tarayıcıda başka bir sesle konuşur
-//   - gönderilen bit hızı (Opus tavanı), kayıplara karşı yedek (RED: mikrofon ve paylaşım kanalında, iki
-//     yönde, teklif eden de yanıtlayan da), susturma / sağırlaştırma, çık-gir, sayfa yenileme
-//   - mikrofon izi biterse (aygıt çıkarıldı) kendiliğinden yeniden bağlanma
-//   - sohbette dipte kalma (ses kartı açıkken, ekran/klavye küçülünce) ve uzun resim büyüteci
-//   - ölü bağlantı: sunucu yanıt vermezken (dondurulmuş) sayfa öne gelince fark edilmesi, P2P sesin
-//     sürmesi, sunucu dönünce kendiliğinden bağlanma
-//   - sunucu yeniden başlarken P2P sesin KESİLMEMESİ ve herkesin kendiliğinden geri dönmesi
-//   - yalnızca TURN (relay) ile bağlantı; sunucu yeniden başlayınca taze şifreyle kurtarma
-//   - aynı anahtarla ikinci sekme: oturum devri
-//   - sorunsuz bağlantıda yanlış "Bağlantı zayıf" uyarısı çıkmaması
-//   - debug paneli: kanaldaki her kişiyle kendi bağlantımız: iki yönün paketleri, kaybı ve ping
-//   - P2P dosya: resim önizlemesi doğrudan paylaşandan; 24 MB dosya ortada bağlantısı koparılsa da
-//     kaldığı yerden eksiksiz gelir (içerik özeti aynı), iki kişi aynı anda indirir
-//   - ekransız paylaşım (bilgisayarın sesi): yakalama sürer ama yalnızca ses gider (stereo, yüksek bit
-//     hızı); ekran yeniden seçmeden gösterilip gizlenir; dinleyen kendi için susturur
-//   - ekran paylaşımı ses vermeyen tarayıcı (Firefox gibi): ekransız paylaşımın sesi bir ses aygıtından
-//     (mikrofonla aynı anda, tarayıcının ses işlemleri kapalı); ekran sonradan eklenir, ekran bitince ses sürer
-//   - ses aygıtından paylaşımda kanaldakilerin konuşması paylaşılan sesten çıkarılır (geri döngü taklidi:
-//     müzik + çalınanın gecikmiş kopyası): konuşma ≥20 dB azalır, müzik bozulmaz, gecikme sıçrayınca
-//     süzgeç yeni yere geçer, kimse konuşmuyorken ses olduğu gibi gider
-//   - ekran paylaşımı (bilgisayar sesiyle): izleyene görüntü gider, görüntüyü kapatana gitmez
+// Gerçek tarayıcı denemesi: üç kişi (Chromium, mikrofonlarında yapay konuşma) arayüze tıklayarak girer; gerçek WebRTC
+// bağlantılarında sesin enerjisi, bit hızı ve kareler ölçülür. Denemeler birbirinin bıraktığı durum üzerinde sırayla koşar.
 //
-//   node test/tarayici.js                                 sunucuyu derler, geçici veriyle açar
-//   SUNUCU=cikti/diszort-sunucu-linux-x64 node test/tarayici.js   derlenmiş sunucuyla
-//   DENEME='giriş|üç kişilik|...' node test/tarayici.js   yalnızca adı uyan denemeler
-//
-// Gerekenler: Go (SUNUCU verilmediyse), playwright (npm install --no-save playwright && npx playwright
-// install chromium).
+//   node test/tarayici.js        (ortam değişkenleri: ortak.js; gerekenler: test/package.json)
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const { GECICI, bekle, sunucuAc } = require('./ortak');
+const { GECICI, bekle, kosul, dene, calistir, chromiumAc, sunucuAc } = require('./ortak');
+const { konusma, wavYaz } = require('./sesler');
 
-let chromium;
-try {
-	({ chromium } = require('playwright'));
-} catch {
-	console.log('playwright kurulu değil; tarayıcı denemesi atlandı (npm install --no-save playwright && npx playwright install chromium).');
-	process.exit(process.env.TARAYICI_ZORUNLU === '1' ? 1 : 0);
-}
-
-// ---------------------------------------------------------------- sunucu
+const SES_VAR = 0.02; // 2,5 sn'de konuşma ~0,3-1; sessizlik ~0
+const SES_YOK = 0.002;
 
 let sunucu;
-// Giriş kovası üretimdeki gibi 1; aralık denemeler hızlı geçsin diye 1 sn (yeniden başlatma denemesi
-// üretim aralığına, 10 sn'ye geçer).
-const sunucuOrtami = { GIRIS_ARALIK_MS: 1000, SES_ASKI_MS: 20000 };
-
+const ortam = { GIRIS_ARALIK_MS: 1000, SES_ASKI_MS: 20000 };
 // Kapatılıp açılan sunucu aynı kapıda, aynı veriyle açılır.
-async function sunucuBaslat(ek = {}) {
-	Object.assign(sunucuOrtami, ek);
-	sunucu = await sunucuAc('tarayici', { gruplar: ['lise', 'aile'], ortam: sunucuOrtami, ...(sunucu && { port: sunucu.port }) }).acildi();
+async function sunucuBaslat(ek) {
+	Object.assign(ortam, ek);
+	sunucu = await sunucuAc('tarayici', { gruplar: ['lise', 'aile'], ortam, ...(sunucu && { port: sunucu.port }) }).acildi();
 }
 
-// ---------------------------------------------------------------- deneme düzeni
+// ---------------------------------------------------------------- kişiler
 
-let gecen = 0;
-let atlanan = 0;
-// DENEME='giriş|üç kişilik|konuşması' gibi bir düzenli ifade verilirse yalnızca adı uyan denemeler
-// çalışır (geliştirirken; sonrakiler öncekilerin kurduğu duruma dayandığı için kurulumu da seç).
-const SECILI = process.env.DENEME ? new RegExp(process.env.DENEME) : null;
-async function dene(ad, fn) {
-	if (SECILI && !SECILI.test(ad)) return atla(ad, 'DENEME süzgeci');
-	const t0 = Date.now();
-	try {
-		await fn();
-		gecen++;
-		console.log(`ok   ${ad} (${((Date.now() - t0) / 1000).toFixed(1)} sn)`);
-	} catch (e) {
-		process.exitCode = 1;
-		console.error('HATA ' + ad + '\n     ' + (e && e.stack ? e.stack : e));
-		for (const k of kisiler) {
-			try {
-				console.error(`     [${k.ad}] ` + JSON.stringify(await durumu(k)));
-			} catch {}
-		}
-	}
-}
-function atla(ad, neden) {
-	atlanan++;
-	console.log(`atla ${ad} (${neden})`);
-}
+const kisiler = new Set();
 
-async function bekleKosul(aciklama, fn, ms = 20000, aralik = 250) {
-	const son = Date.now() + ms;
-	let sonDeger;
-	while (Date.now() < son) {
-		try {
-			sonDeger = await fn();
-			if (sonDeger) return sonDeger;
-		} catch (e) {
-			sonDeger = e;
-		}
-		await bekle(aralik);
-	}
-	throw new Error(`beklenen olmadı (${ms} ms): ${aciklama}; son: ${sonDeger instanceof Error ? sonDeger.message : JSON.stringify(sonDeger)}`);
-}
-
-// ---------------------------------------------------------------- sahte mikrofon sesi
-
-// Konuşmaya benzeyen sinyal (48 kHz mono): değişen perdede harmonikler, hece ritmi, kısa duraklamalar.
-// ses: { perde (Hz), hece (Hz), tohum } — ikinci tarayıcıdaki kişi başka bir sesle konuşur.
-function konusmaWav(dosya, saniye = 12, { perde: perdeTaban = 140, hece: heceHizi = 3.7, tohum: ilkTohum = 7 } = {}) {
-	const HIZ = 48000;
-	const N = HIZ * saniye;
-	const v = Buffer.alloc(44 + N * 2);
-	let faz = 0;
-	let tohum = ilkTohum;
-	const rastgele = () => ((tohum = (Math.imul(tohum, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff) * 2 - 1;
-	for (let i = 0; i < N; i++) {
-		const t = i / HIZ;
-		const perde = perdeTaban + 45 * Math.sin(2 * Math.PI * 0.37 * t) + 20 * Math.sin(2 * Math.PI * 2.3 * t);
-		faz += (2 * Math.PI * perde) / HIZ;
-		let s = 0;
-		for (let h = 1; h <= 24; h++) {
-			const f = h * perde;
-			const formant = Math.exp(-(((f - 500) / 300) ** 2)) + 0.6 * Math.exp(-(((f - 1500) / 400) ** 2)) + 0.35 * Math.exp(-(((f - 2600) / 500) ** 2));
-			s += (Math.sin(h * faz) / h) * (0.25 + formant);
-		}
-		const hece = Math.max(0, Math.sin(2 * Math.PI * heceHizi * t)) ** 0.6;
-		const cumle = t % 4 < 3.4 ? 1 : 0.02;
-		s = s * hece * cumle * 0.35 + rastgele() * 0.01;
-		v.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(s * 32767))), 44 + i * 2);
-	}
-	v.write('RIFF', 0);
-	v.writeUInt32LE(36 + N * 2, 4);
-	v.write('WAVEfmt ', 8);
-	v.writeUInt32LE(16, 16);
-	v.writeUInt16LE(1, 20);
-	v.writeUInt16LE(1, 22);
-	v.writeUInt32LE(HIZ, 24);
-	v.writeUInt32LE(HIZ * 2, 28);
-	v.writeUInt16LE(2, 32);
-	v.writeUInt16LE(16, 34);
-	v.write('data', 36);
-	v.writeUInt32LE(N * 2, 40);
-	fs.writeFileSync(dosya, v);
-}
-
-// ---------------------------------------------------------------- tarayıcı yardımcıları
-
-let tarayici;
-let tarayici2; // mert başka bir sesle konuşsun diye ayrı tarayıcı (sahte mikrofon tarayıcı başına tek kayıt)
-const kisiler = [];
-
-async function kisiAc(ad, { zorlaTurn = false, ikinci = false } = {}) {
-	const ctx = await (ikinci ? tarayici2 : tarayici).newContext({ permissions: ['microphone'] });
+async function kisiAc(ad, tarayici, { zorlaTurn = false } = {}) {
+	const ctx = await tarayici.newContext({ permissions: ['microphone'] });
+	if (zorlaTurn) await ctx.addInitScript(() => localStorage.setItem('zorla-turn', '1'));
 	const sayfa = await ctx.newPage();
-	const k = { ad, ctx, sayfa, hatalar: [] };
+	const k = { ad, ctx, sayfa, hatalar: [], oku: (fn, arg) => sayfa.evaluate(fn, arg), tikla: (secici) => sayfa.click(secici) };
+	// Sayfadaki koşul gerçekleşene kadar bekle.
+	k.olsun = (aciklama, fn, { arg, ms = 10000 } = {}) => kosul(`${ad}: ${aciklama}`, () => k.oku(fn, arg), ms);
+	k.gorunsun = (secici, ms = 20000) => sayfa.locator(secici).first().waitFor({ timeout: ms });
 	sayfa.on('pageerror', (e) => k.hatalar.push(e.message));
 	sayfa.on('console', (m) => {
-		// Sunucu kapalıyken tarayıcının yazdığı ağ uyarıları hata sayılmaz (beklenen durum).
-		if (m.type() === 'error' && !/Failed to load resource|favicon|WebSocket connection to .* failed/.test(m.text())) k.hatalar.push(m.text());
+		// Sunucu kapalıyken tarayıcının yazdığı ağ uyarıları beklenir.
+		if (m.type() === 'error' && !/Failed to load resource|WebSocket connection to .* failed/.test(m.text())) k.hatalar.push(m.text());
 	});
-	if (zorlaTurn) await ctx.addInitScript(() => localStorage.setItem('zorla-turn', '1'));
-	kisiler.push(k);
+	kisiler.add(k);
 	return k;
 }
-
 async function kisiKapat(k) {
-	await k.ctx.close().catch(() => {});
-	kisiler.splice(kisiler.indexOf(k), 1);
+	await k.ctx.close();
+	kisiler.delete(k);
 }
 
-const goruneneKadar = (k, secici, ms = 20000) => k.sayfa.locator(secici).first().waitFor({ state: 'visible', timeout: ms });
-
-// Listeden grubu seçip adını yazar: kapıyı çalar.
 async function kapiyiCal(k, grup) {
 	await k.sayfa.locator('#gruplar .grup-satir', { hasText: grup }).click();
 	await k.sayfa.fill('#ad', k.ad);
-	await k.sayfa.click('#gir');
+	await k.tikla('#gir');
 }
-
-// Yeni grubun ilk kişisi: sunucunun terminalinden kabul edilir.
+// Yeni grubun ilk kişisi sunucunun terminalinden kabul edilir.
 async function ilkGiren(k, grup) {
 	await kapiyiCal(k, grup);
 	await sunucu.yanitla('e', k.ad, grup);
 }
-
-async function kapidanGir(k, yonetici) {
+async function kapidanGir(k, icerideki) {
 	await k.sayfa.goto(sunucu.adres);
 	await kapiyiCal(k, 'lise');
-	const kart = yonetici.sayfa.locator('#istekler .istek', { hasText: k.ad });
-	await kart.waitFor({ timeout: 30000 });
-	await kart.getByRole('button', { name: 'Kabul et' }).click();
-	await goruneneKadar(k, '#uygulama', 30000);
+	await icerideki.sayfa.locator('#istekler .istek', { hasText: k.ad }).getByRole('button', { name: 'Kabul et' }).click();
+	await k.gorunsun('#uygulama');
 }
-
 async function sesliyeGir(k, kanal = 'Sesli Sohbet') {
 	await k.sayfa.locator('#ses-kanallari .kanal', { hasText: kanal }).click();
-	await goruneneKadar(k, '#ses-karti');
+	await k.gorunsun('#ses-karti');
 }
+const kanaldakiler = (k) => k.oku(() => kanallar.find((x) => x.ad === 'Sesli Sohbet').kisiler?.map((p) => p.ad).sort() || []);
 
-// Sayfadaki ses durumunu oku (betiklerin üst düzey değişkenleri sayfa betiğinden görünür). Her kanal
-// (mikrofon, yayın sesi, görüntü) kendi alıcı/gönderici istatistiğinden okunur: bağlantıda birden
-// çok ses kaydı vardır.
-function durumu(k) {
-	return k.sayfa.evaluate(async () => {
-		const sonuc = { bagliyim, sesKanal, mik: mikrofon ? mikrofon.getAudioTracks()[0].readyState : null, esler: {} };
-		const oku = async (nesne, tur) => {
-			let bulunan = null;
-			let tip = null;
-			if (!nesne) return { kayit: null, tip };
-			const r = await nesne.getStats();
-			r.forEach((s) => {
-				if (s.type === tur) bulunan = s;
-				if (s.type === 'transport' && s.selectedCandidatePairId) {
-					const c = r.get(s.selectedCandidatePairId);
-					const y = c && r.get(c.localCandidateId);
-					const u = c && r.get(c.remoteCandidateId);
-					tip = y && u ? (y.candidateType === 'relay' || u.candidateType === 'relay' ? 'TURN' : 'P2P') : null;
-				}
-			});
-			return { kayit: bulunan, tip };
+// ---------------------------------------------------------------- ölçüm
+
+// Sayfadaki bağlantılar ve istatistikleri (betiklerin üst düzey adları sayfada görünür).
+const durumu = (k) =>
+	k.oku(async () => {
+		const bul = (rapor, tur) => [...rapor.values()].find((s) => s.type === tur) || {};
+		const kanal = async (tr) => {
+			const gelen = tr ? bul(await tr.receiver.getStats(), 'inbound-rtp') : {};
+			const giden = tr ? bul(await tr.sender.getStats(), 'outbound-rtp') : {};
+			return { enerji: gelen.totalAudioEnergy || 0, kare: gelen.framesDecoded || 0, gelen: gelen.bytesReceived || 0, giden: giden.bytesSent || 0 };
 		};
+		const sonuc = { bagliyim, sesKanal, esler: {} };
 		for (const [ad, es] of esler) {
-			const o = { durum: es.pc ? es.pc.connectionState : 'yok', oturum: es.oturum, caliyor: !!(es.ses && es.ses.srcObject && !es.ses.paused) };
-			if (es.pc && es.tr) {
-				const gelen = await oku(es.tr.receiver, 'inbound-rtp');
-				const giden = await oku(es.tr.sender, 'outbound-rtp');
-				if (gelen.kayit) Object.assign(o, { gelenBayt: gelen.kayit.bytesReceived || 0, enerji: gelen.kayit.totalAudioEnergy || 0 });
-				if (giden.kayit) o.gidenBayt = giden.kayit.bytesSent || 0;
-				o.tip = gelen.tip || giden.tip;
-				const ys = await oku(es.trSes && es.trSes.receiver, 'inbound-rtp');
-				const ysg = await oku(es.trSes && es.trSes.sender, 'outbound-rtp');
-				const g = await oku(es.trGoruntu && es.trGoruntu.receiver, 'inbound-rtp');
-				const gg = await oku(es.trGoruntu && es.trGoruntu.sender, 'outbound-rtp');
-				o.yayinEnerji = ys.kayit ? ys.kayit.totalAudioEnergy || 0 : 0;
-				o.yayinGelenBayt = ys.kayit ? ys.kayit.bytesReceived || 0 : 0;
-				o.yayinGidenBayt = ysg.kayit ? ysg.kayit.bytesSent || 0 : 0;
-				o.kare = g.kayit ? g.kayit.framesDecoded || 0 : 0;
-				o.kareGenislik = g.kayit ? g.kayit.frameWidth || 0 : 0;
-				o.goruntuGidenBayt = gg.kayit ? gg.kayit.bytesSent || 0 : 0;
-			}
-			sonuc.esler[ad] = o;
+			const rapor = es.pc ? await es.pc.getStats() : new Map();
+			const yol = rapor.get(bul(rapor, 'transport').selectedCandidatePairId);
+			const turn = yol && [yol.localCandidateId, yol.remoteCandidateId].some((id) => rapor.get(id)?.candidateType === 'relay');
+			const { oge } = es.mik;
+			sonuc.esler[ad] = { durum: es.pc?.connectionState, oturum: es.oturum, caliyor: !!oge.srcObject && !oge.paused, tip: turn ? 'TURN' : 'P2P', mik: await kanal(es.mik.tr), yayin: await kanal(es.yayin.tr), goruntu: await kanal(es.goruntu.tr) };
 		}
 		return sonuc;
 	});
-}
+const oturumlar = async (k) => Object.fromEntries(Object.entries((await durumu(k)).esler).map(([ad, x]) => [ad, x.oturum]));
 
-// k, ad'ın sesini gerçekten alana kadar bekle (bağlantı "connected" görünse de ses akmıyor olabilir:
-// ör. TURN yeniden başladı, eski bağlantı birkaç saniye daha bağlı görünür).
-async function sesGelenekadar(k, ad, ms = 60000) {
-	return bekleKosul(`${k.ad} ← ${ad} ses akıyor`, async () => {
-		const o = await sesOlc(k, ad, 1500);
-		return o.enerji > SES_VAR / 2 ? o : false;
-	}, ms, 100);
-}
-
-// k, adlar'daki herkese bağlı mı (connected) ve onların sesini çalıyor mu?
-async function baglantilarHazir(k, adlar, ms = 30000) {
-	return bekleKosul(`${k.ad} → ${adlar.join(', ')} bağlı`, async () => {
-		const d = await durumu(k);
-		return adlar.every((ad) => d.esler[ad] && d.esler[ad].durum === 'connected' && d.esler[ad].caliyor) ? d : false;
-	}, ms);
-}
-
-// ms boyunca k'nin ad'dan aldığı ses: enerji ve bayt artışı, giden kbps.
-async function sesOlc(k, ad, ms = 2500) {
-	const d1 = await durumu(k);
+// ms boyunca k ile ad arasında akan: kanal başına enerji, kare ve bit hızı (kbps).
+async function akan(k, ad, ms = 2500) {
+	const once = (await durumu(k)).esler[ad];
 	await bekle(ms);
-	const d2 = await durumu(k);
-	const a = d1.esler[ad] || {};
-	const b = d2.esler[ad] || {};
-	return {
-		enerji: (b.enerji || 0) - (a.enerji || 0),
-		gelenKbps: (((b.gelenBayt || 0) - (a.gelenBayt || 0)) * 8) / ms,
-		gidenKbps: (((b.gidenBayt || 0) - (a.gidenBayt || 0)) * 8) / ms,
-		tip: b.tip,
-		oturum: b.oturum,
+	const sonra = (await durumu(k)).esler[ad];
+	const fark = (kanal) => {
+		const [a, b] = [once[kanal], sonra[kanal]];
+		return { enerji: b.enerji - a.enerji, kare: b.kare - a.kare, gelen: ((b.gelen - a.gelen) * 8) / ms, giden: ((b.giden - a.giden) * 8) / ms };
 	};
+	return { mik: fark('mik'), yayin: fark('yayin'), goruntu: fark('goruntu'), tip: sonra.tip };
 }
-const SES_VAR = 0.02; // 2,5 sn'de konuşma ~0,3-1; sessizlik ~0
-const SES_YOK = 0.002;
-
-async function duyuyor(k, ad, aciklama) {
-	const o = await sesOlc(k, ad);
-	assert.ok(o.enerji > SES_VAR, `${aciklama || k.ad + ' → ' + ad}: ses gelmiyor (enerji ${o.enerji.toFixed(4)}, ${o.gelenKbps.toFixed(1)} kbps)`);
+async function duyuyor(k, ad, aciklama = `${k.ad} ← ${ad}`) {
+	const o = await akan(k, ad);
+	assert.ok(o.mik.enerji > SES_VAR, `${aciklama}: ses gelmiyor (${JSON.stringify(o.mik)})`);
 	return o;
 }
+async function duymuyor(k, ad, aciklama) {
+	const { enerji } = (await akan(k, ad)).mik;
+	assert.ok(enerji < SES_YOK, `${aciklama}: ses gelmemeli (${enerji})`);
+}
+// Bağlantı "connected" görünse de ses akmıyor olabilir (TURN yeniden başladı): akana kadar bekle.
+const akmaya = (k, ad, kanal, ms = 20000) => kosul(`${k.ad} ← ${ad} ${kanal} sesi akıyor`, async () => (await akan(k, ad, 1500))[kanal].enerji > SES_VAR / 2, ms);
+const baglansin = (k, adlar, ms = 40000) =>
+	kosul(`${k.ad} → ${adlar} bağlı`, async () => {
+		const { esler } = await durumu(k);
+		return adlar.every((ad) => esler[ad].durum === 'connected' && esler[ad].caliyor);
+	}, ms, 200);
 
-// Mesaj alanının dibine uzaklık (px) ve "Yeni mesaj ↓" düğmesi görünüyor mu.
-function dipDurumu(k) {
-	return k.sayfa.evaluate(() => {
-		const a = document.getElementById('mesaj-alani');
-		return { fark: Math.round(a.scrollHeight - a.scrollTop - a.clientHeight), dugme: !document.getElementById('yeni-mesaj').hidden, adet: mesajVerisi.length };
-	});
-}
-const mesajYaz = (k, metin) => k.sayfa.evaluate((metin) => gonder({ type: 'yazi', kanal: aktifKanal, metin }), metin);
-async function mesajGelene(k, adet) {
-	await bekleKosul(`${k.ad} ${adet} mesaj gördü`, async () => (await dipDurumu(k)).adet >= adet, 10000, 100);
-	await bekle(300); // kaydırma/yerleşim otursun
-	return dipDurumu(k);
-}
+// ---------------------------------------------------------------- paylaşım
 
-async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
-	return k.sayfa.evaluate((kanal) => {
-		const k = kanallar.find((x) => x.ad === kanal);
-		return k ? (k.kisiler || []).map((p) => p.ad).sort() : [];
-	}, kanal);
+async function paylas(k, secim) {
+	await k.tikla('#yayin-ac');
+	await k.sayfa.locator('#yayin-menu button', { hasText: secim }).click();
 }
+const kendiKartinda = (k, dugme) => k.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: dugme }).click();
+// ad'ın kartı k'de: { ekransiz, isik } ya da null.
+const kart = (k, ad) =>
+	k.oku((ad) => {
+		const e = document.querySelector(`#yayinlar .yayin-kart[data-ad="${ad}"]`);
+		return e && { ekransiz: /ekransız paylaşıyor/.test(e.textContent) && e.querySelector('.yayin-sahne').hidden && !e.querySelector('.yayin-ses').hidden, isik: e.classList.contains('ses-var') };
+	}, ad);
+const ekransizGorunsun = (k, ad) => kosul(`${k.ad}: ${ad} ekransız paylaşıyor görünür`, async () => (await kart(k, ad))?.ekransiz);
+const ekraniGorunsun = (k, ad) =>
+	k.olsun(`${ad} ekranı oynuyor`, (ad) => {
+		const v = document.querySelector(`#yayinlar .yayin-kart[data-ad="${ad}"] video`);
+		return v?.videoWidth > 0 && !v.paused;
+	}, { arg: ad, ms: 20000 });
+const gonderdigi = (k, ses, goruntu) =>
+	k.olsun(`gönderdiği ses: ${ses}, görüntü: ${goruntu}`, ([ses, goruntu]) => [...esler.values()].every((es) => es.yayin.tr.sender.track === (ses ? yayin.ses : null) && es.goruntu.tr.sender.track === (goruntu ? yayin.goruntu : null)), { arg: [ses, goruntu] });
+const paylasimBitsin = () => Promise.all([...kisiler].map((k) => k.olsun('kart kalktı', () => !document.querySelector('.yayin-kart'))));
+// Firefox gibi: ekran paylaşımı ses vermez, paylaşılan ses bir ses aygıtından alınır.
+const firefoxGibi = (k, olsun) =>
+	k.oku((olsun) => {
+		window.asilEkranSesiVar ??= ekranSesiVar;
+		window.ekranSesiVar = olsun ? () => false : window.asilEkranSesiVar;
+	}, olsun);
 
 // ---------------------------------------------------------------- denemeler
 
-(async () => {
-	const wav = path.join(GECICI, 'konusma.wav');
-	konusmaWav(wav);
-	// İkinci ses (mert): başka perde ve hece hızı. Herkes aynı kaydı çalınca kanaldakilerin sesini
-	// çıkarma denemesinde bir kişinin referansı ötekinin yankısıyla da ilintili olurdu (gerçekte olmaz).
-	const wav2 = path.join(GECICI, 'konusma2.wav');
-	konusmaWav(wav2, 12, { perde: 205, hece: 4.3, tohum: 99 });
+calistir(async () => {
+	// mert başka bir tarayıcıda, başka bir sesle: herkes aynı kaydı çalınca kanaldakilerin sesini çıkarma denemesinde bir
+	// kişinin sesi ötekinin yankısına benzerdi.
+	const [ses1, ses2] = ['konusma1.wav', 'konusma2.wav'].map((ad) => path.join(GECICI, ad));
+	wavYaz(ses1, [konusma(12)]);
+	wavYaz(ses2, [konusma(12, { perde: 205, hece: 4.3, tohum: 99 })]);
 	await sunucuBaslat();
-	const ac = (dosya) =>
-		chromium.launch({
-			executablePath: process.env.CHROMIUM_YOLU || undefined,
-			args: [
-				'--use-fake-ui-for-media-stream',
-				'--use-fake-device-for-media-stream',
-				'--use-file-for-fake-audio-capture=' + dosya,
-				'--autoplay-policy=no-user-gesture-required',
-				// Ekran paylaşımı: seçim penceresi yerine sahte ekran (ve sahte sistem sesi).
-				'--auto-select-desktop-capture-source=Entire screen',
-			],
-		});
-	tarayici = await ac(wav);
-	tarayici2 = await ac(wav2);
-	console.log(`tarayıcı denemesi: ${sunucu.adres} (${tarayici.version()})`);
+	const arg = ['--auto-select-desktop-capture-source=Entire screen']; // ekran seçim penceresi yerine sahte ekran ve sesi
+	const [tarayici, tarayici2] = await Promise.all([ses1, ses2].map((ses) => chromiumAc(ses, { arg })));
+	const [taha, zeynep, mert] = await Promise.all([kisiAc('taha', tarayici), kisiAc('zeynep', tarayici), kisiAc('mert', tarayici2)]);
+	const ucu = [taha, zeynep, mert];
+	dene.hatada = async () => (await Promise.all([...kisiler].map(async (k) => `     [${k.ad}] ${JSON.stringify(await durumu(k).catch((h) => h.message))}`))).join('\n');
 
-	const taha = await kisiAc('taha');
-	const zeynep = await kisiAc('zeynep');
-	const mert = await kisiAc('mert', { ikinci: true });
-
-	await dene('giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul (arayüzden)', async () => {
+	await dene('giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul', async () => {
 		await taha.sayfa.goto(sunucu.adres);
 		await ilkGiren(taha, 'lise');
-		await goruneneKadar(taha, '#uygulama');
-		assert.equal(await taha.sayfa.textContent('#ben-ad'), 'taha');
-		assert.equal(await taha.sayfa.textContent('#grup-ad'), 'lise');
+		await taha.gorunsun('#uygulama');
+		assert.deepEqual([await taha.sayfa.textContent('#ben-ad'), await taha.sayfa.textContent('#grup-ad')], ['taha', 'lise']);
 		await kapidanGir(zeynep, taha);
 		await kapidanGir(mert, taha);
-		const { id } = await sunucu.grup('lise');
-		assert.match(await zeynep.sayfa.evaluate((id) => localStorage.getItem('anahtar-' + id), id), /^[0-9a-f]{128}$/);
-		await bekleKosul('üye listesi 3 çevrimiçi', async () => (await taha.sayfa.locator('#uye-listesi .uye:not(.cevrimdisi)').count()) === 3);
+		assert.match(await zeynep.oku((id) => localStorage.getItem('anahtar-' + id), (await sunucu.grup('lise')).id), /^[0-9a-f]{128}$/);
+		await taha.olsun('üye listesinde 3 çevrimiçi', () => document.querySelectorAll('#uye-listesi .uye:not(.cevrimdisi)').length === 3);
 	});
 
-	await dene('ses: üç kişilik mesh, herkes herkesi duyuyor (gerçek ses enerjisi)', async () => {
-		await sesliyeGir(taha);
-		await sesliyeGir(zeynep);
-		await sesliyeGir(mert);
-		await baglantilarHazir(taha, ['zeynep', 'mert']);
-		await baglantilarHazir(zeynep, ['taha', 'mert']);
-		await baglantilarHazir(mert, ['taha', 'zeynep']);
-		for (const [k, adlar] of [[taha, ['zeynep', 'mert']], [zeynep, ['taha', 'mert']], [mert, ['taha', 'zeynep']]]) {
-			for (const ad of adlar) await duyuyor(k, ad);
-		}
-		assert.deepEqual(await sidebarKisileri(taha), ['mert', 'taha', 'zeynep']);
-		assert.equal(await taha.sayfa.locator('#ses-kisiler .ses-kisi').count(), 3, 'ses kartında 3 kişi (kendisi dahil)');
-		// Bağlantı türü ortadaki kartta: doğrudan (P2P) yeşil, turuncu değil.
-		await bekleKosul('P2P bilgisi göründü', () => taha.sayfa.evaluate(() => /P2P/.test(document.querySelector('#ses-kisiler .ses-kisi[data-ad="zeynep"] .ses-istatistik').textContent)));
-		assert.equal(await taha.sayfa.evaluate(() => document.querySelectorAll('#ses-kisiler .ses-istatistik.turn').length), 0, 'P2P bağlantı turuncu görünmemeli');
+	await dene('ses: üç kişi birbirini doğrudan (P2P) duyar', async () => {
+		for (const k of ucu) await sesliyeGir(k);
+		await Promise.all(
+			ucu.map(async (k) => {
+				const otekiler = ucu.filter((x) => x !== k).map((x) => x.ad);
+				await baglansin(k, otekiler);
+				await Promise.all(otekiler.map((ad) => duyuyor(k, ad)));
+			}),
+		);
+		assert.deepEqual(await kanaldakiler(taha), ['mert', 'taha', 'zeynep']);
+		assert.equal(await taha.sayfa.locator('#ses-kisiler .ses-kisi').count(), 3, 'kartta kendisi de var');
+		await taha.olsun('yol P2P yazıyor, turuncu değil', () => [...document.querySelectorAll('#ses-kisiler .ses-kisi:not(#ben-ses-satir) .ses-istatistik')].every((e) => /P2P/.test(e.textContent) && !e.classList.contains('turn')));
 	});
 
-	await dene('debug paneli: herkes yalnızca kendi bağlantılarını görür: iki yönün paketleri, kaybı ve ping', async () => {
+	await dene('debug paneli: herkes yalnızca kendi bağlantılarını görür; iki yönün paketleri, kaybı ve ping', async () => {
 		// { zeynep: { gelen: [kayıp, paket], giden: [kayıp, paket], ping } }
 		const oku = (k) =>
-			k.sayfa.evaluate(() => {
+			k.oku(() => {
 				const sayi = (s) => Number(s.replace(/\./g, ''));
-				return Object.fromEntries(
-					[...document.querySelectorAll('#debug-kisiler tr')].map((tr) => {
-						const yonler = [...tr.querySelectorAll('td:first-child small')].map((x) => /^(\S+): ([\d.]+) \/ ([\d.]+)/.exec(x.textContent));
-						return [tr.querySelector('b').textContent, { ...Object.fromEntries(yonler.map(([, yon, kayip, paket]) => [yon, [sayi(kayip), sayi(paket)]])), ping: tr.lastChild.textContent }];
-					}),
-				);
+				const yonleri = (tr) => [...tr.querySelectorAll('td:first-child small')].map((x) => /^(\S+): ([\d.]+) \/ ([\d.]+)/.exec(x.textContent)).map(([, yon, kayip, paket]) => [yon, [sayi(kayip), sayi(paket)]]);
+				return Object.fromEntries([...document.querySelectorAll('#debug-kisiler tr')].map((tr) => [tr.querySelector('b').textContent, { ...Object.fromEntries(yonleri(tr)), ping: parseInt(tr.lastChild.textContent, 10) }]));
 			});
-		for (const k of [taha, zeynep]) await k.sayfa.click('#kart-debug');
-		const olculdu = async (k, otekiler) => {
-			const o = await oku(k);
-			return Object.keys(o).join() === otekiler.join() && Object.values(o).every((x) => /^\d+ ms$/.test(x.ping) && x.gelen && x.giden && x.gelen[1] > 100 && x.giden[1] > 100) && o;
+		const olculen = async (k, otekiler) => {
+			await k.tikla('#kart-debug');
+			return kosul(`${k.ad} iki kişiyle bağlantısını gördü`, async () => {
+				const o = await oku(k);
+				return Object.keys(o).join() === otekiler.join() && Object.values(o).every((x) => x.ping >= 0 && x.gelen[1] > 100 && x.giden[1] > 100) && o;
+			}, 20000);
 		};
-		const [t, z] = await Promise.all([[taha, ['mert', 'zeynep']], [zeynep, ['mert', 'taha']]].map(([k, otekiler]) => bekleKosul(`${k.ad} iki kişiyle bağlantısını gördü`, () => olculdu(k, otekiler))));
-		console.log('     taha: ' + Object.entries(t).map(([ad, x]) => `${ad}: gelen ${x.gelen.join(' / ')}, giden ${x.giden.join(' / ')}, ${x.ping}`).join(' | '));
-		// Aynı makinede kayıp ve gecikme yok denecek kadar az olmalı; birinin gideni ötekinin gelenidir.
-		for (const x of [...Object.values(t), ...Object.values(z)]) assert.ok(parseInt(x.ping, 10) < 100 && [x.gelen, x.giden].every(([kayip, paket]) => kayip / paket < 0.02), JSON.stringify(x));
+		const [t, z] = await Promise.all([olculen(taha, ['mert', 'zeynep']), olculen(zeynep, ['mert', 'taha'])]);
+		// Aynı makinede kayıp ve gecikme yok denecek kadar az; birinin gideni ötekinin gelenidir.
+		for (const x of [...Object.values(t), ...Object.values(z)]) assert.ok(x.ping < 100 && [x.gelen, x.giden].every(([kayip, paket]) => kayip / paket < 0.02), JSON.stringify(x));
 		for (const [a, b] of [[t.zeynep.giden, z.taha.gelen], [z.taha.giden, t.zeynep.gelen]]) assert.ok(Math.abs(a[1] - b[1]) < 400, `gönderilen ${a[1]}, alınan ${b[1]}`);
 		for (const k of [taha, zeynep]) await k.sayfa.keyboard.press('Escape');
 		assert.equal(await taha.sayfa.isVisible('#debug'), false);
+		return JSON.stringify(t);
 	});
 
+	const mesajYaz = (k, metin) => k.oku((metin) => gonder({ type: 'yazi', kanal: aktifKanal, metin }), metin);
+	const mesajlari = (k) => k.sayfa.textContent('#mesajlar');
+
 	await dene('gruplar: başka gruba geçince hiçbir şey taşınmaz; dönünce ad sorulmaz', async () => {
-		const deniz = await kisiAc('deniz');
+		const deniz = await kisiAc('deniz', tarayici);
 		await kapidanGir(deniz, taha);
 		await mesajYaz(deniz, 'yalnızca lisede');
-		await bekleKosul('mesaj lisede görüldü', async () => /yalnızca lisede/.test(await deniz.sayfa.textContent('#mesajlar')));
-		await deniz.sayfa.click('#grup-degistir');
+		await kosul('mesaj lisede', async () => /yalnızca lisede/.test(await mesajlari(deniz)));
+		await deniz.tikla('#grup-degistir');
 		await ilkGiren(deniz, 'aile');
-		await bekleKosul('aileye girdi', () => deniz.sayfa.evaluate(() => bagliyim && grup.ad === 'aile'));
-		await bekleKosul('ailede geçmiş geldi ve boş', async () => /Henüz mesaj yok/.test(await deniz.sayfa.textContent('#mesajlar')));
-		assert.equal(await deniz.sayfa.locator('#uye-listesi .uye').count(), 1, 'ailede yalnızca kendisi');
-		await deniz.sayfa.click('#grup-degistir');
+		await deniz.olsun('aileye girdi', () => bagliyim && grup.ad === 'aile');
+		await kosul('ailede geçmiş boş', async () => /Henüz mesaj yok/.test(await mesajlari(deniz)));
+		assert.equal(await deniz.sayfa.locator('#uye-listesi .uye').count(), 1);
+		await deniz.tikla('#grup-degistir');
 		await deniz.sayfa.locator('#gruplar .grup-satir', { hasText: 'lise' }).click();
-		await bekleKosul('liseye ad sorulmadan döndü', () => deniz.sayfa.evaluate(() => bagliyim && grup.ad === 'lise'));
-		await bekleKosul('mesajı duruyor', async () => /yalnızca lisede/.test(await deniz.sayfa.textContent('#mesajlar')));
+		await deniz.olsun('liseye döndü', () => bagliyim && grup.ad === 'lise');
+		await kosul('mesajı duruyor', async () => /yalnızca lisede/.test(await mesajlari(deniz)));
 		assert.deepEqual(deniz.hatalar, []);
 		await kisiKapat(deniz);
 	});
 
-	await dene('sohbet: ses kartı açıkken ve ekran küçülünce (telefon klavyesi) yeni mesajda dipte kalınır; yukarı bakan bölünmez', async () => {
-		// Kaydırılacak kadar mesaj (kişi başı 10 sn'de 12 mesaj sınırı: iki kişiden).
-		const a0 = (await dipDurumu(taha)).adet;
-		for (let i = 0; i < 10; i++) await mesajYaz(zeynep, `doldurma ${i}\nikinci satır\nüçüncü satır`);
-		for (let i = 10; i < 20; i++) await mesajYaz(mert, `doldurma ${i}\nikinci satır\nüçüncü satır`);
-		let d = await mesajGelene(taha, a0 + 20);
-		assert.ok(d.fark <= 2 && !d.dugme, 'ses kartı açıkken gelen mesajlarda dipte kalınmalı: ' + JSON.stringify(d));
-		// Klavye açıldı gibi: görünen alan küçülür (kaydırma olayı olmadan dip aşağıda kalırdı).
+	await dene('sohbet: ses kartı açıkken ve ekran küçülünce (telefon klavyesi) dipte kalınır; yukarı bakan bölünmez', async () => {
+		// Dibe uzaklık (px) ve "Yeni mesajlar" düğmesi görünüyor mu.
+		const dip = () => taha.oku(() => [Math.round($('mesaj-alani').scrollHeight - $('mesaj-alani').scrollTop - $('mesaj-alani').clientHeight), !$('yeni-mesaj').hidden]);
+		const dipte = async (aciklama) => {
+			await bekle(300);
+			const [fark, dugme] = await dip();
+			assert.ok(fark <= 2 && !dugme, `${aciklama}: dipte kalınmalı (${fark} px, düğme ${dugme})`);
+		};
+		let sayi = await taha.oku(() => mesajVerisi.length);
+		const gelsin = async (k, metin, n = 1) => {
+			for (let i = 0; i < n; i++) await mesajYaz(k, metin);
+			sayi += n;
+			await taha.olsun('mesajlar geldi', (n) => mesajVerisi.length >= n, { arg: sayi });
+		};
+		for (const k of [zeynep, mert]) await gelsin(k, 'doldurma\nikinci satır\nüçüncü satır', 10); // kişi başına 10 sn'de 12 mesaj
+		await dipte('ses kartı açıkken');
 		await taha.sayfa.setViewportSize({ width: 1280, height: 420 });
-		await bekle(400);
-		assert.ok((await dipDurumu(taha)).fark <= 2, 'alan küçülünce dipte kalınmalı');
-		await mesajYaz(zeynep, 'klavye açıkken gelen');
-		d = await mesajGelene(taha, a0 + 21);
-		assert.ok(d.fark <= 2 && !d.dugme, 'alan küçükken gelen mesajda dibe inilmeli: ' + JSON.stringify(d));
+		await dipte('alan küçülünce');
+		await gelsin(zeynep, 'klavye açıkken');
+		await dipte('alan küçükken gelen');
 		await taha.sayfa.setViewportSize({ width: 1280, height: 720 });
-		await bekle(400);
-		// Yukarı kaydıran okurken bölünmez: düğme çıkar, düğmeyle dibe iner.
-		await taha.sayfa.mouse.move(640, 300);
-		await taha.sayfa.mouse.wheel(0, -600);
-		await bekle(600);
-		await mesajYaz(mert, 'yukarıdayken gelen');
-		d = await mesajGelene(taha, a0 + 22);
-		assert.ok(d.fark > 300 && d.dugme, 'yukarı bakan aşağı çekilmemeli, "yeni mesaj" düğmesi çıkmalı: ' + JSON.stringify(d));
-		await taha.sayfa.click('#yeni-mesaj');
 		await bekle(300);
-		assert.ok((await dipDurumu(taha)).fark <= 2, 'düğme dibe indirmeli');
+		await taha.oku(() => $('mesaj-alani').scrollBy(0, -600));
+		await bekle(300);
+		await gelsin(mert, 'yukarıdayken');
+		await bekle(300);
+		const [fark, dugme] = await dip();
+		assert.ok(fark > 300 && dugme, `yukarı bakan aşağı çekilmemeli (${fark} px, düğme ${dugme})`);
+		await taha.tikla('#yeni-mesaj');
+		await dipte('düğmeyle');
 	});
 
-	await dene('resim büyüteci: uzun dikey resim tam genişlikte açılır, altına kadar kaydırılabilir', async () => {
-		const a0 = (await dipDurumu(taha)).adet;
-		await zeynep.sayfa.evaluate(async () => {
-			const c = document.createElement('canvas');
-			c.width = 500;
-			c.height = 3600;
-			const x = c.getContext('2d');
-			const g = x.createLinearGradient(0, 0, 0, c.height);
-			g.addColorStop(0, '#e44');
-			g.addColorStop(1, '#44e');
-			x.fillStyle = g;
-			x.fillRect(0, 0, c.width, c.height);
-			const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
-			// P2P: resim sunucuya yüklenmez; diğerleri önizlemeyi doğrudan zeynep'ten alır.
-			dosyalariPaylas([new File([blob], 'uzun.png', { type: 'image/png' })]);
+	await dene('resim büyüteci: uzun resim paylaşandan doğrudan gelir, tam genişlikte açılıp altına kadar kaydırılır', async () => {
+		await zeynep.oku(async () => {
+			const c = Object.assign(document.createElement('canvas'), { width: 500, height: 3600 });
+			c.getContext('2d').fillRect(0, 0, 250, 3600);
+			dosyalariPaylas([new File([await new Promise((r) => c.toBlob(r))], 'uzun.png', { type: 'image/png' })]);
 		});
-		await mesajGelene(taha, a0 + 1);
 		const resim = taha.sayfa.locator('#mesajlar img.onizleme').last();
-		await bekleKosul('önizleme yüklendi', () => resim.evaluate((r) => r.complete && r.naturalWidth > 0));
-		await bekle(400);
-		assert.ok((await dipDurumu(taha)).fark <= 2, 'resim yüklenince dipte kalınmalı');
+		await kosul('önizleme yüklendi', () => resim.evaluate((r) => r.complete && r.naturalWidth > 0));
 		await resim.click();
-		await bekleKosul('büyüteç tam genişlikte açıldı', () => taha.sayfa.evaluate(() => !document.getElementById('buyutec').hidden && document.getElementById('buyutec').classList.contains('tam')));
-		const k = await taha.sayfa.evaluate(() => {
-			const k = document.getElementById('buyutec-kaydir');
-			return { sh: k.scrollHeight, ch: k.clientHeight };
-		});
-		assert.ok(k.sh > k.ch * 2, 'uzun resim kaydırılabilir olmalı: ' + JSON.stringify(k));
+		await taha.olsun('tam genişlikte açıldı', () => !$('buyutec').hidden && $('buyutec').classList.contains('tam') && $('buyutec-kaydir').scrollHeight > 2 * $('buyutec-kaydir').clientHeight);
 		await taha.sayfa.mouse.move(640, 360);
 		await taha.sayfa.mouse.wheel(0, 4000);
-		await bekleKosul('büyüteçte aşağı kaydı', () => taha.sayfa.evaluate(() => document.getElementById('buyutec-kaydir').scrollTop > 1500), 5000);
+		await taha.olsun('aşağı kaydı', () => $('buyutec-kaydir').scrollTop > 1500);
 		await taha.sayfa.keyboard.press('Escape');
-		await bekleKosul('büyüteç kapandı', () => taha.sayfa.evaluate(() => document.getElementById('buyutec').hidden), 5000);
+		await taha.olsun('kapandı', () => $('buyutec').hidden);
 	});
 
-	await dene('ses kalitesi: Opus ~96 kbps gönderiliyor (tarayıcının kendi seçimi ~30 kbps)', async () => {
-		const o = await sesOlc(taha, 'zeynep', 4000);
-		console.log(`     taha → zeynep giden ${o.gidenKbps.toFixed(1)} kbps, zeynep → taha gelen ${o.gelenKbps.toFixed(1)} kbps (${o.tip})`);
-		assert.ok(o.gidenKbps > 70, 'giden bit hızı düşük: ' + o.gidenKbps.toFixed(1));
-		assert.ok(o.gelenKbps > 70, 'gelen bit hızı düşük: ' + o.gelenKbps.toFixed(1));
-		const fmtp = await taha.sayfa.evaluate(() => esler.get('zeynep').pc.remoteDescription.sdp.match(/a=fmtp:\d+ .*maxaveragebitrate=\d+.*/)?.[0] || '');
-		assert.match(fmtp, /useinbandfec=1/);
-		assert.match(fmtp, /maxaveragebitrate=96000/);
-	});
-
-	await dene('kayıplara karşı yedek (RED): mikrofon ve paylaşım kanalında iki yönde de anlaşılıyor, her paket bir öncekinin kopyasını taşıyor', async () => {
-		// Teklif eden (taha > mert, zeynep > taha) ve yanıtlayan taraf: gönderilen kodek RED, SDP'de RED önde.
-		const durumlar = await Promise.all(
-			[taha, zeynep, mert].map((k) =>
-				k.sayfa.evaluate(() =>
-					[...esler.values()].map((e) => ({
-						ad: e.ad,
-						teklifci: e.teklifci,
-						mik: e.tr.sender.getParameters().codecs.map((c) => c.mimeType)[0],
-						yayin: e.trSes.sender.getParameters().codecs.map((c) => c.mimeType)[0],
-						sira: (e.pc.remoteDescription.sdp.match(/m=audio \d+ \S+ (\d+)/g) || []).map((m) => m.split(' ').pop()),
-						red: (e.pc.remoteDescription.sdp.match(/a=rtpmap:(\d+) red\/48000/) || [])[1],
-					})),
-				),
-			),
-		);
-		for (const [i, liste] of durumlar.entries()) {
-			for (const x of liste) {
-				const kim = `${['taha', 'zeynep', 'mert'][i]} → ${x.ad} (${x.teklifci ? 'teklif eden' : 'yanıtlayan'})`;
-				assert.equal(x.mik, 'audio/red', `${kim}: mikrofon RED'le gitmeli`);
-				assert.equal(x.yayin, 'audio/red', `${kim}: paylaşımın sesi RED'le gitmeli`);
-				assert.ok(x.red && x.sira.length === 2 && x.sira.every((pt) => pt === x.red), `${kim}: karşının SDP'sinde RED önde olmalı: ${JSON.stringify(x)}`);
+	await dene('kalite ve kayıplara karşı yedek (RED): 96 kbps Opus, iki kanalda ve iki yönde yedekli', async () => {
+		for (const k of ucu) {
+			const anlasilan = await k.oku(() =>
+				[...esler.values()].map((es) => ({
+					ad: es.ad,
+					kodekler: [es.mik, es.yayin].map(({ tr }) => tr.sender.getParameters().codecs[0].mimeType),
+					fmtp: es.pc.remoteDescription.sdp.match(/a=fmtp:\d+ .*maxaveragebitrate=\d+.*/)?.[0],
+				})),
+			);
+			for (const x of anlasilan) {
+				assert.deepEqual(x.kodekler, ['audio/red', 'audio/red'], `${k.ad} → ${x.ad}`);
+				assert.ok(['useinbandfec=1', 'maxaveragebitrate=96000'].every((ayar) => x.fmtp.includes(ayar)), `${k.ad} → ${x.ad}: ${x.fmtp}`);
 			}
 		}
-		// Hatta giden: Opus'un (~96 kbps) yaklaşık iki katı.
-		const o = await sesOlc(taha, 'zeynep', 4000);
-		console.log(`     RED'le taha → zeynep giden ${o.gidenKbps.toFixed(1)} kbps, gelen ${o.gelenKbps.toFixed(1)} kbps`);
-		assert.ok(o.gidenKbps > 130 && o.gelenKbps > 130, 'RED yedeği gitmiyor gibi: ' + o.gidenKbps.toFixed(1) + ' / ' + o.gelenKbps.toFixed(1));
+		const { mik } = await akan(taha, 'zeynep', 4000);
+		assert.ok(mik.giden > 130 && mik.gelen > 130, `Opus'un yaklaşık iki katı gitmeli: ${JSON.stringify(mik)}`); // yedeksiz ~96, tarayıcının seçimi ~30
+		return `taha ↔ zeynep giden ${mik.giden.toFixed(0)}, gelen ${mik.gelen.toFixed(0)} kbps`;
 	});
 
-	await dene('susturma ve sağırlaştırma: ses gerçekten kesiliyor, diğerlerine simge gidiyor', async () => {
-		await zeynep.sayfa.click('#ben-mikrofon');
-		await bekle(700);
-		const sessiz = await sesOlc(taha, 'zeynep');
-		assert.ok(sessiz.enerji < SES_YOK, 'susturulan mikrofondan ses gelmemeli: ' + sessiz.enerji.toFixed(5));
-		await duyuyor(taha, 'mert', 'susturma yalnızca zeynep\'i etkilemeli');
-		await bekleKosul('taha zeynep için mikrofon-kapalı simgesini görüyor', () =>
-			taha.sayfa.evaluate(() => !!document.querySelector('#ses-kisiler .ses-kisi[data-ad="zeynep"].sessiz .durum-ikon svg')),
-		);
-		await zeynep.sayfa.click('#ben-mikrofon');
-		await bekle(700);
-		await duyuyor(taha, 'zeynep', 'mikrofon açılınca ses dönmeli');
-		// Sağırlaştır: gelen ses öğeleri susar, mikrofon da kapanır.
-		await mert.sayfa.click('#ben-sagir');
-		await bekle(700);
-		assert.ok(await mert.sayfa.evaluate(() => [...esler.values()].every((e) => e.ses.muted)), 'sağırken gelen sesler kapalı olmalı');
-		assert.ok((await sesOlc(taha, 'mert')).enerji < SES_YOK, 'sağırlaştırılan kişinin mikrofonu da kapanmalı');
-		await mert.sayfa.click('#ben-sagir');
-		await bekle(700);
-		await duyuyor(taha, 'mert');
-		assert.equal(await mert.sayfa.evaluate(() => [...esler.values()].some((e) => e.ses.muted)), false);
-	});
-
-	await dene('susturunca mikrofon tamamen kapanır (telefonda görüşme kipi biter), açınca yeniden alınır ve duyulur', async () => {
-		const ilk = await zeynep.sayfa.evaluate(() => (window.ilkMikIzi = mikrofon.getAudioTracks()[0]).id);
-		await zeynep.sayfa.click('#ben-mikrofon');
-		await bekleKosul('zeynep susturunca mikrofon aygıtı bırakıldı, eşlere iz gitmiyor', () =>
-			zeynep.sayfa.evaluate(() => mikrofon === null && mikBirakildi && window.ilkMikIzi.readyState === 'ended' && [...esler.values()].every((e) => e.tr.sender.track === null)), 5000, 100);
-		assert.equal(await zeynep.sayfa.evaluate(() => document.getElementById('ben-alt').textContent), 'mikrofon kapalı');
+	await dene('susturunca mikrofon aygıtı bırakılır (telefonda görüşme kipi biter), açınca yeniden alınır; sağırken gelen de susar', async () => {
+		await zeynep.oku(() => (window.ilkIz = mikrofon.getAudioTracks()[0]));
+		await zeynep.tikla('#ben-mikrofon');
+		await zeynep.olsun('mikrofon bırakıldı, kimseye iz gitmiyor', () => !mikrofon && ilkIz.readyState === 'ended' && [...esler.values()].every((es) => !es.mik.tr.sender.track));
+		await taha.olsun('zeynep susmuş görünüyor', () => document.querySelector('#ses-kisiler .ses-kisi[data-ad="zeynep"] .durum-ikon svg'));
+		assert.equal(await zeynep.sayfa.textContent('#ben-alt'), 'mikrofon kapalı');
 		await bekle(500);
-		assert.ok((await sesOlc(taha, 'zeynep')).enerji < SES_YOK, 'bırakılan mikrofondan ses gelmemeli');
-		await duyuyor(zeynep, 'taha', 'susturulmuşken gelen ses sürmeli');
-		await zeynep.sayfa.click('#ben-mikrofon');
-		await bekleKosul('zeynep açınca mikrofon yeniden alındı, eşlere bağlandı', () =>
-			zeynep.sayfa.evaluate((ilk) => !!mikrofon && mikrofon.getAudioTracks()[0].id !== ilk && mikrofon.getAudioTracks()[0].readyState === 'live' && !mikBirakildi && [...esler.values()].every((e) => e.tr.sender.track === gidenIz), ilk), 5000, 100);
+		await Promise.all([duymuyor(taha, 'zeynep', 'susturulan'), duyuyor(taha, 'mert'), duyuyor(zeynep, 'taha')]);
+		await zeynep.tikla('#ben-mikrofon');
+		await zeynep.olsun('mikrofon yeniden alındı', () => mikrofon?.getAudioTracks()[0].readyState === 'live' && [...esler.values()].every((es) => es.mik.tr.sender.track === gidenIz));
 		await bekle(700);
-		await duyuyor(taha, 'zeynep', 'açınca zeynep yeniden duyulmalı');
-		await duyuyor(mert, 'zeynep', 'açınca zeynep yeniden duyulmalı (mert)');
+		await Promise.all([duyuyor(taha, 'zeynep'), duyuyor(mert, 'zeynep')]);
+		await mert.tikla('#ben-sagir');
+		await bekle(700);
+		assert.ok(await mert.oku(() => [...esler.values()].every((es) => es.mik.oge.muted)));
+		await duymuyor(taha, 'mert', 'sağırlaşan');
+		await mert.tikla('#ben-sagir');
+		await bekle(700);
+		assert.ok(await mert.oku(() => ![...esler.values()].some((es) => es.mik.oge.muted)));
+		await duyuyor(taha, 'mert');
 	});
 
 	await dene('kişi başı ses seviyesi kalıcı', async () => {
 		const kaydirici = taha.sayfa.locator('#ses-kisiler .ses-kisi[data-ad="mert"] input.ses-seviye');
 		await kaydirici.fill('40');
-		assert.equal(await taha.sayfa.evaluate(() => esler.get('mert').ses.volume), 0.4);
-		assert.equal(await taha.sayfa.evaluate(() => localStorage.getItem('ses-seviye-mert')), '40');
+		assert.deepEqual(await taha.oku(() => [esler.get('mert').mik.oge.volume, localStorage.getItem('ses-seviye-mert')]), [0.4, '40']);
 		await kaydirici.fill('100');
 	});
 
-	await dene('bağlantı kalitesi: sorunsuz bağlantıda "Bağlantı zayıf" denmez, kimse kırmızı görünmez', async () => {
-		for (let i = 0; i < 8; i++) {
-			for (const k of [taha, zeynep, mert]) {
-				const d = await k.sayfa.evaluate(() => ({
-					panel: document.getElementById('ses-baglanti-durum').textContent + ' · ' + document.getElementById('ses-baglanti-kanal').textContent,
-					kotu: [...document.querySelectorAll('#ses-kisiler .ses-istatistik.kotu')].map((e) => e.textContent),
-				}));
-				assert.ok(!/zayıf/.test(d.panel) && !d.kotu.length, `${k.ad}: ${d.panel} ${d.kotu.join(', ')}`);
-			}
-			await bekle(1000);
+	await dene('sorunsuz bağlantıda "Bağlantı zayıf" denmez, kimse kırmızı görünmez', async () => {
+		for (let i = 0; i < 8; i++, await bekle(1000)) {
+			for (const k of ucu) assert.deepEqual(await k.oku(() => [/zayıf/.test($('ses-baglanti').textContent), document.querySelectorAll('.ses-istatistik.kotu').length]), [false, 0], k.ad);
 		}
 	});
 
-	await dene('P2P dosya: 24 MB, bağlantı ortada koparılsa da kaldığı yerden eksiksiz gelir; iki kişi aynı anda indirir', async () => {
+	await dene('P2P dosya: 24 MB, bağlantı ortada kopsa da kaldığı yerden eksiksiz gelir; iki kişi aynı anda indirir', async () => {
 		const BOYUT = 24 * 1024 * 1024;
-		const { id, ozet } = await zeynep.sayfa.evaluate(async (n) => {
+		for (const k of ucu) await k.oku(() => (window.ozetle = async (veri) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', veri))].join()));
+		const { id, ozet } = await zeynep.oku(async (n) => {
 			const veri = new Uint8Array(n);
 			for (let i = 0; i < n; i += 65536) crypto.getRandomValues(veri.subarray(i, i + 65536));
-			const ozet = [...new Uint8Array(await crypto.subtle.digest('SHA-256', veri))].map((b) => b.toString(16).padStart(2, '0')).join('');
-			dosyalariPaylas([new File([veri], 'buyuk.bin', { type: 'application/octet-stream' })]);
-			return { id: [...paylasimlarim.keys()].at(-1), ozet };
+			dosyalariPaylas([new File([veri], 'buyuk.bin')]);
+			return { id: [...paylasimlarim.keys()].at(-1), ozet: await ozetle(veri) };
 		}, BOYUT);
-		// taha tarayıcının dosya alanına (OPFS) yazar ve bağlantısı %30'da koparılır; mert belleğe yazar.
-		await taha.sayfa.evaluate((id) => {
+		// taha tarayıcının dosya alanına (OPFS) yazar, bağlantısı %30'da koparılır; mert belleğe yazar.
+		await taha.oku((id) => {
 			localStorage.setItem('dosya-yazici', 'opfs');
-			window.kopma = 0;
 			const t = setInterval(() => {
 				const a = indirmeler.get(id);
-				if (a && a.bag && a.alinan > a.boyut * 0.3) {
-					window.kopma = a.alinan;
-					clearInterval(t);
-					bagKapat(a.bag, 'deneme: bağlantı koparıldı');
-				}
+				if (!a?.bag || a.alinan < a.boyut * 0.3) return;
+				clearInterval(t);
+				window.kopma = a.alinan;
+				bagKapat(a.bag, 'deneme: bağlantı koparıldı');
 			}, 1);
 		}, id);
-		await mert.sayfa.evaluate(() => localStorage.setItem('dosya-yazici', 'bellek'));
-		const t0 = Date.now();
-		for (const k of [taha, mert]) {
-			const d = k.sayfa.locator(`.p2p-dosya[data-dosya="${id}"] button`, { hasText: 'İndir' });
-			await d.waitFor({ timeout: 15000 });
-			await bekleKosul(`${k.ad}: İndir açıldı (zeynep sunuyor)`, () => d.isEnabled(), 10000);
-			await d.click();
-		}
-		for (const k of [taha, mert]) {
-			await bekleKosul(`${k.ad} dosyayı aldı`, () => k.sayfa.evaluate((id) => alinanlar.has(id), id), 90000, 250);
-			const alinan = await k.sayfa.evaluate(async (id) => {
-				const veri = await alinanlar.get(id).dosya.arrayBuffer();
-				const ozet = [...new Uint8Array(await crypto.subtle.digest('SHA-256', veri))].map((b) => b.toString(16).padStart(2, '0')).join('');
-				return { ozet, boyut: veri.byteLength };
-			}, id);
-			assert.equal(alinan.boyut, BOYUT, `${k.ad}: boyut`);
-			assert.equal(alinan.ozet, ozet, `${k.ad}: içerik özeti farklı`);
-		}
-		const kopma = await taha.sayfa.evaluate(() => window.kopma);
+		await mert.oku(() => localStorage.setItem('dosya-yazici', 'bellek'));
+		const bas = Date.now();
+		await Promise.all(
+			[taha, mert].map(async (k) => {
+				await k.sayfa.locator(`.p2p-dosya[data-dosya="${id}"] button`, { hasText: 'İndir' }).click();
+				await k.olsun('dosyayı aldı', (id) => alinanlar.has(id), { arg: id, ms: 90000 });
+				assert.deepEqual(await k.oku(async (id) => [alinanlar.get(id).dosya.size, await ozetle(await alinanlar.get(id).dosya.arrayBuffer())], id), [BOYUT, ozet], k.ad);
+			}),
+		);
+		const kopma = await taha.oku(() => window.kopma);
 		assert.ok(kopma > 0 && kopma < BOYUT, "taha'nın bağlantısı aktarım ortasında koparılmalıydı");
-		console.log(`     ${((Date.now() - t0) / 1000).toFixed(1)} sn; taha'nın bağlantısı ${(kopma / 1048576).toFixed(1)} MB'da koparıldı, kaldığı yerden sürdü; ikisi de eksiksiz aldı`);
-		await bekleKosul('aktarım panelleri kapandı', async () => {
-			for (const k of [taha, mert, zeynep]) if (!(await k.sayfa.evaluate(() => document.getElementById('aktarimlar').hidden))) return false;
-			return true;
-		}, 10000);
-		for (const k of [taha, mert]) await k.sayfa.evaluate(() => localStorage.removeItem('dosya-yazici'));
+		await Promise.all(ucu.map((k) => k.olsun('aktarım paneli kapandı', () => $('aktarimlar').hidden)));
+		return `${((Date.now() - bas) / 1000).toFixed(1)} sn; ${(kopma / 1048576).toFixed(1)} MB'da koparıldı`;
 	});
 
-	await dene('ekransız paylaşım: yakalama sürer ama yalnızca ses gider (stereo, yüksek bit hızı, mikrofondan ayrı); ekran yeniden seçmeden gösterilip gizlenir', async () => {
-		// Sahte ekran yakalamanın sesi (test tarayıcısında sahte mikrofonla aynı konuşma kaydı) bilgisayarın sesi yerine geçer.
-		await mert.sayfa.click('#yayin-ac');
-		await mert.sayfa.locator('#yayin-menu button', { hasText: 'Ekransız paylaş' }).click();
-		await bekleKosul('mert ekransız paylaşıyor (görüntü yakalaması sürüyor)', () => mert.sayfa.evaluate(() => !!yayin.ses && yayin.ekransiz && !!yayin.goruntu && yayin.goruntu.readyState === 'live'), 10000);
-		await bekleKosul('ses herkese takıldı, görüntü kimseye', () => mert.sayfa.evaluate(() => [...esler.values()].every((e) => e.trSes.sender.track === yayin.ses && e.trGoruntu.sender.track === null)), 5000, 100);
-		const kart = (k) =>
-			k.sayfa.evaluate(() => {
-				const e = document.querySelector('#yayinlar .yayin-kart[data-ad="mert"]');
-				return e && { ekransiz: /ekransız paylaşıyor/.test(e.textContent), sahneGizli: e.querySelector('.yayin-sahne').hidden, sesGizli: e.querySelector('.yayin-ses').hidden, isik: e.classList.contains('ses-var') };
-			});
-		for (const k of [taha, zeynep]) {
-			await bekleKosul(`${k.ad}: mert'in ekransız yayın kartı (görüntüsüz, ses satırlı)`, async () => {
-				const x = await kart(k);
-				return x && x.ekransiz && x.sahneGizli && !x.sesGizli;
-			}, 10000);
+	await dene('ekransız paylaşım: yalnızca ses gider (stereo, mikrofondan ayrı); ekran yeniden seçilmeden gösterilip gizlenir', async () => {
+		await paylas(mert, 'Ekransız paylaş');
+		await mert.olsun('yakalama sürüyor', () => yayin.ses && yayin.ekransiz && yayin.goruntu?.readyState === 'live');
+		await gonderdigi(mert, true, false);
+		await Promise.all([taha, zeynep].map((k) => ekransizGorunsun(k, 'mert')));
+		await akmaya(taha, 'mert', 'yayin');
+		await kosul('kart ses geldikçe ışıyor', async () => (await kart(taha, 'mert')).isik);
+		// Dinleyen de iki kanal çözmeli: Chrome bunu ancak kendi açıklamasında stereo=1 yazıyorsa yapar.
+		for (const [k, ad, taraf] of [[mert, 'taha', 'remoteDescription'], [taha, 'mert', 'localDescription'], [zeynep, 'mert', 'localDescription']]) {
+			const stereo = await k.oku(([ad, taraf]) => esler.get(ad).pc[taraf].sdp.split('m=audio').slice(1).map((bolum) => /stereo=1/.test(bolum)), [ad, taraf]);
+			assert.deepEqual(stereo, [false, true], `${k.ad} ${taraf}: mikrofon tek kanal, paylaşılan ses stereo`);
 		}
-		assert.equal(await taha.sayfa.evaluate(() => document.querySelectorAll('#ses-kanallari .ses-uyesi').length), 3, 'kanalda ayrı (sanal) kişi yok');
-		await bekleKosul('taha ← mert paylaşımın sesi akıyor (ayrı kanalda)', async () => {
-			const d1 = await durumu(taha);
-			await bekle(1500);
-			const d2 = await durumu(taha);
-			return d2.esler.mert.yayinEnerji - d1.esler.mert.yayinEnerji > SES_VAR / 2;
-		}, 20000, 100);
-		await bekleKosul("taha'da mert'in kartı ses geldikçe ışıyor", async () => (await kart(taha)).isik, 10000);
-		const bolum = await mert.sayfa.evaluate(() => esler.get('taha').pc.remoteDescription.sdp.split('m=audio').slice(1)[1] || '');
-		assert.match(bolum, /stereo=1/, 'paylaşımın sesi stereo anlaşılmalı');
-		// Dinleyen de stereo ÇÖZMELİ: Chrome ancak kendi açıklamasında stereo=1 yazıyorsa iki kanal çözer
-		// (yoksa stereo gelen müziği tek kanala indirir).
-		for (const k of [taha, zeynep]) {
-			const yerel = await k.sayfa.evaluate(() => esler.get('mert').pc.localDescription.sdp.split('m=audio').slice(1));
-			assert.match(yerel[1] || '', /stereo=1/, `${k.ad}: paylaşılan sesin kanalı kendi açıklamasında stereo olmalı`);
-			assert.doesNotMatch(yerel[0] || '', /stereo=1/, `${k.ad}: mikrofon kanalı tek kanal kalmalı`);
-		}
-		const d1 = await durumu(mert);
-		await bekle(3000);
-		const d2 = await durumu(mert);
-		const kbps = ((d2.esler.taha.yayinGidenBayt - d1.esler.taha.yayinGidenBayt) * 8) / 3000;
-		const kare = d2.esler.taha.goruntuGidenBayt - d1.esler.taha.goruntuGidenBayt;
-		console.log(`     ekransız paylaşımın sesi mert → taha ${kbps.toFixed(1)} kbps (stereo Opus, varsayılan 192 + RED yedeği); görüntü ${kare} bayt`);
-		assert.ok(kbps > 48, 'paylaşımın ses bit hızı düşük: ' + kbps.toFixed(1));
-		assert.ok(kare === 0, 'ekransızken görüntü gönderilmemeli: ' + kare + ' bayt');
-		await duyuyor(taha, 'mert', 'paylaşırken mikrofon da ayrıca duyulmalı');
-		// taha paylaşımın sesini kendi için susturur: yalnızca onda susar, mert göndermeye devam eder.
-		const sus = taha.sayfa.locator('#yayinlar .yayin-kart[data-ad="mert"] .yayin-ses button.sus');
+		const o = await akan(mert, 'taha', 3000);
+		assert.ok(o.yayin.giden > 48 && o.goruntu.giden === 0, JSON.stringify(o));
+		await duyuyor(taha, 'mert', 'paylaşırken mikrofon');
+		// Dinleyen kendi için susturur; paylaşan göndermeyi sürdürür.
+		const sus = taha.sayfa.locator('#yayinlar .yayin-kart[data-ad="mert"] .yayin-ses button');
 		await sus.click();
-		assert.equal(await taha.sayfa.evaluate(() => esler.get('mert').yayinSesOgesi.muted), true, "taha'da susmalı");
-		assert.ok(await mert.sayfa.evaluate(() => !!esler.get('taha').trSes.sender.track), 'susturmak yalnızca yerel: mert göndermeye devam etmeli');
+		assert.equal(await taha.oku(() => esler.get('mert').yayin.oge.muted), true);
+		await gonderdigi(mert, true, false);
 		await sus.click();
-		// Ekranı göster: aynı yakalamanın görüntüsü yeniden seçmeden gider.
-		await mert.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: 'Ekranı göster' }).click();
-		for (const k of [taha, zeynep]) {
-			await bekleKosul(`${k.ad} mert'in ekranını görüyor`, () =>
-				k.sayfa.evaluate(() => {
-					const v = document.querySelector('#yayinlar .yayin-kart[data-ad="mert"] video');
-					return !!v && v.videoWidth > 0 && !v.paused;
-				}),
-			);
-		}
-		// Ekranı gizle: görüntü durur, ses ve yakalama sürer.
-		await mert.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: 'Ekranı gizle' }).click();
-		await bekleKosul('mert artık görüntü göndermiyor', () => mert.sayfa.evaluate(() => [...esler.values()].every((e) => e.trGoruntu.sender.track === null)), 5000, 100);
+		await kendiKartinda(mert, 'Ekranı göster');
+		await Promise.all([taha, zeynep].map((k) => ekraniGorunsun(k, 'mert')));
+		await kendiKartinda(mert, 'Ekranı gizle');
+		await gonderdigi(mert, true, false);
 		await bekle(500);
-		const h1 = await durumu(taha);
-		await bekle(1500);
-		const h2 = await durumu(taha);
-		assert.ok(h2.esler.mert.kare - h1.esler.mert.kare <= 2, 'ekran gizlenince kare gelmemeli');
-		assert.ok(h2.esler.mert.yayinEnerji - h1.esler.mert.yayinEnerji > SES_VAR / 2, 'ekran gizlenince ses sürmeli');
-		assert.equal(await mert.sayfa.evaluate(() => yayin.goruntu.readyState), 'live', 'yakalama sürmeli');
-		// Durdur: kart herkesten kalkar, izler çıkar.
-		await mert.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: 'Durdur' }).click();
-		await bekleKosul('ekransız paylaşım herkeste kalktı', async () => {
-			for (const k of [taha, zeynep, mert]) if (await k.sayfa.evaluate(() => !!document.querySelector('#yayinlar .yayin-kart'))) return false;
-			return true;
-		}, 10000);
-		await bekleKosul('mert artık ses ve görüntü göndermiyor', () => mert.sayfa.evaluate(() => [...esler.values()].every((e) => !e.trGoruntu.sender.track && !e.trSes.sender.track)), 5000, 100);
+		const gizli = await akan(taha, 'mert', 1500);
+		assert.ok(gizli.goruntu.kare <= 2 && gizli.yayin.enerji > SES_VAR / 2, JSON.stringify(gizli));
+		assert.equal(await mert.oku(() => yayin.goruntu.readyState), 'live', 'yakalama sürmeli');
+		await kendiKartinda(mert, 'Durdur');
+		await paylasimBitsin();
+		await gonderdigi(mert, false, false);
+		return `paylaşılan ses ${o.yayin.giden.toFixed(0)} kbps`;
 	});
 
-	await dene('ekran paylaşımı ses vermeyen tarayıcı (Firefox gibi): ekransız paylaşımın sesi ses aygıtından; ekran sonradan eklenir, ekran bitince ses sürer', async () => {
-		// Firefox ve Safari ekran yakalamasının ses kısıtlarını tanımaz (ve ses vermez): zeynep'te öyle
-		// görünsün. Bilgisayarın sesi ("Monitor of …") yerine Chromium'un sahte ses aygıtı seçilir.
-		await zeynep.sayfa.evaluate(() => {
-			const asil = navigator.mediaDevices.getSupportedConstraints.bind(navigator.mediaDevices);
-			window.asilKisitlar = asil;
-			navigator.mediaDevices.getSupportedConstraints = () => {
-				const d = { ...asil() };
-				delete d.suppressLocalAudioPlayback;
-				delete d.restrictOwnAudio;
-				return d;
-			};
-		});
-		await zeynep.sayfa.click('#yayin-ac');
-		await zeynep.sayfa.locator('#yayin-menu button', { hasText: 'Ekransız paylaş' }).click();
-		await goruneneKadar(zeynep, '#ses-kaynagi');
-		await bekleKosul('ses aygıtları listelendi', () => zeynep.sayfa.evaluate(() => !document.getElementById('ses-kaynagi-aygit').disabled), 10000);
-		assert.equal(await zeynep.sayfa.evaluate(() => yayinVar()), false, 'aygıt seçilmeden paylaşım başlamamalı (seçim penceresi de açılmamalı)');
-		const secenekler = await zeynep.sayfa.evaluate(() => [...document.getElementById('ses-kaynagi-aygit').options].map((o) => ({ ad: o.textContent, id: o.value })));
-		const aygit = secenekler.find((o) => /Fake Audio Input 1/.test(o.ad));
-		assert.ok(aygit, 'sahte ses aygıtı listelenmeli: ' + secenekler.map((o) => o.ad).join(' | '));
-		await zeynep.sayfa.selectOption('#ses-kaynagi-aygit', aygit.id);
-		assert.equal(await zeynep.sayfa.locator('#ses-kaynagi input[type=checkbox]').count(), 0, 'paylaşım penceresinde yankı engelleme seçeneği olmamalı');
-		// Denemede herkesin mikrofonu ve sahte ses aygıtı aynı konuşma kaydını çalıyor: kaydırmaları
-		// birbirine yakın düşerse çıkarıcı onu "yankı" sanabilirdi. zeynep taha ile mert'i kendi için
-		// sustursun (çalmadığı ses çıkarılmaz); çıkarmanın kendisi bir sonraki denemede.
-		await zeynep.sayfa.evaluate(() => {
-			for (const ad of ['taha', 'mert']) {
-				esler.get(ad).susturuldu = true;
-				esSesUygula(esler.get(ad));
-			}
-		});
-		await zeynep.sayfa.click('#ses-kaynagi-paylas');
-		await bekleKosul('zeynep ses aygıtından ekransız paylaşıyor', () => zeynep.sayfa.evaluate((id) => !!yayin.ses && yayin.aygit === id && !yayin.goruntu && yayin.ekransiz && yayin.ses.readyState === 'live', aygit.id), 10000);
-		assert.equal(await zeynep.sayfa.evaluate(() => !!yayin.yanki && yayin.ses === yayin.yanki.iz && yayin.hamSes === yayin.yanki.ham), true, 'giden iz kanaldakilerin sesini çıkaranın çıkışı olmalı');
-		const ayarlari = await zeynep.sayfa.evaluate(() => yayin.hamSes.getSettings());
-		assert.equal(ayarlari.deviceId, aygit.id, 'ses seçilen aygıttan alınmalı');
-		assert.equal(ayarlari.echoCancellation, false, 'tarayıcının yankı engellemesi kapalı olmalı (müziği eşikle kesiyordu)');
-		assert.equal(ayarlari.noiseSuppression, false, 'gürültü bastırma müziği bozar');
-		assert.equal(ayarlari.autoGainControl, false, 'otomatik kazanç müziği bozar');
-		assert.notEqual(await zeynep.sayfa.evaluate(() => mikrofon.getAudioTracks()[0].readyState), 'ended', 'mikrofon sürmeli');
-		await bekleKosul('aygıtın sesi herkese takıldı, görüntü kimseye', () => zeynep.sayfa.evaluate(() => [...esler.values()].every((e) => e.trSes.sender.track === yayin.ses && e.trGoruntu.sender.track === null)), 5000, 100);
-		const kart = (k) =>
-			k.sayfa.evaluate(() => {
-				const e = document.querySelector('#yayinlar .yayin-kart[data-ad="zeynep"]');
-				return e && { ekransiz: /ekransız paylaşıyor/.test(e.textContent), sesGizli: e.querySelector('.yayin-ses').hidden };
-			});
+	await dene('ses aygıtından paylaşım (Firefox gibi): ekran sonradan eklenir, ekran bitince ses sürer; durdurunca aygıt bırakılır', async () => {
+		await firefoxGibi(zeynep, true);
+		// Sahte aygıt herkesin mikrofonuyla aynı kaydı çalar, çıkarıcı onu yankı sanabilir: zeynep kimseyi çalmasın.
+		const sustur = (olsun) => zeynep.oku((olsun) => esler.forEach((es) => ((es.mik.susturuldu = olsun), esSesUygula(es))), olsun);
+		await sustur(true);
+		await paylas(zeynep, 'Ekransız paylaş');
+		await zeynep.olsun('ses aygıtı soruldu, daha paylaşılmıyor', () => !$('ses-kaynagi').hidden && !$('ses-kaynagi-aygit').disabled && !yayinVar());
+		const [id] = await zeynep.sayfa.selectOption('#ses-kaynagi-aygit', { label: 'Fake Audio Input 1' });
+		await zeynep.tikla('#ses-kaynagi-paylas');
+		await zeynep.olsun('aygıttan paylaşıyor, kanaldakilerin sesi çıkarılıyor', (id) => yayin.aygit?.id === id && !yayin.goruntu && yayin.cikarici && yayin.ses === yayin.cikarici.iz, { arg: id });
+		const { deviceId, echoCancellation, noiseSuppression, autoGainControl } = await zeynep.oku(() => yayin.hamSes.getSettings());
+		assert.deepEqual({ deviceId, echoCancellation, noiseSuppression, autoGainControl }, { deviceId: id, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, 'tarayıcının işlemleri müziği bozar');
+		await gonderdigi(zeynep, true, false);
 		for (const k of [taha, mert]) {
-			await bekleKosul(`${k.ad}: zeynep'in ekransız yayın kartı`, async () => {
-				const x = await kart(k);
-				return x && x.ekransiz && !x.sesGizli;
-			}, 10000);
-			await bekleKosul(`${k.ad} ← zeynep paylaşımın sesi akıyor`, async () => {
-				const d1 = await durumu(k);
-				await bekle(1500);
-				const d2 = await durumu(k);
-				return d2.esler.zeynep.yayinEnerji - d1.esler.zeynep.yayinEnerji > SES_VAR / 2;
-			}, 20000, 100);
+			await ekransizGorunsun(k, 'zeynep');
+			await akmaya(k, 'zeynep', 'yayin');
 		}
-		const bolum = await zeynep.sayfa.evaluate(() => esler.get('taha').pc.remoteDescription.sdp.split('m=audio').slice(1)[1] || '');
-		assert.match(bolum, /stereo=1/, 'paylaşımın sesi stereo anlaşılmalı');
-		const d1 = await durumu(zeynep);
-		await bekle(3000);
-		const d2 = await durumu(zeynep);
-		const kbps = ((d2.esler.taha.yayinGidenBayt - d1.esler.taha.yayinGidenBayt) * 8) / 3000;
-		const kare = d2.esler.taha.goruntuGidenBayt - d1.esler.taha.goruntuGidenBayt;
-		console.log(`     ses aygıtından paylaşım zeynep → taha ${kbps.toFixed(1)} kbps; görüntü ${kare} bayt`);
-		assert.ok(kbps > 48, 'paylaşımın ses bit hızı düşük: ' + kbps.toFixed(1));
-		assert.ok(kare === 0, 'ekransızken görüntü gönderilmemeli: ' + kare + ' bayt');
-		await duyuyor(taha, 'zeynep', 'paylaşırken mikrofon da ayrıca duyulmalı');
-		// Ekranı göster: seçim penceresi bir kez açılır (denemede kendiliğinden "Entire screen").
-		await zeynep.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: 'Ekranı göster' }).click();
-		for (const k of [taha, mert]) {
-			await bekleKosul(`${k.ad} zeynep'in ekranını görüyor`, () =>
-				k.sayfa.evaluate(() => {
-					const v = document.querySelector('#yayinlar .yayin-kart[data-ad="zeynep"] video');
-					return !!v && v.videoWidth > 0 && !v.paused;
-				}),
-			);
-		}
-		assert.equal(await zeynep.sayfa.evaluate((id) => yayin.aygit === id && yayin.ses.readyState === 'live', aygit.id), true, 'ses yine aygıttan gelmeli');
-		// Tarayıcının "Paylaşımı durdur"u ekranı bitirir: ses aygıttan geldiği için paylaşım ekransız sürer.
-		await zeynep.sayfa.evaluate(() => {
-			const g = yayin.goruntu;
-			g.dispatchEvent(new Event('ended'));
-			g.stop();
+		const o = await akan(zeynep, 'taha', 3000);
+		assert.ok(o.yayin.giden > 48 && o.goruntu.giden === 0, JSON.stringify(o));
+		await duyuyor(taha, 'zeynep', 'paylaşırken mikrofon');
+		await kendiKartinda(zeynep, 'Ekranı göster');
+		await Promise.all([taha, mert].map((k) => ekraniGorunsun(k, 'zeynep')));
+		// Tarayıcının "Paylaşımı durdur"u ekranı bitirir.
+		await zeynep.oku(() => {
+			const iz = yayin.goruntu;
+			iz.stop();
+			iz.dispatchEvent(new Event('ended'));
 		});
-		await bekleKosul('ekran bitince zeynep ekransız paylaşmayı sürdürüyor', () => zeynep.sayfa.evaluate(() => !yayin.goruntu && !!yayin.ses && yayin.ekransiz && [...esler.values()].every((e) => e.trGoruntu.sender.track === null && e.trSes.sender.track === yayin.ses)), 5000, 100);
-		for (const k of [taha, mert]) {
-			await bekleKosul(`${k.ad}: zeynep'in kartı yeniden ekransız`, async () => {
-				const x = await kart(k);
-				return x && x.ekransiz && !x.sesGizli;
-			}, 10000);
-		}
-		await zeynep.sayfa.evaluate(() => (window.paylasilanIz = yayin.ses));
-		await zeynep.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: 'Durdur' }).click();
-		await bekleKosul('paylaşım herkeste kalktı', async () => {
-			for (const k of [taha, zeynep, mert]) if (await k.sayfa.evaluate(() => !!document.querySelector('#yayinlar .yayin-kart'))) return false;
-			return true;
-		}, 10000);
-		await bekleKosul('zeynep artık paylaşım sesi göndermiyor, aygıt bırakıldı', () => zeynep.sayfa.evaluate(() => window.paylasilanIz.readyState === 'ended' && [...esler.values()].every((e) => !e.trGoruntu.sender.track && !e.trSes.sender.track)), 5000, 100);
-		await duyuyor(taha, 'zeynep', 'paylaşım bitince mikrofon sürmeli');
-		await zeynep.sayfa.evaluate(() => {
-			navigator.mediaDevices.getSupportedConstraints = window.asilKisitlar;
-			for (const ad of ['taha', 'mert']) {
-				esler.get(ad).susturuldu = false;
-				esSesUygula(esler.get(ad));
-			}
-		});
+		await zeynep.olsun('paylaşım ekransız sürüyor', (id) => !yayin.goruntu && yayin.ekransiz && yayin.aygit.id === id && yayin.hamSes.readyState === 'live', { arg: id });
+		await Promise.all([taha, mert].map((k) => ekransizGorunsun(k, 'zeynep')));
+		await zeynep.oku(() => (window.paylasilan = yayin.hamSes));
+		await kendiKartinda(zeynep, 'Durdur');
+		await paylasimBitsin();
+		await gonderdigi(zeynep, false, false);
+		assert.equal(await zeynep.oku(() => paylasilan.readyState), 'ended');
+		await duyuyor(taha, 'zeynep', 'paylaşım bitince mikrofon');
+		await sustur(false);
+		await firefoxGibi(zeynep, false);
 	});
 
-	await dene('ses aygıtından paylaşım: kanaldakilerin konuşması paylaşılan sesten çıkarılır, müzik eşiksiz ve kesilmeden gider', async () => {
-		// zeynep yine Firefox gibi. Bilgisayarın sesi ("Monitor of …") yerine sayfada kurulan sahte bir
-		// aygıt: müzik + zeynep'in çaldığı seslerin (taha ile mert'in konuşması) gecikmiş, 0,8'le
-		// ölçeklenmiş kopyası — gerçek geri döngü gibi. Her akışın gecikmesi ayrı (taha 73,1 ms, mert
-		// 75,8 ms): tarayıcı her akışı kendi tamponundan çalar (Chromium + PulseAudio'da iki kişinin sesi
-		// 128 örnek farkla geliyordu). Hepsi tek WebAudio grafiğinde: sahte aygıtın izi çıkarıcıya düğüm
-		// olarak bağlanır, uzak akışların kaynak düğümleri ortaktır (Chrome'un MediaStream tamponları
-		// gecikmeyi kendiliğinden oynatıp denemeyi rastlantıya bağlamasın; gecikme sıçraması aşağıda
-		// bilerek denenir).
-		await zeynep.sayfa.evaluate(() => {
+	await dene('ses aygıtından paylaşılan sesten kanaldakilerin konuşması çıkarılır; müzik eşiksiz, kesilmeden gider', async () => {
+		// Bilgisayarın sesi yerine sayfada kurulan bir aygıt: müzik + zeynep'in çaldığı seslerin gecikmiş, 0,8 ile
+		// ölçeklenmiş kopyası. Tarayıcı her akışı kendi tamponundan çalar: herkesin gecikmesi ayrıdır. Hepsi tek WebAudio
+		// grafiğindedir (sahte aygıt çıkarıcıya düğüm olarak bağlanır, uzak akışların kaynakları ortaktır): Chrome'un
+		// MediaStream tamponları gecikmeyi oynatıp denemeyi rastlantıya bırakmasın.
+		await firefoxGibi(zeynep, true);
+		await zeynep.oku(() => {
 			const ac = sesBaglami();
-			const asilKaynak = ac.createMediaStreamSource.bind(ac);
-			const ortak = new Map();
-			window.asilKaynak = asilKaynak;
+			const kaynakYap = ac.createMediaStreamSource.bind(ac);
+			const kaynaklar = new Map();
 			ac.createMediaStreamSource = (akis) => {
-				const iz = akis.getAudioTracks()[0];
-				if (window.sahte && iz === window.sahte.iz) return window.sahte.cikis;
-				if (!iz) return asilKaynak(akis);
-				if (!ortak.has(iz.id)) ortak.set(iz.id, asilKaynak(akis));
-				return ortak.get(iz.id);
-			};
-			const asil = navigator.mediaDevices.getSupportedConstraints.bind(navigator.mediaDevices);
-			window.asilKisitlar = asil;
-			navigator.mediaDevices.getSupportedConstraints = () => {
-				const d = { ...asil() };
-				delete d.suppressLocalAudioPlayback;
-				delete d.restrictOwnAudio;
-				return d;
+				const [iz] = akis.getAudioTracks();
+				if (iz === window.sahte?.iz) return sahte.cikis;
+				if (!kaynaklar.has(iz)) kaynaklar.set(iz, kaynakYap(akis));
+				return kaynaklar.get(iz);
 			};
 			window.asilGum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-			navigator.mediaDevices.getUserMedia = async (k) => {
-				const a = k && k.audio;
-				if (!a || !a.deviceId || a.echoCancellation !== false) return window.asilGum(k);
-				const muzik = ac.createGain();
-				muzik.gain.value = 0; // önce yalnızca yankı
-				const birlesik = ac.createChannelMerger(2);
-				for (const [f, kanal] of [[196, 0], [293.66, 1], [440, 0], [329.63, 1], [523.25, 0]]) {
-					const o = ac.createOscillator();
-					o.type = 'triangle';
-					o.frequency.value = f;
+			navigator.mediaDevices.getUserMedia = async (istek) => {
+				if (istek.audio.channelCount.ideal !== 2) return asilGum(istek);
+				const seviye = (deger, ...girisler) => {
 					const g = ac.createGain();
-					g.gain.value = 0.05;
-					o.connect(g);
-					g.connect(birlesik, 0, kanal);
+					g.gain.value = deger;
+					for (const x of girisler) x.connect(g);
+					return g;
+				};
+				const birlesik = ac.createChannelMerger(2);
+				[196, 293.66, 440, 329.63, 523.25].forEach((frekans, i) => {
+					const o = new OscillatorNode(ac, { type: 'triangle', frequency: frekans });
+					seviye(0.05, o).connect(birlesik, 0, i % 2);
 					o.start();
-				}
-				birlesik.connect(muzik);
-				const yanki = ac.createGain();
-				yanki.gain.value = 0.8;
+				});
 				const gecikmeler = {};
 				for (const [ad, sn] of [['taha', 0.0731], ['mert', 0.0758]]) {
-					const es = esler.get(ad);
-					const gecikme = ac.createDelay(1);
-					gecikme.delayTime.value = sn;
-					gecikme.connect(yanki);
-					for (const o of [es.ses, es.yayinSesOgesi]) if (o && o.srcObject && !o.muted) ac.createMediaStreamSource(o.srcObject).connect(gecikme);
-					gecikmeler[ad] = gecikme;
+					gecikmeler[ad] = new DelayNode(ac, { delayTime: sn, maxDelayTime: 1 });
+					ac.createMediaStreamSource(esler.get(ad).mik.oge.srcObject).connect(gecikmeler[ad]);
 				}
-				const cikis = ac.createGain();
-				muzik.connect(cikis);
-				yanki.connect(cikis);
+				const muzik = seviye(0, birlesik); // önce yalnızca yankı
+				const cikis = seviye(1, muzik, seviye(0.8, ...Object.values(gecikmeler)));
 				const hedef = ac.createMediaStreamDestination();
 				cikis.connect(hedef);
 				window.sahte = { muzik, gecikmeler, cikis, iz: hedef.stream.getAudioTracks()[0] };
 				return hedef.stream;
 			};
-			// Düğümlerin ms boyunca ortalama gücü (AnalyserNode, tek kanala indirilmiş).
-			window.gucOlc = async (dugumler, ms) => {
-				const olcer = dugumler.map((d) => {
-					const a = ac.createAnalyser();
-					a.fftSize = 2048;
-					d.connect(a);
-					return { d, a, top: 0, say: 0 };
+			// Yakalanan, giden ve müziğin ms boyunca ortalama gücü.
+			window.gucOlc = async (ms) => {
+				const olcerler = [sahte.cikis, yayin.cikarici.dugum, sahte.muzik].map((dugum) => {
+					const a = new AnalyserNode(ac, { fftSize: 2048 });
+					dugum.connect(a);
+					return { dugum, a, guc: 0 };
 				});
 				const veri = new Float32Array(2048);
-				const son = performance.now() + ms;
-				while (performance.now() < son) {
-					await new Promise((r) => setTimeout(r, 40));
-					for (const x of olcer) {
-						x.a.getFloatTimeDomainData(veri);
-						let t = 0;
-						for (const v of veri) t += v * v;
-						x.top += t / veri.length;
-						x.say++;
+				for (const son = performance.now() + ms; performance.now() < son; await bekle(40)) {
+					for (const o of olcerler) {
+						o.a.getFloatTimeDomainData(veri);
+						o.guc += veri.reduce((t, x) => t + x * x, 0);
 					}
 				}
-				for (const x of olcer) x.d.disconnect(x.a);
-				return olcer.map((x) => x.top / Math.max(1, x.say));
+				return olcerler.map((o) => (o.dugum.disconnect(o.a), o.guc));
 			};
 		});
-		await zeynep.sayfa.click('#yayin-ac');
-		await zeynep.sayfa.locator('#yayin-menu button', { hasText: 'Ekransız paylaş' }).click();
-		await goruneneKadar(zeynep, '#ses-kaynagi');
-		await bekleKosul('ses aygıtları listelendi', () => zeynep.sayfa.evaluate(() => !document.getElementById('ses-kaynagi-aygit').disabled), 10000);
-		await zeynep.sayfa.click('#ses-kaynagi-paylas');
+		const db = (a, b) => 10 * Math.log10(a / b);
+		const olc = (ms) => zeynep.oku((ms) => gucOlc(ms), ms);
+		// Kişilerin mikrofon akışlarının bulunan gecikmesi (ms).
+		const gecikmeler = () => zeynep.oku(() => ['taha', 'mert'].map((ad) => yayin.cikarici.referans.get(esler.get(ad).mik.oge.srcObject).gecikmeMs));
+		const surer = async (aciklama, fn, ms) => {
+			const bas = Date.now();
+			const sonuc = await kosul(aciklama, fn, ms);
+			return [sonuc, (Date.now() - bas) / 1000];
+		};
 		try {
-			await bekleKosul('zeynep sahte aygıttan, çıkarıcıyla paylaşıyor', () => zeynep.sayfa.evaluate(() => !!window.sahte && !!yayin.yanki && yayin.ses === yayin.yanki.iz && yayin.hamSes === window.sahte.iz), 10000);
-			const t0 = Date.now();
-			// İki kişinin mikrofon akışının yuvası: ikisinin de süzgeci kendi gecikmesinde kurulmalı.
-			const yuvaGecikmeleri = () =>
-				zeynep.sayfa.evaluate(() => {
-					const o = {};
-					for (const ad of ['taha', 'mert']) {
-						const r = yayin.yanki.referans.get(esler.get(ad).ses.srcObject);
-						const s = r && yayin.yanki.suzgecler.get(r.yuva);
-						o[ad] = s ? s.gecikmeMs : null;
-					}
-					return o;
-				});
-			const kilit = await bekleKosul('iki kişinin de gecikmesi bulundu, süzgeçleri kuruldu', async () => {
-				const g = await yuvaGecikmeleri();
-				return g.taha && g.mert ? g : false;
-			}, 20000, 200);
-			const kilitSn = (Date.now() - t0) / 1000;
-			const db = (a, b) => 10 * Math.log10(a / b);
-			// Ölçülenler: yakalanan (sahte aygıt), giden (çıkarıcının çıkışı), müzik.
-			const olc = (ms) => zeynep.sayfa.evaluate((ms) => gucOlc([window.sahte.cikis, yayin.yanki.dugum, window.sahte.muzik], ms), ms);
-			// 1) Yalnızca yankı (müzik yok): giden seste kanaldakilerin konuşması kalmamalı.
+			await paylas(zeynep, 'Ekransız paylaş');
+			await zeynep.gorunsun('#ses-kaynagi');
+			await zeynep.tikla('#ses-kaynagi-paylas');
+			await zeynep.olsun('sahte aygıttan paylaşıyor', () => window.sahte && yayin.hamSes === sahte.iz && yayin.ses === yayin.cikarici.iz);
+			const [ilk, ilkSn] = await surer('iki kişinin de gecikmesi bulundu', async () => {
+				const g = await gecikmeler();
+				return g[0] && g[1] && g;
+			}, 20000);
+			// 1) Yalnızca yankı.
 			await bekle(1500);
-			const [yakalananA, gidenA] = await olc(3000);
-			const azalmaA = db(yakalananA, gidenA);
-			// 2) Müzik + yankı (müzik yankıyla aynı güçte): giden ≈ müzik (yankı çıkarılmış, müzik bozulmamış).
-			await zeynep.sayfa.evaluate(() => (window.sahte.muzik.gain.value = 1));
+			const [yakalanan1, giden1] = await olc(3000);
+			// 2) Yankıyla aynı güçte müzik.
+			await zeynep.oku(() => (sahte.muzik.gain.value = 1));
 			const [, , birim] = await olc(600);
-			await zeynep.sayfa.evaluate((g) => (window.sahte.muzik.gain.value = g), Math.sqrt(yakalananA / birim));
+			const [yankiGucu] = [yakalanan1 / 3000];
+			await zeynep.oku((g) => (sahte.muzik.gain.value = g), Math.sqrt(yankiGucu / (birim / 600)));
 			await bekle(1500);
-			const [yakalananB, gidenB, muzikB] = await olc(3000);
-			// 3) taha'nın gecikmesi sıçrıyor (ör. tarayıcı o akışın tamponunu büyüttü): onun süzgeci birkaç
-			// saniyede yeni yere geçer, mert'inki yerinde kalır.
-			await zeynep.sayfa.evaluate(() => (window.sahte.gecikmeler.taha.delayTime.value = 0.0853));
-			const t1 = Date.now();
-			const sicrama = await bekleKosul('sıçramadan sonra taha\'nın süzgeci yeni gecikmede', async () => {
-				const g = await yuvaGecikmeleri();
-				return g.taha > 83 && g.taha < 88 ? g : false;
-			}, 15000, 200);
-			const sicramaSn = (Date.now() - t1) / 1000;
+			const [yakalanan2, giden2, muzik2] = await olc(3000);
+			// 3) taha'nın gecikmesi sıçrar (tarayıcı o akışın tamponunu büyüttü): yalnızca onun süzgeci taşınır.
+			await zeynep.oku(() => (sahte.gecikmeler.taha.delayTime.value = 0.0853));
+			const [sicrayan, sicramaSn] = await surer('taha yeni gecikmesinde', async () => {
+				const g = await gecikmeler();
+				return Math.abs(g[0] - 85.3) < 2 && g;
+			}, 15000);
 			await bekle(1500);
-			const [yakalananD, gidenD, muzikD] = await olc(3000);
-			// 4) Kimse konuşmuyor: giden, yakalananın ta kendisi (eşik yok, işlem yok).
-			for (const k of [taha, mert]) await k.sayfa.evaluate(() => mikDegistir());
+			const [, giden3, muzik3] = await olc(3000);
+			// 4) Kimse konuşmuyor.
+			for (const k of [taha, mert]) await k.oku(() => mikDegistir());
 			await bekle(1500);
-			const [yakalananC, gidenC] = await olc(2500);
-			for (const k of [taha, mert]) await k.sayfa.evaluate(() => mikDegistir());
-			const ozet = await zeynep.sayfa.evaluate(() => yankiOzeti());
-			const denemeler = await zeynep.sayfa.evaluate(() => yayin.yanki.denemeler);
-			console.log(
-				`     süzgeçler ${kilitSn.toFixed(1)} sn'de: gecikme taha ${kilit.taha} ms, mert ${kilit.mert} ms; yalnızca yankı: ${azalmaA.toFixed(1)} dB azaldı; ` +
-					`müzik+yankı: yakalanan müziğin ${db(yakalananB, muzikB).toFixed(1)} dB üstünde, giden ${db(gidenB, muzikB).toFixed(2)} dB; ` +
-					`taha'nınki 85,3 ms'ye sıçrayınca ${sicramaSn.toFixed(1)} sn'de yeniden (mert ${sicrama.mert} ms), sonra giden ${db(gidenD, muzikD).toFixed(2)} dB (yakalanan ${db(yakalananD, muzikD).toFixed(1)} dB); ` +
-					`kimse konuşmuyorken giden/yakalanan ${db(gidenC, yakalananC).toFixed(2)} dB; özet ${JSON.stringify(ozet)}`,
-			);
-			if (process.env.AYRINTI) console.log('     tahmin denemeleri: ' + JSON.stringify(denemeler));
-			assert.ok(kilitSn < 8, 'süzgeç birkaç saniyede kurulmalı: ' + kilitSn.toFixed(1) + ' sn; ' + JSON.stringify(denemeler));
-			assert.ok(Math.abs(kilit.taha - 73.1) < 0.5 && Math.abs(kilit.mert - 75.8) < 0.5, 'her kişinin gecikmesi ayrı bulunmalı (73,1 / 75,8 ms): ' + JSON.stringify(kilit));
-			assert.ok(Math.abs(sicrama.mert - 75.8) < 0.5, 'sıçrama yalnızca taha\'nın süzgecini taşımalı: ' + JSON.stringify(sicrama));
-			// Aynı kodla ölçülen azalma 24,2-36 dB arasında değişiyor (CI ve yerel; zamanlamaya bağlı süzgeç
-			// yakınsaması); eşik 25'ken ara ara düşüyordu. Çıkarıcı bozuksa ~0 dB olur: 20 bunu yakalar.
-			assert.ok(azalmaA > 20, 'kanaldakilerin konuşması en az 20 dB azalmalı: ' + azalmaA.toFixed(1));
-			assert.ok(db(yakalananB, muzikB) > 2, 'denemenin kendisi: yakalanan seste yankı müzik kadar güçlü olmalı');
-			assert.ok(Math.abs(db(gidenB, muzikB)) < 0.5, 'müzik çalarken giden ≈ müzik olmalı (yankı çıkmış, müzik bozulmamış): ' + db(gidenB, muzikB).toFixed(2));
-			assert.ok(sicramaSn < 8, 'gecikme sıçrayınca süzgeç birkaç saniyede yeni yere geçmeli: ' + sicramaSn.toFixed(1));
-			assert.ok(Math.abs(db(gidenD, muzikD)) < 0.5, 'sıçramadan sonra da giden ≈ müzik olmalı: ' + db(gidenD, muzikD).toFixed(2));
-			assert.ok(Math.abs(db(gidenC, yakalananC)) < 0.1, 'kimse konuşmuyorken ses olduğu gibi gitmeli: ' + db(gidenC, yakalananC).toFixed(2));
-			// Dinleyen paylaşımın sesini (müziği) alıyor.
-			await bekleKosul('taha ← zeynep paylaşımın sesi akıyor', async () => {
-				const d1 = await durumu(taha);
-				await bekle(1500);
-				const d2 = await durumu(taha);
-				return d2.esler.zeynep.yayinEnerji - d1.esler.zeynep.yayinEnerji > SES_VAR / 2;
-			}, 15000, 100);
+			const [yakalanan4, giden4] = await olc(2500);
+			for (const k of [taha, mert]) await k.oku(() => mikDegistir());
+
+			assert.ok(ilkSn < 8 && Math.abs(ilk[0] - 73.1) < 0.5 && Math.abs(ilk[1] - 75.8) < 0.5, `gecikmeler ${ilk} (73,1 ve 75,8 ms olmalı), ${ilkSn} sn`);
+			// Azalma 24-36 dB ölçülüyor (süzgecin yakınsaması makinenin yüküne bağlı).
+			assert.ok(db(yakalanan1, giden1) > 20, `konuşma en az 20 dB azalmalı: ${db(yakalanan1, giden1)}`);
+			assert.ok(db(yakalanan2, muzik2) > 2, 'denemenin kendisi: yankı müzik kadar güçlü olmalı');
+			assert.ok(Math.abs(db(giden2, muzik2)) < 0.5, `giden ≈ müzik olmalı: ${db(giden2, muzik2)} dB`);
+			assert.ok(sicramaSn < 8 && Math.abs(sicrayan[1] - 75.8) < 0.5, `sıçrama: ${sicrayan}, ${sicramaSn} sn`);
+			assert.ok(Math.abs(db(giden3, muzik3)) < 0.5, `sıçramadan sonra giden ≈ müzik olmalı: ${db(giden3, muzik3)} dB`);
+			assert.ok(Math.abs(db(giden4, yakalanan4)) < 0.1, `kimse konuşmuyorken ses olduğu gibi gitmeli: ${db(giden4, yakalanan4)} dB`);
+			await akmaya(taha, 'zeynep', 'yayin');
+			return `gecikmeler ${ilkSn.toFixed(1)} sn'de bulundu, konuşma ${db(yakalanan1, giden1).toFixed(1)} dB azaldı, müzik ${db(giden2, muzik2).toFixed(2)} dB değişti; sıçrama ${sicramaSn.toFixed(1)} sn'de`;
 		} finally {
-			// Başarısız olsa da paylaşım kapansın (sonraki denemeler kartsız başlar).
-			await zeynep.sayfa.evaluate(() => {
-				if (yayinVar()) yayinDurdur();
-				navigator.mediaDevices.getSupportedConstraints = window.asilKisitlar;
-				navigator.mediaDevices.getUserMedia = window.asilGum;
+			await zeynep.oku(() => {
+				yayinDurdur();
+				navigator.mediaDevices.getUserMedia = asilGum;
 				delete sesBaglami().createMediaStreamSource;
-				if (window.sahte) window.sahte.cikis.disconnect();
+				window.sahte?.cikis.disconnect();
 			});
-			for (const k of [taha, mert]) await k.sayfa.evaluate(() => ayar.mikKapali && mikDegistir());
+			for (const k of [taha, mert]) await k.oku(() => ayar.mikKapali && mikDegistir());
+			await firefoxGibi(zeynep, false);
+			await paylasimBitsin();
 		}
-		await bekleKosul('paylaşım bitti, çıkarıcı kapandı', () => zeynep.sayfa.evaluate(() => !yayinVar() && yayin.yanki === null && window.sahte.iz.readyState === 'ended'), 10000);
-		await bekleKosul('kart herkesten kalktı', async () => {
-			for (const k of [taha, zeynep, mert]) if (await k.sayfa.evaluate(() => !!document.querySelector('#yayinlar .yayin-kart'))) return false;
-			return true;
-		}, 10000);
 	});
 
 	await dene('ekran paylaşımı: izleyene görüntü gider, görüntüyü kapatana gitmez', async () => {
-		await taha.sayfa.click('#yayin-ac');
-		await taha.sayfa.locator('#yayin-menu button', { hasText: 'Ekranını paylaş' }).click();
-		await bekleKosul('taha ekranını paylaşıyor', () => taha.sayfa.evaluate(() => !!yayin.goruntu && !yayin.ekransiz), 10000);
-		for (const k of [zeynep, mert]) {
-			await bekleKosul(`${k.ad} taha'nın ekranını görüyor`, () =>
-				k.sayfa.evaluate(() => {
-					const v = document.querySelector('#yayinlar .yayin-kart[data-ad="taha"] video');
-					return !!v && v.videoWidth > 0 && !v.paused;
-				}),
-			);
-		}
-		const z1 = await durumu(zeynep);
-		await bekle(1500);
-		const z2 = await durumu(zeynep);
-		assert.ok(z2.esler.taha.kare > z1.esler.taha.kare, 'zeynep kare almalı');
-		console.log(`     ekran ${z2.esler.taha.kareGenislik} px genişlikte; zeynep 1,5 sn'de ${z2.esler.taha.kare - z1.esler.taha.kare} kare aldı`);
+		await paylas(taha, 'Ekranını paylaş');
+		await Promise.all([zeynep, mert].map((k) => ekraniGorunsun(k, 'taha')));
 		await mert.sayfa.locator('#yayinlar .yayin-kart[data-ad="taha"] button', { hasText: 'Görüntüyü kapat' }).click();
-		await bekleKosul("taha mert'e görüntü göndermiyor", () => taha.sayfa.evaluate(() => esler.get('mert').trGoruntu.sender.track === null), 10000);
-		// Yolda (ve alıcının tamponunda) kalan birkaç kare yüklü makinede geç gelebilir: kareler kesilene
-		// kadar bekle (1,5 sn'lik pencerede en çok 2 kare), sonra kesildiğini doğrula.
-		let m1 = await durumu(mert);
-		let gelenKare = Infinity;
-		for (let i = 0; i < 4 && gelenKare > 2; i++) {
-			await bekle(1500);
-			const m2 = await durumu(mert);
-			gelenKare = m2.esler.taha.kare - m1.esler.taha.kare;
-			m1 = m2;
-		}
-		assert.ok(gelenKare <= 2, `görüntüyü kapatana kare gelmemeli (son 1,5 sn'de ${gelenKare})`);
-		const z3 = await durumu(zeynep);
-		await bekle(1500);
-		const z4 = await durumu(zeynep);
-		assert.ok(z4.esler.taha.kare > z3.esler.taha.kare, 'zeynep görmeye devam etmeli');
-		await taha.sayfa.locator('#yayinlar .yayin-kart.ben button', { hasText: 'Durdur' }).click();
-		await bekleKosul('yayın herkeste kalktı', async () => {
-			for (const k of [zeynep, mert]) if (await k.sayfa.evaluate(() => !!document.querySelector('#yayinlar .yayin-kart'))) return false;
-			return true;
-		}, 10000);
-		// İzlerin çıkarılması (replaceTrack) eşzamansız biter; yüklü makinede sunucunun duyurusundan sonra
-		// tamamlanabilir: bekle (hiç çıkmazsa yine başarısız olur).
-		await bekleKosul('taha artık görüntü ve ses göndermiyor', () => taha.sayfa.evaluate(() => [...esler.values()].every((e) => !e.trGoruntu.sender.track && !e.trSes.sender.track)), 5000, 100);
-		assert.equal(await mert.sayfa.evaluate(() => esler.get('taha').izliyorum), true, 'bir sonraki yayın yine kendiliğinden izlenmeli');
+		await taha.olsun("mert'e görüntü gitmiyor", () => esler.get('mert').goruntu.tr.sender.track === null);
+		await kosul('yoldaki kareler bitti', async () => (await akan(mert, 'taha', 1500)).goruntu.kare === 0);
+		const { goruntu } = await akan(zeynep, 'taha', 1500);
+		assert.ok(goruntu.kare > 0, 'zeynep görmeyi sürdürmeli');
+		await kendiKartinda(taha, 'Durdur');
+		await paylasimBitsin();
+		await gonderdigi(taha, false, false);
+		assert.equal(await mert.oku(() => esler.get('taha').izliyorum), true, 'bir sonraki paylaşım yine kendiliğinden izlenmeli');
+		return `1,5 sn'de ${goruntu.kare} kare`;
 	});
 
-	await dene('çık-gir: ayrılan çıkar, geri gelen yeniden duyulur', async () => {
-		await mert.sayfa.click('#ben-kapat');
-		await bekleKosul('taha mert\'i kanaldan düşürdü', async () => !(await durumu(taha)).esler.mert);
-		await bekleKosul('kenar çubuğunda 2 kişi', async () => (await sidebarKisileri(taha)).length === 2);
-		assert.equal(await mert.sayfa.evaluate(() => mikrofon), null, 'ayrılınca mikrofon bırakılmalı');
+	await dene('çık-gir, sayfa yenileme, biten mikrofon: bağlantılar yeniden kurulur, ses döner', async () => {
+		const mertDussun = () => taha.olsun('mert düştü', () => !esler.has('mert'));
+		await mert.tikla('#ben-kapat');
+		await mertDussun();
+		assert.deepEqual(await kanaldakiler(taha), ['taha', 'zeynep']);
+		assert.equal(await mert.oku(() => mikrofon), null, 'ayrılınca mikrofon bırakılmalı');
 		await sesliyeGir(mert);
-		await baglantilarHazir(mert, ['taha', 'zeynep']);
+		await baglansin(mert, ['taha', 'zeynep']);
 		await duyuyor(mert, 'taha');
-		await duyuyor(zeynep, 'mert');
-	});
-
-	await dene('mikrofon izi biterse (aygıt çıkarıldı) kendiliğinden yeniden alınır', async () => {
-		await zeynep.sayfa.evaluate(() => {
-			const iz = mikrofon.getAudioTracks()[0];
+		// Yenilenen sayfa anahtarıyla kendiliğinden girer.
+		await mert.sayfa.reload();
+		await mert.gorunsun('#uygulama');
+		await sesliyeGir(mert);
+		await baglansin(mert, ['taha', 'zeynep']);
+		await baglansin(taha, ['zeynep', 'mert']);
+		await Promise.all([duyuyor(taha, 'mert'), duyuyor(mert, 'zeynep')]);
+		// Aygıt çıkarıldı.
+		await zeynep.oku(() => {
+			const [iz] = mikrofon.getAudioTracks();
 			iz.stop();
 			iz.dispatchEvent(new Event('ended'));
 		});
-		await bekleKosul('zeynep yeni mikrofon aldı', () => zeynep.sayfa.evaluate(() => !!mikrofon && mikrofon.getAudioTracks()[0].readyState === 'live'), 10000);
+		await zeynep.olsun('yeni mikrofon alındı', () => mikrofon?.getAudioTracks()[0].readyState === 'live');
 		await bekle(800);
-		await duyuyor(taha, 'zeynep', 'yeni mikrofon izi eşlere bağlanmalı');
+		await duyuyor(taha, 'zeynep', 'yeni mikrofon');
 	});
 
-	await dene('sayfa yenileme: anahtarla kendiliğinden girer, kanala dönünce bağlantılar yeniden kurulur', async () => {
-		await mert.sayfa.reload();
-		await goruneneKadar(mert, '#uygulama', 30000);
-		await bekleKosul('mert kanaldan düştü (taha)', async () => !(await durumu(taha)).esler.mert);
-		await sesliyeGir(mert);
-		await baglantilarHazir(mert, ['taha', 'zeynep']);
-		await baglantilarHazir(taha, ['zeynep', 'mert']);
-		await duyuyor(taha, 'mert');
-		await duyuyor(mert, 'zeynep');
-	});
-
-	await dene('ölü bağlantı: sunucu yanıt vermezken sayfa öne gelince fark edilir, P2P ses sürer, sunucu dönünce kendiliğinden bağlanılır', async () => {
-		const once = await durumu(taha);
-		// Süreç durur ama bağlantılar açık kalır: telefonun uykudan uyanınca bulduğu "açık görünen ama ölü"
-		// bağlantının benzeri.
-		sunucu.surec.kill('SIGSTOP');
+	await dene('sunucu yanıt vermezken sayfa öne gelince ölü bağlantı fark edilir; P2P ses sürer, sunucu dönünce bağlanılır', async () => {
+		const once = await oturumlar(taha);
+		sunucu.surec.kill('SIGSTOP'); // bağlantılar açık kalır: uykudan uyanan telefonun bulduğu gibi
 		try {
-			await taha.sayfa.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // telefon uyandı
-			await bekleKosul('taha ölü bağlantıyı fark etti', async () => !(await durumu(taha)).bagliyim, 12000);
-			await duyuyor(taha, 'zeynep', 'sunucu yanıt vermezken P2P ses');
+			await taha.oku(() => document.dispatchEvent(new Event('visibilitychange')));
+			await taha.olsun('ölü bağlantı fark edildi', () => !bagliyim, { ms: 12000 });
+			await duyuyor(taha, 'zeynep', 'sunucu yanıt vermezken');
 		} finally {
 			sunucu.surec.kill('SIGCONT');
 		}
-		await bekleKosul('taha kendiliğinden geri bağlandı', async () => (await durumu(taha)).bagliyim, 30000);
-		await bekleKosul('kanalda yine 3 kişi', async () => (await sidebarKisileri(zeynep)).length === 3, 20000);
-		await baglantilarHazir(taha, ['zeynep', 'mert']);
-		const sonra = await durumu(taha);
-		for (const ad of ['zeynep', 'mert']) {
-			if (once.esler[ad].tip === 'P2P') assert.equal(sonra.esler[ad].oturum, once.esler[ad].oturum, `taha↔${ad} bağlantısı baştan kurulmamalı`);
-		}
-		await duyuyor(taha, 'mert');
-		await duyuyor(zeynep, 'taha');
+		await taha.olsun('geri bağlandı', () => bagliyim, { ms: 30000 });
+		await kosul('kanalda yine 3 kişi', async () => (await kanaldakiler(zeynep)).length === 3);
+		assert.deepEqual(await oturumlar(taha), once, 'bağlantılar baştan kurulmamalı');
+		await Promise.all([duyuyor(taha, 'mert'), duyuyor(zeynep, 'taha')]);
 	});
 
-	await dene('sunucu yeniden başlarken P2P ses kesilmez, herkes kendiliğinden geri döner (üretim freni: 10 sn\'de 1)', async () => {
-		const once = await durumu(taha);
-		// Sunucu kapalıyken (3 sn) ses akmaya devam etmeli.
+	await dene("sunucu yeniden başlarken P2P ses kesilmez, herkes kendiliğinden döner (üretimdeki frenle: 10 sn'de 1)", async () => {
+		const once = await oturumlar(taha);
 		await sunucu.kapat();
-		await bekleKosul('istemciler kopuşu fark etti', async () => !(await durumu(taha)).bagliyim, 8000);
-		const arada = await sesOlc(taha, 'zeynep', 3000);
-		assert.ok(arada.enerji > SES_VAR, 'sunucu kapalıyken P2P ses sürmeli: ' + arada.enerji.toFixed(4));
-		await sunucuBaslat({ GIRIS_ARALIK_MS: 10000 }); // üç kişi 10'ar saniye arayla döner
-		const t0 = Date.now();
-		for (const k of [taha, zeynep, mert]) {
-			await bekleKosul(`${k.ad} sunucuya geri döndü`, async () => (await durumu(k)).bagliyim, 45000);
-		}
-		await bekleKosul('kanalda yine 3 kişi', async () => (await sidebarKisileri(taha)).length === 3, 30000);
-		console.log(`     üçü de ${((Date.now() - t0) / 1000).toFixed(1)} sn içinde döndü`);
-		// Sırasını bekleyenin sesi bu arada kesilmemeli (P2P).
-		await duyuyor(zeynep, 'mert', 'sırasını beklerken P2P ses');
-		for (const k of [taha, zeynep, mert]) assert.equal(await k.sayfa.isVisible('#giris-ekrani'), false, `${k.ad} giriş ekranına atılmamalı`);
-		await baglantilarHazir(taha, ['zeynep', 'mert']);
-		await baglantilarHazir(zeynep, ['taha', 'mert']);
-		// Doğrudan (P2P) bağlantılar yeniden kurulmadan sürmeli: oturum kimliği aynı kalır.
-		const sonra = await durumu(taha);
-		for (const ad of ['zeynep', 'mert']) {
-			if (once.esler[ad].tip === 'P2P') assert.equal(sonra.esler[ad].oturum, once.esler[ad].oturum, `taha↔${ad} bağlantısı baştan kurulmamalı`);
-		}
-		await duyuyor(taha, 'zeynep');
-		await duyuyor(mert, 'taha');
+		await taha.olsun('kopuş fark edildi', () => !bagliyim);
+		await duyuyor(taha, 'zeynep', 'sunucu kapalıyken');
+		await sunucuBaslat({ GIRIS_ARALIK_MS: 10000 });
+		const bas = Date.now();
+		await Promise.all(ucu.map((k) => k.olsun('geri döndü', () => bagliyim, { ms: 45000 })));
+		const sure = (Date.now() - bas) / 1000;
+		await kosul('kanalda yine 3 kişi', async () => (await kanaldakiler(taha)).length === 3);
+		assert.deepEqual(await oturumlar(taha), once, 'bağlantılar baştan kurulmamalı');
+		await Promise.all([duyuyor(zeynep, 'mert'), duyuyor(taha, 'zeynep'), duyuyor(mert, 'taha')]);
+		return `üçü ${sure.toFixed(1)} sn'de döndü`;
 	});
 
-	await dene('aynı anahtarla ikinci sekme oturumu devralır; ilk sekme "bu sekmede devam et" der', async () => {
+	await dene('aynı anahtarla ikinci sekme oturumu devralır; ilk sekmede "Bu sekmede devam et"', async () => {
 		const ikinci = await zeynep.ctx.newPage();
-		try {
-			await ikinci.goto(sunucu.adres);
-			await ikinci.locator('#uygulama').waitFor({ state: 'visible', timeout: 30000 });
-			await goruneneKadar(zeynep, '#burada-devam', 10000);
-			assert.match(await zeynep.sayfa.textContent('#giris-durum'), /başka bir sekmede/);
-			assert.equal(await zeynep.sayfa.evaluate(() => mikrofon), null, 'devredilen sekmede mikrofon kapanmalı');
-			await ikinci.close();
-			await zeynep.sayfa.click('#burada-devam');
-			await goruneneKadar(zeynep, '#uygulama', 30000);
-			await sesliyeGir(zeynep);
-			await baglantilarHazir(zeynep, ['taha', 'mert']);
-		} finally {
-			if (!ikinci.isClosed()) await ikinci.close();
-		}
+		await ikinci.goto(sunucu.adres);
+		await zeynep.gorunsun('#burada-devam', 30000);
+		assert.match(await zeynep.sayfa.textContent('#giris-durum'), /başka bir sekmede/);
+		assert.equal(await zeynep.oku(() => mikrofon), null, 'devredilen sekmede mikrofon kapanmalı');
+		await ikinci.close();
+		await zeynep.tikla('#burada-devam');
+		await zeynep.gorunsun('#uygulama', 30000);
+		await sesliyeGir(zeynep);
+		await baglansin(zeynep, ['taha', 'mert']);
 	});
 
-	await dene('yalnızca TURN (relay): bağlanır, ses iki yönde akar; sunucu yeniden başlayınca kurtarılır', async () => {
-		for (const k of [zeynep, mert]) await k.sayfa.click('#ben-kapat');
-		const ayse = await kisiAc('ayse', { zorlaTurn: true });
-		const bora = await kisiAc('bora', { zorlaTurn: true });
-		await kapidanGir(ayse, taha);
-		await kapidanGir(bora, taha);
-		await taha.sayfa.click('#ben-kapat');
-		await sesliyeGir(ayse, 'Müzik');
-		await sesliyeGir(bora, 'Müzik');
-		await baglantilarHazir(ayse, ['bora'], 40000);
-		const o = await duyuyor(ayse, 'bora');
-		assert.equal(o.tip, 'TURN', 'zorla TURN: bağlantı relay üzerinden olmalı');
+	await dene('yalnızca TURN ile bağlanılır, kartta turuncu görünür; sunucu (TURN da) yeniden başlayınca kurtarılır', async () => {
+		for (const k of ucu) await k.tikla('#ben-kapat');
+		const [ayse, bora] = [await kisiAc('ayse', tarayici, { zorlaTurn: true }), await kisiAc('bora', tarayici, { zorlaTurn: true })];
+		for (const k of [ayse, bora]) {
+			await kapidanGir(k, taha);
+			await sesliyeGir(k, 'Müzik');
+		}
+		await baglansin(ayse, ['bora']);
+		assert.equal((await duyuyor(ayse, 'bora')).tip, 'TURN');
 		await duyuyor(bora, 'ayse');
-		await bekleKosul('relay bağlantısı ortadaki kartta turuncu', () =>
-			ayse.sayfa.evaluate(() => {
-				const e = document.querySelector('#ses-kisiler .ses-kisi[data-ad="bora"] .ses-istatistik');
-				return !!e && /TURN/.test(e.textContent) && e.classList.contains('turn') && getComputedStyle(e).color === 'rgb(245, 151, 59)';
-			}),
-		);
-		// TURN sunucunun içinde: o da yeniden başlar (yeni sır). Eski aktarım ölür, taze şifreyle kurtarılmalı.
-		const oncekiOturum = (await durumu(ayse)).esler.bora.oturum;
-		const t0 = Date.now();
-		// Hızlı frene dön: burada ölçülen istemcinin kurtarma hızı (beş kişinin sırayla girmesi değil).
+		await ayse.olsun('yol turuncu', () => {
+			const e = document.querySelector('#ses-kisiler .ses-kisi[data-ad="bora"] .ses-istatistik');
+			return /TURN/.test(e.textContent) && getComputedStyle(e).color === 'rgb(245, 151, 59)';
+		});
 		await sunucu.kapat();
 		await sunucuBaslat({ GIRIS_ARALIK_MS: 1000 });
-		await bekleKosul('ayse geri döndü', async () => (await durumu(ayse)).bagliyim, 40000);
-		const o2 = await sesGelenekadar(ayse, 'bora');
-		console.log(`     TURN yeniden başladıktan ${((Date.now() - t0) / 1000).toFixed(1)} sn sonra ses yeniden akıyor (oturum ${o2.oturum === oncekiOturum ? 'aynı: ICE yenilendi' : 'yeni'})`);
-		assert.equal(o2.tip, 'TURN');
-		await sesGelenekadar(bora, 'ayse', 20000);
-		await kisiKapat(ayse);
-		await kisiKapat(bora);
+		const bas = Date.now();
+		await akmaya(ayse, 'bora', 'mik', 60000);
+		const sure = (Date.now() - bas) / 1000;
+		assert.equal((await durumu(ayse)).esler.bora.tip, 'TURN');
+		await akmaya(bora, 'ayse', 'mik');
+		return `yeniden başladıktan ${sure.toFixed(1)} sn sonra ses akıyor`;
 	});
 
-	await dene('sayfada beklenmedik JavaScript hatası yok', async () => {
-		for (const k of kisiler) assert.deepEqual(k.hatalar, [], `${k.ad} sayfasında hata`);
+	await dene('sayfalarda beklenmedik JavaScript hatası yok', () => {
+		for (const k of kisiler) assert.deepEqual(k.hatalar, [], k.ad);
 	});
-
-	await tarayici.close();
-	await tarayici2.close();
-	console.log(process.exitCode ? 'BAŞARISIZ' : `Tarayıcı denemeleri geçti (${gecen}${atlanan ? `, ${atlanan} atlandı` : ''}).`);
-	process.exit(process.exitCode || 0);
-})().catch((e) => {
-	console.error(e);
-	process.exit(1);
 });

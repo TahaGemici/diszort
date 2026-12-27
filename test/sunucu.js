@@ -1,6 +1,6 @@
-// Sunucunun, protokolünün (test/dene.js) dışında kalan davranışları: gruplar/ klasörü, terminalden kabul,
-// eski mesajların silinmesi, açılış ve kapanış, bekçi, kendini güncelleme. Her deneme sunucuyu kendi geçici
-// klasöründe, kendi portlarında açar.
+// Sunucunun, protokolünün (test/protokol.js) dışında kalan davranışları: gruplar/ klasörü, terminalden kabul, eski
+// mesajların silinmesi, açılış ve kapanış, bekçi, kendini güncelleme. Denemelerin her biri kendi sunucusunda, hepsi
+// aynı anda koşar.
 //
 //   node test/sunucu.js          (DENEME=<kalıp>: yalnızca adı uyanlar; SUNUCU_GUNLUK=1: günlükleri göster)
 'use strict';
@@ -104,7 +104,6 @@ const DENEMELER = {
 		b.yolla({ type: 'gecmis', kanal: 'genel' });
 		assert.deepEqual((await b.bekle('gecmis')).mesajlar, []);
 		assert.deepEqual((await s.json('/gruplar')).gruplar.map((g) => [g.ad, g.cevrimici]), [['bir', 1], ['iki', 1]]);
-		// Fren grubun kendisinindir: birine girmeye çalışan ötekini bekletmez (GIRIS_ARALIK_MS=0 değilken).
 		await s.kapat();
 	},
 
@@ -221,40 +220,10 @@ const DENEMELER = {
 		b.yolla({ type: 'gecmis', kanal: 'genel' });
 		const g = await b.bekle('gecmis');
 		assert.deepEqual(g.mesajlar.map((m) => m.metin || m.dosya.id), ['sinirda-mesaj', 'yeni-mesaj', yeniDosya]);
-		assert.equal(g.bitti, true);
+		assert.equal(g.ilk, g.mesajlar[0].id);
 		b.yolla({ type: 'dosya-sun', idler: [eskiDosya, yeniDosya] });
 		assert.deepEqual((await b.bekle('dosya-sun')).red, [eskiDosya], 'mesajı silinen dosya artık sunulamaz');
 		for (const dosya of [yol, yol + '-wal']) assert.ok(!fs.existsSync(dosya) || !fs.readFileSync(dosya).includes('cok-eski-mesaj'), 'silinen mesaj diskte kalmamalı: ' + dosya);
-		await s.kapat();
-	},
-
-	'içerideyken başka bir adla kapıyı çalıp kabul edilenin eski adı sesli kanalda kalmaz': async () => {
-		const s = await sunucuAc('ad-degisen').acildi();
-		const b = await s.ilkKisi();
-		b.yolla({ type: 'ses-gir', kanal: 'sesli-sohbet' });
-		await b.bekle('ses-girdi');
-		assert.equal((await s.saglik()).seste, 1);
-		b.yolla({ type: 'giris', id: 'a', ad: 'mehmet' });
-		b.yolla({ type: 'giris-karari', id: (await b.bekle('giris-istegi')).id, kabul: true });
-		await b.bekle((m) => m.type === 'hazir' && m.ad === 'mehmet');
-		assert.equal((await s.saglik()).seste, 0, 'sesli kanalda hayalet kaldı');
-		await s.kapat();
-	},
-
-	'geri bağlanırken "kanala dönüyorum" deyip hemen ayrılanın askıdaki yeri boşalır': async () => {
-		const s = await sunucuAc('askida-ayrilan').acildi();
-		const ilk = await s.ilkKisi();
-		ilk.yolla({ type: 'ses-gir', kanal: 'sesli-sohbet' });
-		await ilk.bekle('ses-girdi');
-		ilk.kopar();
-		// Yeri askıda: kopan geri gelene kadar kanalda görünür.
-		await kosul('yer askıya alındı', () => /askıda/.test(s.gunluk));
-		assert.equal((await s.saglik()).seste, 1);
-		// Giriş iletisi yoldayken "Ayrıl"a basıldı: önce kanala döneceğini söylemişti, sonra çıktı.
-		const b = await s.baglan({ anahtar: ilk.giris.anahtar, ses: 'sesli-sohbet' });
-		b.yolla({ type: 'ses-cik' });
-		await b.islendi();
-		assert.equal((await s.saglik()).seste, 0, 'ayrılan, süre dolana kadar kanalda hayalet kaldı');
 		await s.kapat();
 	},
 
@@ -264,7 +233,7 @@ const DENEMELER = {
 		const yaz = (metin) => fs.writeFileSync(path.join(klasor, 'ayarlar.txt'), metin);
 		yaz('# açıklama\r\nMAX_KISI = 7  # yedi kişi\r\nMAX_KISII=8\r\n');
 		const s = await sunucuAc('ayar').acildi();
-		assert.equal((await s.saglik()).maxKisi, 7);
+		assert.equal((await s.ilkKisi()).giris.max, 7);
 		assert.match(s.gunluk, /MAX_KISII diye bir ayar yok/);
 		await s.kapat();
 		yaz('MAX_KISI=99\n');

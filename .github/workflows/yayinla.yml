@@ -1,15 +1,9 @@
-# Diszort: main'e her push'ta sunucu ve terminal istemcisi (CLI) tek dosya olarak derlenir, uçtan uca denenir
-# (sunucu: gruplar, saklama, güncelleme, STUN/TURN; gerçek Chromium'la WebRTC/ses; CLI'ın Chromium'la aynı
-# kanalda denemesi: ses, RED, yankı engelleme, ses ve ekran paylaşımı, dosya; jsdom'la arayüz) ve GitHub sürümü
-# olarak yayınlanır. CLI'ın Windows sürümü de Linux'ta derlenir (mingw-w64), gerçek Windows'ta denenir. İşler:
-# surum → derle (Linux, sunucu) ile windows-derle → windows-dene yan yana → yayinla (hepsi geçerse, yalnızca
-# main'de). Başka bir dalda elle çalıştırmak (Actions → yayinla → Run workflow) yalnızca dener.
+# main'e her push'ta sunucu ve terminal istemcisi (CLI) derlenir, denenir, hepsi geçerse GitHub sürümü olarak
+# yayınlanır. İşler: surum → derle (Linux) ile windows-derle → windows-dene yan yana → yayinla. Başka bir dalda elle
+# çalıştırmak (Actions → yayinla → Run workflow) yalnızca dener.
 #
-# Sürüm adı çıktığı dakikadır (Türkiye saatiyle): vYY.AA.GG_SS_DD, ör. v26.12.25_18_30. Her sürüm kalır.
-# Çalışan sunucular ve CLI'lar son sürümün surum.json'ına bakıp kendilerini günceller (yenisurum/).
-#
-# Hepsi tek dosyadır, kurulum yoktur: indir, çalıştır. Dosyalar: releases/latest/download altında
-# diszort-sunucu-linux-x64, diszort-linux-x64, diszort-windows-x64.exe, surum.json.
+# Sürümün adı çıktığı dakikadır (Türkiye saatiyle): vYY.AA.GG_SS_DD. Çalışan sunucular ve CLI'lar son sürümün
+# surum.json'ına bakıp kendilerini günceller (yenisurum/).
 name: yayinla
 
 on:
@@ -60,8 +54,7 @@ jobs:
       DEPO: ${{ github.repository }}
       # Denemeler yayınlanacak dosyalarla; araç eksikse atlanmaz, başarısız olur.
       SUNUCU: ${{ github.workspace }}/cikti/diszort-sunucu-linux-x64
-      TARAYICI_ZORUNLU: '1'
-      CLI_ZORUNLU: '1'
+      ZORUNLU: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -87,9 +80,7 @@ jobs:
           cd test
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
-          # CLI'a gömülen C kitaplıkları (Opus, VP8, libyuv, SpeexDSP), PipeWire başlıkları (Wayland ekranı,
-          # çalışırken sistemdekini açar), wasm2c (web/rnnoise.wasm → C); denemede ses ve ekran.
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb x11-xserver-utils \
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb \
             libopus-dev libvpx-dev libyuv-dev libspeexdsp-dev libpipewire-0.3-dev wabt
 
       - name: Sunucuyu derle (tek dosya, Linux x64) ve birim denemeleri
@@ -118,18 +109,16 @@ jobs:
       - name: Paket kaybında yedekli ses (RED), gerçek Chromium
         run: node test/kayip.js
 
+      - name: Sunucunun protokolü (giriş, sohbet, dosya, kanallar, sesli kanal)
+        run: node test/protokol.js
+
       - name: Sunucu (gruplar, saklama, çökme, güncelleme)
         run: node test/sunucu.js
-
-      - name: Web, signaling, STUN ve TURN
-        run: node test/dene.js
 
       - name: Gerçek tarayıcı (Chromium) ile sesli kanal
         run: node test/tarayici.js
 
-      - name: CLI, gerçek Chromium'la aynı kanalda (ses, RED, yankı, paylaşım, ekran, dosya)
-        env:
-          CLI_IKILI: cikti/diszort-linux-x64
+      - name: CLI, gerçek Chromium'la aynı kanalda (ses, yankı, paylaşım, ekran, dosya)
         run: node test/cli.js
 
       - uses: actions/upload-artifact@v4
@@ -188,6 +177,8 @@ jobs:
     needs: windows-derle
     runs-on: windows-2025
     timeout-minutes: 20
+    env:
+      ZORUNLU: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -206,9 +197,6 @@ jobs:
           path: cikti/windows-deneme
 
       - name: Birim denemeleri ve program bir konsol penceresinde (tuşlar, bölmeler, güncelleme)
-        env:
-          CLI_ZORUNLU: '1'
-          CLI_IKILI: ${{ github.workspace }}\cikti\diszort-windows-x64.exe
         run: |
           ./cikti/diszort-windows-x64.exe --surum
           HATA=0
@@ -227,11 +215,9 @@ jobs:
           npx playwright install chromium
 
       # Makinede ses aygıtı yok: çalınan ve kaydedilen ses Linux'ta denenir.
-      - name: CLI, gerçek Chromium'la aynı kanalda (yazı, komut konsolu, gelen ses, ekran, dosya)
+      - name: CLI, gerçek Chromium'la aynı kanalda (yazı, gelen ses, ekran, dosya)
         if: ${{ !cancelled() }}
         env:
-          CLI_ZORUNLU: '1'
-          CLI_IKILI: cikti/diszort-windows-x64.exe
           SUNUCU: cikti/windows-deneme/diszort-sunucu.exe
         run: node test/cli.js
 
@@ -284,7 +270,7 @@ jobs:
             "    ./diszort-sunucu-linux-x64" "" \
             "\`gruplar\` içindeki her klasör bir gruptur. Girmek isteyen bu terminalde sorulur (e/h): ilk kişiyi buradan kabul et, sonrakileri içeridekiler de kabul edebilir. Gerisi: [README](https://github.com/$GITHUB_REPOSITORY#sunucu)." "" \
             "**Terminal istemcisi (CLI).** Ayarlar programın yanındaki diszort.json'da. Solda sohbet (yazdığın mesaj olarak gider), sağda komutlar (\`yardım\`); bölmeler arası Alt+←/→, Ctrl+C hepsini kapatır." "" \
-            "Linux x64 (tmux gerekir: sudo apt install tmux):" "" \
+            "Linux x64:" "" \
             "    curl -fsSLo diszort $INDIR/diszort-linux-x64 && chmod +x diszort && ./diszort" "" \
             "Windows 10/11 x64: [diszort-windows-x64.exe]($INDIR/diszort-windows-x64.exe). İndir, bir klasöre koy, çift tıkla. İmzasız olduğu için Windows ilk açılışta uyarabilir: Ek bilgi → Yine de çalıştır.")
           gh release create "$SURUM" cikti/diszort-sunucu-linux-x64 cikti/diszort-linux-x64 cikti/diszort-windows-x64.exe cikti/surum.json \

@@ -38,8 +38,8 @@ chromium: test/node_modules
 
 sunucu:
 	go vet ./sunucu ./yenisurum && go test ./sunucu
+	node test/protokol.js
 	node test/sunucu.js
-	node test/dene.js
 
 arayuz: test/node_modules
 	node test/arayuz.js
@@ -48,7 +48,7 @@ tarayici: chromium
 	node test/tarayici.js
 
 cli-dene: chromium cli
-	CLI_IKILI=cikti/diszort-linux-x64 node test/cli.js
+	node test/cli.js
 
 yanki:
 	node test/yanki.js
