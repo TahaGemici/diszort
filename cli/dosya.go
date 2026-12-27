@@ -257,7 +257,7 @@ func (u *Uygulama) dosyaSinyali(ad string, veri map[string]any) {
 }
 
 func (u *Uygulama) bagOlustur(id, ad string, alici bool) *dosyaBagi {
-	pc, err := u.dosyaAPI().NewPeerConnection(u.pcAyari())
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(ayarMotoru())).NewPeerConnection(u.pcAyari())
 	if err != nil {
 		u.gunluk("dosya bağlantısı kurulamadı: " + err.Error())
 		return nil

@@ -63,6 +63,7 @@ function istekGonder(nesne) {
 
 function baglantiKoptu() {
 	bagliyim = false;
+	if (sesGirisi?.gonderildi) sesGirisiBasarisiz(); // yanıtı artık gelmez
 	sesPaneliCiz();
 	dosyaKartlariniCiz();
 	if (durduruldu) return;

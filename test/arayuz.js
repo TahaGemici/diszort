@@ -2452,7 +2452,7 @@ function ayriSayfalar() {
 		denetle('girerken susturma kalktıysa mikrofon alınır', s.oc.sonIz.readyState === 'live' && s.w.eval('!!gidenIz && gidenIz.enabled'));
 	});
 
-	// --- vazgeçilen girişin süre denetimi, arkasından gelen yeni girişi bozmaz
+	// --- yanıt gelmeyen giriş: bağlantı ölüdür; yenilenir, girişten vazgeçilir
 	yandan(async () => {
 		const s = await girisli();
 		s.oc.kisalt(10000);
@@ -2461,10 +2461,17 @@ function ayriSayfalar() {
 		s.w.eval('sesKapat()');
 		await bekle(100);
 		s.w.eval("sesAc('sesli-sohbet')");
-		await bekle(180); // ilk girişin süresi doldu, ikincininki dolmadı
+		s.gelsin({ type: 'pong' });
+		await bekle(250); // ilk girişin süresi doldu
 		s.gelsin({ type: 'ses-girdi', kanal: 'sesli-sohbet', kisiler: ['bora'], ice: ICE, devam: false });
 		await bekle(40);
 		denetle('çıkıp hemen yeniden girince mikrofon açık kalır', s.w.eval('sesKanal') === 'sesli-sohbet' && s.oc.sonIz.readyState === 'live' && !!s.w.eval('mikrofon'));
+		s.w.eval('sesKapat()');
+		s.gelsin({ type: 'pong' });
+		const baglanti = s.oc.wsler.length;
+		s.w.eval("sesAc('sesli-sohbet')");
+		for (let i = 0; i < 60 && s.oc.wsler.length === baglanti; i++) await bekle(50);
+		denetle('yanıt gelmeyince bağlantı yenilenir, girişten vazgeçilir', s.oc.wsler.length > baglanti && !s.w.eval('sesGirisi || sesKanal || mikrofon') && s.oc.sonIz.readyState === 'ended');
 	});
 
 	// --- bağlantı yokken yapılanlar sessizce kaybolmaz

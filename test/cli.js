@@ -182,10 +182,10 @@ calistir(async () => {
 		await bekle(1500);
 		const once = (await cliDurum()).esler.web.mik.alinan;
 		const [ses, hoparlor] = await Promise.all([gelen('mik'), WINDOWS || kaydet('diszort_hoparlor.monitor', 3000)]);
-		const { mik, gidenRed, tip, rttMs } = (await cliDurum()).esler.web;
-		const alinan = `CLI ${mik.alinan - once} paket aldı (toplamda ${mik.red} yedekli, ${mik.uydurulan} uydurulan), ${tip} ${rttMs} ms`;
+		const { mik, gidenRed, yol, ms } = (await cliDurum()).esler.web;
+		const alinan = `CLI ${mik.alinan - once} paket aldı (toplamda ${mik.red} yedekli, ${mik.uydurulan} uydurulan), ${yol} ${ms} ms`;
 		assert.ok(mik.alinan - once > 100 && mik.red > 0 && (await tarayicida()).gidenRed, alinan);
-		assert.match(tip, /^(P2P|TURN)$/);
+		assert.match(yol, /^(P2P|TURN)$/);
 		if (WINDOWS) return alinan;
 		assert.ok(hoparlor.db > -45 && hoparlor.sesli > 0.2, 'CLI gelen sesi hoparlöre çalmalı: ' + JSON.stringify(hoparlor));
 		assert.ok(ses.totalAudioEnergy > 0.02, "Chromium CLI'ı duymalı: " + ses.totalAudioEnergy);

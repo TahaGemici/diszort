@@ -12,7 +12,7 @@ import (
 func TestEsToplami(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
-	es := u.esYap("zeynep")
+	es := u.esAl("zeynep")
 	es.toplam.ekle(map[string]paketler{"mik": {100, 5}}, map[string]paketler{"giden": {50, 1}}, 0)
 	es.toplam.ekle(map[string]paketler{"mik": {200, 3}, "ekran": {50, 0}}, map[string]paketler{"giden": {60, 2}}, 20)
 	es.toplam.ekle(map[string]paketler{"ekran": {60, 0}}, nil, 40)
@@ -38,8 +38,8 @@ func TestDebugKomutu(t *testing.T) {
 	bekle("! Sesli kanalda değilsin (/ses <kanal>).")
 	u.sesKanal, u.sesGirisZamani = "s1", time.Now().Add(-3725*time.Second)
 	bekle("Debug · Sesli Sohbet · 1:02:05\n  kanalda yalnızsın")
-	u.esler["zeynep"], u.esler["ali"] = u.esYap("zeynep"), u.esYap("ali")
-	u.esler["ali"].toplam = esToplami{gelen: paketler{99000, 1000}, giden: paketler{1230, 4}, ping: 25, pingSayisi: 2}
+	u.esAl("zeynep")
+	u.esAl("ali").toplam = esToplami{gelen: paketler{99000, 1000}, giden: paketler{1230, 4}, ping: 25, pingSayisi: 2}
 	bekle(`Debug · Sesli Sohbet · 1:02:05
   ali · kayıp 1.004 / 101.234 (%0,99) · ping 12 ms
       gelen 1.000 / 100.000 (%1) · giden 4 / 1.234 (%0,32)

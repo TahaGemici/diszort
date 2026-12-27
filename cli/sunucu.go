@@ -7,35 +7,31 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
 
-// Sunucuyla bağlantı (/rtc WebSocket'i; tek bir gruba açılır). Bağlantı koparsa ses bağlantıları KAPATILMAZ
-// (ses P2P akar); yeniden bağlanınca sesli kanala "devam" denir.
+// Sunucuyla bağlantı (/rtc WebSocket'i; tek bir gruba açılır). Koparsa ses bağlantıları kapatılmaz (ses P2P
+// akar); yeniden bağlanınca sesli kanala "devam" denir.
 
+// soket: gidenler sırayla, tek bir goroutine'den yazılır: olay döngüsü ağı beklemez.
 type soket struct {
-	c       *websocket.Conn
-	mu      sync.Mutex
-	kapandi atomic.Bool
-	gid     chan any
-	bitti   chan struct{}
+	c     *websocket.Conn
+	gid   chan []byte // nil: buraya kadar yazılınca kapan
+	kapan sync.Once
+	bitti chan struct{}
 }
 
-// yeniSoket: giden iletiler tek bir goroutine'den, sırayla yazılır (mesajlar da SDP/ICE de art arda
-// gönderildiği sırayla gitsin).
 func yeniSoket(c *websocket.Conn) *soket {
-	s := &soket{c: c, gid: make(chan any, 1024), bitti: make(chan struct{})}
+	s := &soket{c: c, gid: make(chan []byte, 1024), bitti: make(chan struct{})}
 	go func() {
+		defer s.kapat()
 		for {
 			select {
-			case v := <-s.gid:
-				if yazildi, ok := v.(chan struct{}); ok { // bosalt
-					close(yazildi)
-				} else if err := s.yaz(v); err != nil {
-					s.kapat()
+			case veri := <-s.gid:
+				s.c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if veri == nil || s.c.WriteMessage(websocket.TextMessage, veri) != nil {
 					return
 				}
 			case <-s.bitti:
@@ -46,40 +42,34 @@ func yeniSoket(c *websocket.Conn) *soket {
 	return s
 }
 
-// sirala: sıraya koy; kuyruk dolduysa (bağlantı tıkandı) bağlantı kapanır, yeniden bağlanılır.
-func (s *soket) sirala(v any) {
-	if s.kapandi.Load() {
-		return
-	}
-	select {
-	case s.gid <- v:
-	default:
-		s.kapat()
+func (s *soket) gonder(v map[string]any) {
+	if veri, err := json.Marshal(v); err == nil {
+		s.sirala(veri)
 	}
 }
 
-func (s *soket) yaz(v any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.c.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return s.c.WriteJSON(v)
+func (s *soket) sirala(veri []byte) {
+	select {
+	case s.gid <- veri:
+	default:
+		s.kapat() // bağlantı tıkandı: yeniden bağlanılır
+	}
 }
 
 func (s *soket) kapat() {
-	if s.kapandi.CompareAndSwap(false, true) {
+	s.kapan.Do(func() {
 		close(s.bitti)
 		s.c.Close()
-	}
+	})
 }
 
-// bosalt: sıradakiler yazılana kadar bekle (en çok sure kadar).
-func (s *soket) bosalt(sure time.Duration) {
-	yazildi := make(chan struct{})
-	s.sirala(yazildi)
+// bitir: sıradakiler (yazılan mesaj, kanaldan çıkış) yazılınca kapat; en çok yarım saniye beklenir.
+func (s *soket) bitir() {
+	s.sirala(nil)
 	select {
-	case <-yazildi:
 	case <-s.bitti:
-	case <-time.After(sure):
+	case <-time.After(500 * time.Millisecond):
+		s.kapat()
 	}
 }
 
@@ -129,8 +119,7 @@ func (u *Uygulama) baglan() {
 			s := yeniSoket(c)
 			u.ws = s
 			u.sonSunucu = time.Now()
-			u.girisSes = u.sesKanal
-			s.yaz(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.grupAyari().Anahtar, "ses": u.girisSes})
+			s.gonder(map[string]any{"type": "giris", "ad": u.girisAdi, "id": u.sekme, "anahtar": u.grupAyari().Anahtar, "ses": u.sesKanal})
 			go u.oku(s)
 		})
 	}()
@@ -162,10 +151,9 @@ func (u *Uygulama) oku(s *soket) {
 
 // gonder: sunucuya ileti (bağlı değilse düşer).
 func (u *Uygulama) gonder(v map[string]any) {
-	if u.ws == nil || !u.bagli {
-		return
+	if u.ws != nil && u.bagli {
+		u.ws.gonder(v)
 	}
-	u.ws.sirala(v)
 }
 
 func (u *Uygulama) baglantiKoptu() {
@@ -173,6 +161,9 @@ func (u *Uygulama) baglantiKoptu() {
 	u.bagli = false
 	if u.durduruldu {
 		return
+	}
+	if u.sesGirisi != "" {
+		u.sesGirisiBasarisiz() // yanıtı artık gelmez
 	}
 	if u.bekleyenIstek {
 		u.bekleyenIstek = false
@@ -213,22 +204,27 @@ func (u *Uygulama) yenidenBaglanmayiPlanla(bekle time.Duration) {
 
 var canlilikYaniti = 10 * time.Second // yoklamanın yanıtına tanınan süre
 
-// canlilikDenetle: sunucudan uzun süre ses çıkmadıysa yokla; yanıt gelmezse bağlantı ölüdür. Girişin
-// yanıtı ve kapıdaki karar beklenirken de: o sırada kopan bağlantıyı TCP dakikalarca fark etmeyebilir.
+// canlilikDenetle: sunucudan uzun süre ses çıkmadıysa yokla. Girişin yanıtı ve kapıdaki karar beklenirken de:
+// o sırada kopan bağlantıyı TCP dakikalarca fark etmeyebilir.
 func (u *Uygulama) canlilikDenetle() {
-	if u.ws == nil || u.canlilik != nil || time.Since(u.sonSunucu) < 25*time.Second {
+	if time.Since(u.sonSunucu) > 25*time.Second {
+		u.yokla()
+	}
+}
+
+// yokla: yanıt gelmezse bağlantı ölüdür; bırakılıp yeniden kurulur.
+func (u *Uygulama) yokla() {
+	if u.ws == nil || u.canlilik != nil {
 		return
 	}
-	s := u.ws
-	bas := time.Now()
-	s.sirala(map[string]any{"type": "ping"})
+	s, bas := u.ws, time.Now()
+	s.gonder(map[string]any{"type": "ping"})
 	u.canlilik = u.sonra(canlilikYaniti, func() {
 		u.canlilik = nil
-		if u.ws != s || u.sonSunucu.After(bas) {
-			return
+		if u.ws == s && u.sonSunucu.Before(bas) {
+			s.kapat()
+			u.ws = nil
+			u.baglantiKoptu()
 		}
-		s.kapat()
-		u.ws = nil
-		u.baglantiKoptu()
 	})
 }

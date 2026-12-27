@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf16"
@@ -141,17 +142,16 @@ type Uygulama struct {
 	girisAraligi float64
 	gruplar      []Grup // son alınan liste (nil: henüz alınmadı)
 
-	// Kaçıncı grup, bağlanma ve sesli kanala giriş denemesi: eskisinin gecikmiş sonucu sayılmaz.
-	grupNo    int
-	baglanma  int
-	sesGirisi int
+	// Kaçıncı grup ve bağlanma denemesi: eskisinin gecikmiş sonucu sayılmaz.
+	grupNo   int
+	baglanma int
 
 	grupDurumu
 
 	denemede      bool // mikrofon deneniyor
 	yayin         yayinDurumu
-	izler         izKaydi
-	sonIstatistik time.Time
+	izler         atomic.Pointer[izListesi] // bkz. izler.go
+	sonOlcum      time.Time
 	sonTani       time.Time
 
 	guncelleme    *yenisurum.Bilgi
@@ -199,14 +199,11 @@ type grupDurumu struct {
 	sesDurumlari     map[string]SesKisi
 
 	// sesli kanal (sesli.go)
-	sesKanal       string
+	sesKanal       string // içinde olduğum
+	sesGirisi      string // girmekte olduğum (yanıt bekleniyor)
 	sesGirisZamani time.Time
-	sesHedef       string
-	sesVazgecilen  string // yanıtı beklenirken vazgeçilen giriş: "ses-girdi" geç gelse de girilmez
-	sesGiriliyor   bool
-	girisSes       string // son girişte (yeniden bağlanırken) sunucuya bildirilen sesli kanal
 	esler          map[string]*Es
-	mikVar         bool
+	mikVar         bool // mikrofon gerçekten açık
 
 	// dosyalar (dosya.go)
 	dosyalar dosyaDurumu
@@ -241,6 +238,7 @@ func yeniUygulama(ayar *Ayar, betik bool) *Uygulama {
 		u.ui = &Arayuz{renkler: yeniRenkler(), bolme: &komutBolmesi{u: u, gen: 40}}
 		u.ekran = yeniTamEkran(u)
 	}
+	u.izler.Store(&izListesi{})
 	u.motor = ses.YeniMotor()
 	u.motor.Bildir = func(m string, hata bool) {
 		u.calistir(func() { u.durum(m, hata) })
@@ -257,18 +255,29 @@ func (u *Uygulama) sonra(d time.Duration, f func()) *time.Timer {
 	return time.AfterFunc(d, func() { u.calistir(f) })
 }
 
-func (u *Uygulama) gunluk(s string) {
-	if y := os.Getenv("DISZORT_GUNLUK"); y != "" {
-		if f, err := os.OpenFile(y, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-			fmt.Fprintf(f, "%s %s\n", time.Now().Format("15:04:05.000"), s)
-			f.Close()
-		}
+// gunlukYazici: DISZORT_GUNLUK verildiyse o dosyaya ekler.
+type gunlukYazici struct{}
+
+func (gunlukYazici) Write(b []byte) (int, error) {
+	yol := os.Getenv("DISZORT_GUNLUK")
+	if yol == "" {
+		return len(b), nil
 	}
+	f, err := os.OpenFile(yol, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	return f.Write(b)
+}
+
+func (u *Uygulama) gunluk(s string) {
+	fmt.Fprintf(gunlukYazici{}, "%s %s\n", time.Now().Format("15:04:05.000"), s)
 }
 
 // Calis: olay döngüsü; program bitene kadar dönmez.
 func (u *Uygulama) Calis() error {
-	u.sesMotorunuBagla()
+	u.motorlariBagla()
 	yardim := "/yardım komutları listeler"
 	var konusan <-chan time.Time // konuşanların işareti hızlı değişir
 	if u.ekran == nil {
@@ -380,11 +389,11 @@ func (u *Uygulama) durumParcalari() []string {
 			durum = "yalnızca dinliyor"
 		}
 		ses = fmt.Sprintf("[♪ %s · %s · %d kişi", u.kanalAdi(u.sesKanal), durum, u.esSayisi()+1)
-		if u.yayin.var_() {
+		if u.yayinVar() {
 			ses += " · " + u.yayinOzeti()
 		}
 		ses = u.ui.Yesil(ses + "]")
-	} else if u.sesGiriliyor {
+	} else if u.sesGirisi != "" {
 		ses = u.ui.Soluk("[sesli kanala giriliyor…]")
 	}
 	if a := u.aktarimOzeti(); a != "" {
@@ -564,6 +573,12 @@ func (u *Uygulama) kanallarGeldi(liste []Kanal) {
 		for _, p := range k.Kisiler {
 			p.Kanal = k.ID
 			u.sesDurumlari[p.Ad] = p
+		}
+	}
+	// Sunucu yeniden başlayınca kanaldakiler sırayla döner: bağlantısı süren, dönene kadar olduğu gibi sayılır.
+	for ad := range u.esler {
+		if d, vardi := onceki[ad]; vardi && u.sesDurumlari[ad].Ad == "" {
+			u.sesDurumlari[ad] = d
 		}
 	}
 	u.yayinDurumlariDegisti(onceki)
@@ -1062,13 +1077,21 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 	case "ses-girdi":
 		u.sesKatil(m)
 	case "ses-kisi-girdi":
-		if u.sesKanal != "" && m.Kanal == u.sesKanal {
-			u.esGirdi(m.Ad, m.Devam, true)
+		if m.Kanal != u.sesKanal {
+			return
+		}
+		u.esGirdi(m.Ad, m.Devam)
+		if !m.Devam {
+			u.ui.Yaz(u.ui.Soluk("· ") + u.ui.Ad(m.Ad) + u.ui.Soluk(" sesli kanala girdi"))
+			u.ton("kisi-girdi")
 		}
 	case "ses-kisi-cikti":
-		if u.sesKanal != "" && m.Kanal == u.sesKanal {
-			u.esCikti(m.Ad)
+		if m.Kanal != u.sesKanal || u.esler[m.Ad] == nil {
+			return
 		}
+		u.esKapat(m.Ad)
+		u.ui.Yaz(u.ui.Soluk("· ") + u.ui.Ad(m.Ad) + u.ui.Soluk(" sesli kanaldan çıktı"))
+		u.ton("kisi-cikti")
 	case "sdp":
 		u.sdpGeldi(m.From, m.Sdp, m.Oturum)
 	case "ice":
@@ -1161,17 +1184,13 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 		}
 		u.gidenleriSor()
 		if u.sesKanal != "" {
-			if turnYenilendi {
-				for _, es := range u.esler {
-					if es.sonTip == "TURN" && es.pc != nil {
-						es.turnYenile = true
-					}
-				}
+			// TURN yeniden başladıysa üzerinden akan bağlantılar birazdan ölür: karşı taraf kanalda görününce yenilenir.
+			for _, es := range u.esler {
+				es.turnYenile = turnYenilendi && es.yol == "TURN"
 			}
 			u.gonder(map[string]any{"type": "ses-gir", "kanal": u.sesKanal, "devam": true, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
-		} else if u.girisSes != "" {
-			// Giriş "kanala dönüyorum" demişti, yanıtı gelmeden çıkıldı: askıdaki yer bırakılsın.
-			u.gonder(map[string]any{"type": "ses-cik"})
+		} else {
+			u.gonder(map[string]any{"type": "ses-cik"}) // kopukken ayrıldıysam sunucu yerimi hâlâ tutuyordur
 		}
 	}
 }
@@ -1277,8 +1296,11 @@ func (u *Uygulama) iceAyarla(ham json.RawMessage) {
 	}
 	u.ice = a.ICEServers
 	u.iceZamani = time.Now()
+	// Açık bağlantılar da alsın: ICE yenilenirken iki taraf da yeniden aday toplar.
 	for _, es := range u.esler {
-		es.sunuculariTazele()
+		if es.pc != nil {
+			es.pc.SetConfiguration(u.pcAyari())
+		}
 	}
 }
 

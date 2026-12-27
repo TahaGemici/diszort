@@ -130,7 +130,7 @@ func (u *Uygulama) gruptanCik() {
 	u.grupNo++
 	u.baglanma++
 	u.ui.soruyuAl()
-	if u.sesKanal != "" || u.sesGiriliyor {
+	if u.sesKanal != "" || u.sesGirisi != "" {
 		u.gonder(map[string]any{"type": "ses-cik"})
 	}
 	u.sesKapat(false)
@@ -142,9 +142,7 @@ func (u *Uygulama) gruptanCik() {
 	}
 	u.durduruldu = true
 	if u.ws != nil {
-		// Son gönderilenler (yazılan mesaj, kanaldan çıkış) yolda kalmasın.
-		u.ws.bosalt(500 * time.Millisecond)
-		u.ws.kapat()
+		u.ws.bitir()
 		u.ws = nil
 	}
 }

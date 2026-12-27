@@ -23,7 +23,7 @@ async function sesAc(kanal) {
 	if (!bagliyim) return sesGirisiBasarisiz();
 	giris.gonderildi = true;
 	gonder({ type: 'ses-gir', kanal, sessiz: mikSessizMi(), sagir: ayar.sagir, yayin: yayinBilgisi() });
-	setTimeout(() => sesGirisi === giris && sesGirisiBasarisiz(), 10000);
+	canlilikDenetle(10000); // yanıt gelmezse bağlantı ölüdür: yenilenir, girişten vazgeçilir (bkz. baglantiKoptu)
 }
 // Kanal dolu ya da silinmiş, yanıt gelmedi. Başka bir kanaldayken yenisine girilemediyse eskisinde kalınır; yeniden
 // bağlanınca yerim dolmuşsa çıkılır.
@@ -41,10 +41,9 @@ function sesKatil(m) {
 	iceAyarla(m);
 	if (!devam) for (const ad of esler.keys()) esKapat(ad);
 	sesKanal = m.kanal;
-	const kisiler = m.kisiler.filter((ad) => ad !== benimAdim);
 	// Listede olmayan birazdan dönebilir (sunucu yeniden başladı): bağlantısı hemen kapatılmaz.
-	for (const es of esler.values()) if (!kisiler.includes(es.ad)) es.bekleniyor ||= Date.now();
-	for (const ad of kisiler) esGirdi(ad, devam);
+	for (const es of esler.values()) if (!m.kisiler.includes(es.ad)) es.bekleniyor ||= Date.now();
+	for (const ad of m.kisiler) esGirdi(ad, devam);
 	if (!sesIsleri.length) sesIsleri = [setInterval(kurtarmaTuru, 1000), setInterval(calmaTuru, 1000), setInterval(istatistikTuru, 2000), setInterval(() => taniGonder(taniVeri()), 10000)];
 	if (yeni) {
 		sesGirisi = null;

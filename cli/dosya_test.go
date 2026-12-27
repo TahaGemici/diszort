@@ -96,7 +96,7 @@ func TestCokDosyaSunan(t *testing.T) {
 	if len(g) != 1 {
 		t.Fatalf("bildirimler: %v", g)
 	}
-	idler := g[0]["idler"].([]string)
+	idler := coz[[]string](g[0]["idler"])
 	if len(idler) != 500 || idler[0] != fmt.Sprintf("%048x", 2000) || idler[499] != fmt.Sprintf("%048x", 2499) {
 		t.Fatalf("%d dosya bildirildi (en yeni 500 olmalıydı)", len(idler))
 	}
@@ -138,7 +138,7 @@ func TestKuyrukDoluykenIndirme(t *testing.T) {
 	donene(t, u, "teklif gönderildi", func() bool {
 		for _, m := range turleri(gidenler(), "dosya-sinyal") {
 			if v := m["veri"].(map[string]any); v["tur"] == "teklif" {
-				return strings.Contains(v["sdp"].(*webrtc.SessionDescription).SDP, "webrtc-datachannel") // veri kanalı teklifin içinde
+				return strings.Contains(coz[webrtc.SessionDescription](v["sdp"]).SDP, "webrtc-datachannel") // veri kanalı teklifin içinde
 			}
 		}
 		return false
@@ -218,7 +218,7 @@ func TestKopaKopaIndirme(t *testing.T) {
 // uzakEs: dosya bağlantısının öbür ucu (başka birinin programı). tasi: uygulamanın yolladığı sinyalleri
 // ona iletir (teklifse yanıtlar).
 func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *webrtc.PeerConnection, tasi func()) {
-	uzak, err := u.dosyaAPI().NewPeerConnection(webrtc.Configuration{})
+	uzak, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *
 			veri := m["veri"].(map[string]any)
 			switch veri["tur"] {
 			case "teklif", "yanit":
-				if err := uzak.SetRemoteDescription(*veri["sdp"].(*webrtc.SessionDescription)); err != nil {
+				if err := uzak.SetRemoteDescription(coz[webrtc.SessionDescription](veri["sdp"])); err != nil {
 					t.Fatal(err)
 				}
 				if veri["tur"] == "teklif" {
@@ -243,7 +243,7 @@ func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *
 					u.dosyaSinyaliGeldi(m["to"].(string), ham)
 				}
 			case "aday":
-				uzak.AddICECandidate(veri["aday"].(webrtc.ICECandidateInit))
+				uzak.AddICECandidate(coz[webrtc.ICECandidateInit](veri["aday"]))
 			}
 		}
 	}

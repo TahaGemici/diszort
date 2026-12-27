@@ -42,15 +42,15 @@ func denemeUygulamasi(t *testing.T) *Uygulama {
 
 // gidenleriTut: gerçek bağlantı olmadan, uygulamanın sunucuya yolladıkları.
 func gidenleriTut(u *Uygulama) func() []map[string]any {
-	s := &soket{gid: make(chan any, 1024), bitti: make(chan struct{})}
+	s := &soket{gid: make(chan []byte, 1024), bitti: make(chan struct{})}
 	u.ws = s
 	return func() (liste []map[string]any) {
 		for {
 			select {
-			case v := <-s.gid:
-				if m, ok := v.(map[string]any); ok {
-					liste = append(liste, m)
-				}
+			case veri := <-s.gid:
+				var m map[string]any
+				json.Unmarshal(veri, &m)
+				liste = append(liste, m)
 			default:
 				return liste
 			}
@@ -117,6 +117,13 @@ func gelsin(t *testing.T, u *Uygulama, ham string, a ...any) {
 		t.Fatal(err)
 	}
 	u.iletiGeldi(m)
+}
+
+// coz: iletinin bir alanını türüne çevir.
+func coz[T any](v any) (x T) {
+	b, _ := json.Marshal(v)
+	json.Unmarshal(b, &x)
+	return x
 }
 
 // yaz: yazma satırına yazıp Enter.

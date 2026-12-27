@@ -41,17 +41,17 @@ type UzakSes struct {
 	sonSesMs                                float64
 }
 
-// Durum: akışın durumu.
+// UzakDurum: akışın durumu ve sayaçları.
 type UzakDurum struct {
-	Caliyor    bool
-	Konusuyor  bool // son 350 ms'de -48 dBFS'in üstünde
-	TamponMs   float64
-	HedefMs    float64
-	Alinan     uint64
-	Gec        uint64
-	Uydurulan  uint64
-	Kurtarilan uint64
-	Red        uint64 // RED'li gelen paket
+	Caliyor    bool    `json:"caliyor"`
+	Konusuyor  bool    `json:"konusuyor"` // son 350 ms'de -48 dBFS'in üstünde
+	TamponMs   float64 `json:"tamponMs"`
+	HedefMs    float64 `json:"hedefMs"`
+	Alinan     uint64  `json:"alinan"`
+	Gec        uint64  `json:"gec"`
+	Uydurulan  uint64  `json:"uydurulan"`
+	Kurtarilan uint64  `json:"kurtarilan"`
+	Red        uint64  `json:"red"` // RED'li gelen
 }
 
 func YeniUzakSes() (*UzakSes, error) {
@@ -331,7 +331,6 @@ func (u *UzakSes) cozSonraki(simdi float64) bool {
 	return true
 }
 
-// Durum: akışın durumu ve sayaçları.
 func (u *UzakSes) Durum() UzakDurum {
 	u.mu.Lock()
 	defer u.mu.Unlock()

@@ -178,7 +178,7 @@ func TestTemizleKomutu(t *testing.T) {
 	u.kanallar = append(u.kanallar, Kanal{ID: "k3", Ad: "Film Gecesi", Tur: "yazi"}, Kanal{ID: "k4", Ad: "Oda", Tur: "yazi"}, Kanal{ID: "k5", Ad: "Oda 5", Tur: "yazi"})
 	for _, d := range []struct {
 		arg, kanal string
-		gun        int
+		gun        float64
 	}{
 		{"", "", 0}, {"1", "", 1}, {"#oyun", "k2", 0}, {"oyun 1", "k2", 1}, {"1 oyun", "k2", 1},
 		{"Film Gecesi", "k3", 0}, {"#Film Gecesi 1", "k3", 1}, {"Oda 5", "k5", 0}, {"Oda 1", "k4", 1}, {"Oda 5 1", "k5", 1},
@@ -299,7 +299,7 @@ func TestKacirilanlarCok(t *testing.T) {
 	// Eskiler yukarı kaydırınca eksiksiz gelir.
 	gidenler()
 	u.gecmisIste(u.mesajlar[0].ID, 0)
-	if g := turleri(gidenler(), "gecmis"); len(g) != 1 || g[0]["once"] != int64(101) {
+	if g := turleri(gidenler(), "gecmis"); len(g) != 1 || g[0]["once"] != 101.0 {
 		t.Fatalf("istek: %v", g)
 	}
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":101,"ilk":1,"mesajlar":%s}`, sayfa(51, 100))
@@ -520,71 +520,6 @@ func TestGirmedenOlenBaglanti(t *testing.T) {
 	u.canlilikDenetle()
 	s.bekle(t, u, "ping")
 	donene(t, u, "istek düştü", func() bool { return !u.bekleyenIstek && u.ws == nil && u.ekran.soru != nil })
-}
-
-// Kanala girerken vazgeçilir (/ses, hemen ardından /ayrıl): sunucunun yanıtı sonra gelirse girilmez.
-func TestVazgecilenKanal(t *testing.T) {
-	t.Setenv("PULSE_SERVER", "unix:/olmayan")
-	u := denemeUygulamasi(t)
-	gidenler := gidenleriTut(u)
-	const girdi = `{"type":"ses-girdi","kanal":"s1","kisiler":[]}`
-	u.sesAc("s1")
-	u.sesKapat(true)
-	gelsin(t, u, girdi)
-	if u.sesKanal != "" || len(turleri(gidenler(), "ses-cik")) != 1 {
-		t.Fatalf("vazgeçilen kanala girildi: %q", u.sesKanal)
-	}
-	u.sesAc("s1")
-	gelsin(t, u, girdi)
-	if u.sesKanal != "s1" {
-		t.Fatal("sonra yeniden girilemedi")
-	}
-	u.sesKapat(true)
-}
-
-// Kanala girişten vazgeçip hemen yeniden girince, ilk girişin süresi dolduğunda ikincisi iptal olmaz
-// (mikrofon ve hoparlör kapanıyordu).
-func TestYenidenGirisSuresi(t *testing.T) {
-	t.Setenv("PULSE_SERVER", "unix:/olmayan")
-	defer func(s time.Duration) { girisSuresi = s }(girisSuresi)
-	girisSuresi = 300 * time.Millisecond
-	u := denemeUygulamasi(t)
-	gidenleriTut(u)
-	u.sesAc("s1")
-	u.sesKapat(true)
-	time.Sleep(200 * time.Millisecond)
-	u.sesAc("s1")
-	bas := time.Now()
-	donene(t, u, "ilk girişin süresi doldu", func() bool { return time.Since(bas) > 200*time.Millisecond })
-	if !u.sesGiriliyor {
-		t.Fatal("ikinci giriş, ilkinin süresi dolunca iptal edildi")
-	}
-	donene(t, u, "yanıt gelmeyince vazgeçilir", func() bool { return !u.sesGiriliyor })
-}
-
-// Yeniden bağlanırken giriş "kanala dönüyorum" der. Yanıtı gelmeden kanaldan ayrılan, sunucudaki
-// askıdaki yerini bırakır (bir dakika kanalda görünüyordu).
-func TestBaglanirkenAyrilan(t *testing.T) {
-	t.Setenv("PULSE_SERVER", "unix:/olmayan")
-	s := sahteSunucuAc(t)
-	for i, ayril := range []bool{true, false} {
-		u := denemeUygulamasi(t)
-		u.ayar.Sunucu = s.adres
-		u.bagli = false
-		u.sesKanal = "s1"
-		u.baglan()
-		if g := s.bekle(t, u, "giris"); g["ses"] != "s1" {
-			t.Fatalf("giriş: %v", g)
-		}
-		tur := "ses-gir"
-		if ayril {
-			u.sesKapat(true)
-			tur = "ses-cik"
-		}
-		s.yolla(t, i, hazirIletisi)
-		s.bekle(t, u, tur)
-		u.sesKapat(false)
-	}
 }
 
 // Okunmamış mesajı olan kanal silinince sayısı da gider (sekme başlığındaki toplamda kalmasın).

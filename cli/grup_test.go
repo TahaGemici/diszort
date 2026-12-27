@@ -182,7 +182,9 @@ func TestGrupGecisi(t *testing.T) {
 	if g := s.bekle(t, u, "giris"); s.grubu(1) != "g2" || g["anahtar"] != "b" {
 		t.Fatalf("grup %q, giriş %v", s.grubu(1), g)
 	}
-	if !eski.kapandi.Load() {
+	select {
+	case <-eski.bitti:
+	default:
 		t.Fatal("eski grubun bağlantısı duruyor")
 	}
 	s.yolla(t, 1, hazirG2)

@@ -61,10 +61,6 @@ func (u *Uygulama) ayarlar() []ayarSatiri {
 		}
 		return a
 	}
-	hizlar := func() {
-		u.bitHizlariniAyarla()
-		u.opusYenile()
-	}
 	esik := "kapalı"
 	if s.Esik > 0 {
 		esik = fmt.Sprintf("%%%d (%.0f dBFS)", s.Esik, esikDb(s.Esik))
@@ -78,8 +74,8 @@ func (u *Uygulama) ayarlar() []ayarSatiri {
 		}),
 		sayi("seviye", &s.MikSeviye, fmt.Sprintf("%%%d", s.MikSeviye), "mikrofonun gönderilen seviyesi, 0-200", 200, u.mikUygula),
 		sayi("eşik", &s.Esik, esik, "konuşma eşiği: altında ses gitmez; 0-100 ya da kapalı", 100, u.mikUygula),
-		sayi("kalite", &s.Kalite, fmt.Sprintf("%d kbps", s.Kalite), "mikrofon: 48, 96, 128", 128, hizlar, 48, 96, 128),
-		sayi("paylaşım-kalite", &s.YayinSes, fmt.Sprintf("%d kbps", s.YayinSes), "paylaşılan ses: 96, 128, 192, 256, 320", 320, hizlar, yayinSesSecenekleri...),
+		sayi("kalite", &s.Kalite, fmt.Sprintf("%d kbps", s.Kalite), "mikrofon: 48, 96, 128", 128, u.bitHizlariniAyarla, 48, 96, 128),
+		sayi("paylaşım-kalite", &s.YayinSes, fmt.Sprintf("%d kbps", s.YayinSes), "paylaşılan ses: 96, 128, 192, 256, 320", 320, u.bitHizlariniAyarla, yayinSesSecenekleri...),
 		acKapa("red", s.MikRed, "mikrofonda kayıplara karşı yedek", func(v bool) { s.MikRed = v }, u.bitHizlariniAyarla),
 		acKapa("paylaşım-red", s.YayinRed, fmt.Sprintf("paylaşılan seste yedek; en çok %d kbps'de", redSiganHiz), func(v bool) { s.YayinRed = v }, u.bitHizlariniAyarla),
 		acKapa("sesler", s.Sesler, "giriş/çıkış sesleri", func(v bool) { s.Sesler = v }, nil),

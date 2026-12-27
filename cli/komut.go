@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -542,18 +541,8 @@ func (u *Uygulama) kPaylas(arg string) {
 	case "goster":
 		u.ekranGizle(false)
 	case "dur", "bitir", "kapat":
-		switch sadelestir(kalan) {
-		case "ekran":
-			u.ekranDurdur()
-		case "ses":
-			u.sesPaylasimiDurdur()
-		default:
-			if !u.yayin.var_() && u.yayin.ekranAc == nil {
-				u.durum("Paylaşım yok.", false)
-				return
-			}
-			u.yayinDurdur(true)
-		}
+		ne := sadelestir(kalan)
+		u.paylasimiBitir(ne != "ses", ne != "ekran")
 	default:
 		u.durum("Kullanım: /paylaş · /paylaş ekran [no|tümü] · /paylaş ses [aygıt|uygulamalar] · /paylaş gizle|göster · /paylaş dur [ekran|ses]", true)
 	}
@@ -835,28 +824,10 @@ func (u *Uygulama) tamamla(girdi string) (string, []string) {
 
 // durumJSON: makinece okunur durum (denemeler için): "DURUM {...}".
 func (u *Uygulama) durumJSON() {
-	esler := map[string]any{}
-	for ad, es := range u.esler {
-		d := map[string]any{"durum": es.durum.String(), "tip": es.sonTip, "rttMs": math.Round(es.rtt * 1000), "izliyor": es.izliyor}
-		if es.mikKaynak != nil {
-			s := es.mikKaynak.Ses.Durum()
-			d["mik"] = map[string]any{"alinan": s.Alinan, "red": s.Red, "uydurulan": s.Uydurulan, "kurtarilan": s.Kurtarilan, "konusuyor": s.Konusuyor, "caliyor": s.Caliyor, "tamponMs": math.Round(s.TamponMs)}
-		}
-		if es.payKaynak != nil {
-			s := es.payKaynak.Ses.Durum()
-			d["yayin"] = map[string]any{"alinan": s.Alinan, "konusuyor": s.Konusuyor}
-		}
-		if es.mikIz != nil {
-			d["gidenRed"] = es.mikIz.redGidiyor()
-		}
-		esler[ad] = d
-	}
-	md := u.motor.MikDurumu()
-	y := map[string]any{"ses": u.yayin.ses, "ekran": u.yayin.ekran != nil, "gizli": u.yayin.ekransiz, "uygulamalar": u.motor.PaylasimKaynaklari()}
+	y := map[string]any{"ses": u.yayin.ses, "ekran": u.yayin.ekran != nil, "uygulamalar": u.motor.PaylasimKaynaklari()}
 	if u.yayin.ekran != nil {
 		y["bilgi"] = u.yayin.ekran.Bilgi()
 	}
-	v := map[string]any{"bagli": u.bagli, "grup": u.grup.Ad, "ben": u.ben, "ses": u.sesKanal, "kanal": u.aktifKanal, "mik": map[string]any{"acik": md.Acik, "konusuyor": md.Konusuyor, "aygit": md.Aygit}, "esler": esler, "yayin": y, "indirmeler": len(u.dosyalar.indirmeler), "paylasimlarim": len(u.dosyalar.paylasimlarim)}
-	b, _ := json.Marshal(v)
+	b, _ := json.Marshal(map[string]any{"bagli": u.bagli, "ses": u.sesKanal, "esler": u.esOzetleri(), "yayin": y})
 	u.ui.Yaz("DURUM " + string(b))
 }

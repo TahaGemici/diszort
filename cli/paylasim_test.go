@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,48 @@ func TestAcilanEkrandanVazgecilir(t *testing.T) {
 		if u.yayin.ekran != nil || u.yayin.ekranAc != nil {
 			t.Errorf("%s: paylaşım sürüyor", komut)
 		}
+	}
+}
+
+// Ekranımı izlemeyi kapatan, ses paylaşımı sürerken ekran kapatılıp açılınca da izlemez (görüntü ona da
+// gidiyordu); paylaşım tümüyle bitince bir sonraki yine herkese gider.
+func TestIzlemeyenIzlemezKalir(t *testing.T) {
+	deneme.Ekran(t)
+	u, _ := seslide(t, "zeynep")
+	es := u.esler["zeynep"]
+	ekranAc := func() {
+		t.Helper()
+		u.satirGeldi("/paylaş ekran")
+		donene(t, u, "ekran paylaşılıyor", func() bool { return u.yayin.ekran != nil })
+	}
+	u.satirGeldi("/paylaş ses")
+	ekranAc()
+	gelsin(t, u, `{"type":"izle","from":"zeynep","izle":false}`)
+	u.satirGeldi("/paylaş dur ekran")
+	if s := komutlarda(u); es.izliyor || !strings.Contains(s, "ses paylaşımı sürüyor") {
+		t.Fatalf("ses sürerken: izliyor %v, %q", es.izliyor, s)
+	}
+	ekranAc()
+	if es.izliyor {
+		t.Fatal("ekran yeniden açılınca izlemeyene de gidiyor")
+	}
+	u.satirGeldi("/paylaş dur")
+	if s := komutlarda(u); !es.izliyor || u.yayinVar() || !strings.Contains(s, "Paylaşım bitti.") {
+		t.Fatalf("paylaşım bitince: izliyor %v, %q", es.izliyor, s)
+	}
+}
+
+// Ekran gizliyken ses paylaşımı bitince ekranınki de biter (kimseye bir şey gitmeyen paylaşım kalmaz).
+func TestGizliEkranSesleBiter(t *testing.T) {
+	deneme.Ekran(t)
+	u, gidenler := seslide(t)
+	u.satirGeldi("/paylaş ses")
+	u.satirGeldi("/paylaş ekran")
+	donene(t, u, "ekran paylaşılıyor", func() bool { return u.yayin.ekran != nil })
+	u.satirGeldi("/paylaş gizle")
+	u.satirGeldi("/paylaş dur ses")
+	if g := turleri(gidenler(), "yayin"); u.yayinVar() || g[len(g)-1]["yayin"] != nil {
+		t.Fatalf("paylaşım sürüyor: %v", g)
 	}
 }
 
