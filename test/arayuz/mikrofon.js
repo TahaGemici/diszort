@@ -1,8 +1,7 @@
 // Mikrofon: alınıp bırakılması, yolu (RNNoise, seviye, eşik), ayarları; telefon, Android, kulaklık.
 'use strict';
 
-const { bekle } = require('../ortak');
-const { GIRILMIS, denetle, girisli } = require('./sahte');
+const { GIRILMIS, bekle, denetle, girisli } = require('./sahte');
 
 module.exports = {
 	'ses ayarları: varsayılanlar, seçilen saklanır': async () => {
@@ -152,12 +151,12 @@ module.exports = {
 		let atama = 0;
 		Object.defineProperty(mik.oge, 'srcObject', { configurable: true, get: () => akis, set: (a) => ((akis = a), atama++) });
 		mik.oge.play();
-		oc.baglansin();
+		await oc.baglansin();
 		pc.ornekDurdu = true; // paket geliyor, çözülen örnek artmıyor
-		await oc.tur(2000, 3);
+		await bekle(6000);
 		denetle('çalınmayan sesin öğesi akışına yeniden bağlanır, teşhise yazılır', atama === 2 && akis && !mik.oge.paused && s.tanilar('calma-takildi')[0]?.kanal === 'ses', String(atama));
 		pc.ornekDurdu = false;
-		await oc.tur(2000);
+		await bekle(2000);
 		s.gorunurluk('hidden');
 		s.gorunurluk('visible');
 		denetle('tanı: arka plana geçiş ve dönüş', s.tanilar('arka-plan').length === 1 && s.tanilar('one-geldi').length === 1);
@@ -194,9 +193,8 @@ module.exports = {
 			oc.aygitDegisti(); // art arda gelir
 			await bekle(1300);
 		};
-		oc.kisalt(4000);
 		await gir(BLUETOOTH);
-		await bekle(350); // bildirimi kanala giriş bildiriminden sonra çıkar
+		await bekle(4000); // bildirimi kanala giriş bildiriminden sonra çıkar
 		denetle('Bluetooth kulaklık: telefonun mikrofonu, yankı engelleme kapalı; söylenir', istendi(false, 'mik-1') && /telefonun mikrofonundan/.test(s.durum()) && w.eval('taniVeri().mikrofon.kulaklik') === 'bluetooth', JSON.stringify(oc.micKisit));
 		await degissin(TELEFON);
 		denetle('Bluetooth koptu: eskisi kapatılıp yankı engellemeli yeniden açılır', istendi(true) && oc.gumSirasi.length === 1 && !oc.gumSirasi[0].mikAcik, JSON.stringify([oc.micKisit, oc.gumSirasi]));

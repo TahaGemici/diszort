@@ -1,8 +1,7 @@
 // Ekran ve ses paylaşımı: ekranlı, ekransız, ses aygıtından (Firefox, Safari); paylaşılan sesten kanaldakilerin çıkarılması.
 'use strict';
 
-const { bekle } = require('../ortak');
-const { denetle, girisli } = require('./sahte');
+const { bekle, denetle, girisli } = require('./sahte');
 
 const MIK = { kind: 'audioinput', deviceId: 'mik-1', label: 'Dahili Mikrofon', groupId: 'a' };
 const MONITOR = { kind: 'audioinput', deviceId: 'monitor-1', label: 'Monitor of Built-in Audio Analog Stereo', groupId: 'b' };

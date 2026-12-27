@@ -1,8 +1,7 @@
 // Kişiden kişiye dosya: paylaşma, indirme, kopma, iptal.
 'use strict';
 
-const { bekle } = require('../ortak');
-const { denetle, girisli } = require('./sahte');
+const { bekle, denetle, girisli } = require('./sahte');
 
 const kartBul = (s, id) => s.d.querySelector(`#mesajlar .p2p-dosya[data-dosya="${id}"]`);
 
@@ -135,13 +134,9 @@ module.exports = {
 	'paylaşan yanıt vermezse (sayfası donmuş) sonsuza dek beklenmez': async () => {
 		const s = await girisli();
 		const { w } = s;
-		s.oc.kisalt(25000);
 		w.localStorage.setItem('dosya-yazici', 'bellek');
 		const [resim, belge] = ['1'.repeat(24), '2'.repeat(24)];
 		const metin = (id) => kartBul(s, id)?.textContent || '';
-		const olana = async (kosul) => {
-			for (let i = 0; i < 100 && !kosul(); i++) await bekle(30);
-		};
 		s.gelsin({ type: 'dosya-durum', sunulan: [resim, belge] });
 		for (const [no, id, ad] of [[1, resim, 'kedi.png'], [2, belge, 'notlar.txt']]) s.yazi(no, '', { dosya: { id, ad, boyut: 4 } });
 		await bekle(60);
@@ -149,16 +144,16 @@ module.exports = {
 		pc.connectionState = 'connected';
 		pc.veri[0].ac();
 		denetle('resim kendiliğinden isteniyor', /Önizleme alınıyor/.test(metin(resim)) && /istek/.test(pc.veri[0].gonderilen[0]), metin(resim));
-		await olana(() => !/Önizleme alınıyor/.test(metin(resim)));
+		await bekle(25000);
 		denetle('yanıt gelmeyen önizleme bırakılır, İndir kalır', !/Önizleme alınıyor/.test(metin(resim)) && /İndir/.test(metin(resim)) && pc.veri[0].readyState === 'closed', metin(resim));
 		w.eval(`dosyaIndir('${belge}')`);
 		await bekle(20);
 		pc.veri[1].ac();
-		await olana(() => pc.veri.length > 2);
+		await bekle(27000);
 		denetle('yanıt gelmeyen indirme aynı bağlantıda yeniden istenir', pc.veri.length === 3 && pc.veri[1].readyState === 'closed', pc.veri.length);
 		pc.veri[2].ac();
 		pc.veri[2].gelsin({ tamam: true, boyut: 4, baslangic: 0 });
-		await bekle(400);
+		await bekle(26000);
 		denetle('yanıt gelince süre dolsa da indirme sürer', pc.veri[2].readyState === 'open' && pc.veri.length === 3);
 		pc.veri[2].gelsin(new w.TextEncoder().encode('abcd').buffer);
 		pc.veri[2].gelsin({ bitti: true });

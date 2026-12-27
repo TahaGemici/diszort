@@ -1,8 +1,7 @@
 // Yazılı kanallar: mesajlar, geçmiş, gönderme, okunmamışlar, resim büyüteci, kanal ekleme/silme, sohbeti temizleme.
 'use strict';
 
-const { bekle } = require('../ortak');
-const { KANALLAR, denetle, girisli, mesaj } = require('./sahte');
+const { KANALLAR, bekle, denetle, girisli, mesaj, saat, uyusun } = require('./sahte');
 
 const aralik = (bas, son) => Array.from({ length: son - bas + 1 }, (_, i) => mesaj(bas + i));
 const RESIM = { id: 'b'.repeat(24), ad: 'resim.png', boyut: 2048, tur: 'image/png' };
@@ -12,7 +11,7 @@ module.exports = {
 	'mesajlar: gruplama, gün ayırıcı, bahsetme, bağlantı, resim; başka kanalın okunmamışları': async () => {
 		const s = await girisli();
 		const { d } = s;
-		const ogle = new Date().setHours(12, 0, 0, 0);
+		const ogle = new Date(saat.simdi).setHours(12, 0, 0, 0);
 		resimAlinmis(s);
 		s.gecmis([
 			mesaj(1, 'selam', { zaman: ogle }),
@@ -270,7 +269,7 @@ module.exports = {
 		const s = await girisli();
 		for (let i = 1; i <= 3; i++) s.yazi(i, undefined, { kanal: 'muhabbet' });
 		const rozet = () => s.w.eval("okunmamis.get('muhabbet') || 0");
-		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', once: Date.now() - 86400000, ad: 'bora', silinen: 9 });
+		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', once: saat.simdi - 86400000, ad: 'bora', silinen: 9 });
 		denetle('eskiler silinince okunmamışlar durur', rozet() === 3 && /1 günden eski/.test(s.durum()), String(rozet()));
 		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', once: 0, ad: 'bora', silinen: 9 });
 		denetle('hepsi silinince okunmamışlar sıfırlanır', rozet() === 0, String(rozet()));
@@ -278,25 +277,25 @@ module.exports = {
 
 	'bir haftası dolan mesajlar açık sayfadan sessizce kalkar': async () => {
 		const s = await girisli();
-		const saat = 3600000;
-		const simdi = Date.now();
-		s.gecmis([1, 2, 3].map((i) => mesaj(i, 'm' + i, { zaman: simdi - (4 - i) * saat })));
+		const once = (sa) => saat.simdi - sa * 3600000;
+		s.gecmis(Array.from({ length: 60 }, (_, i) => mesaj(i + 1, undefined, { zaman: once(60 - i) })));
+		denetle('daha eskisi istenebilir', s.gorunur('daha-eski') && s.yazilar().length === 50, String(s.yazilar().length));
 		s.w.eval("durum(''); paylasimlarim.set('x', new File(['x'], 'a'))");
-		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', once: simdi - 2.5 * saat, ad: '', silinen: 4 });
-		denetle('süresi dolan mesaj ekrandan kalkar, daha eskisi istenmez', s.yazilar().join() === 'm2,m3' && !s.gorunur('daha-eski'), s.yazilar().join());
+		s.gelsin({ type: 'sohbet-temizlendi', kanal: '', once: once(2.5), ad: '', silinen: 58 });
+		denetle('süresi dolan mesaj ekrandan kalkar, daha eskisi istenmez', s.yazilar().join() === 'm59,m60' && !s.gorunur('daha-eski'), s.yazilar().join());
 		denetle('kendiliğinden temizlik bildirim çıkarmaz', !s.durum());
 		denetle('sunulan dosyalar sunucuya sorulur (mesajı silinen bırakılsın)', s.son('dosya-sun').idler.join() === 'x');
 		s.gelsin({ type: 'sohbet-temizlendi', kanal: 'muhabbet', once: 0, ad: 'bora', silinen: 1 });
-		denetle('başka kanalın temizliği açık kanala dokunmaz', s.yazilar().join() === 'm2,m3', s.yazilar().join());
+		denetle('başka kanalın temizliği açık kanala dokunmaz', s.yazilar().join() === 'm59,m60', s.yazilar().join());
 	},
 
 	'gün değişince "Bugün" ayırıcısı "Dün" olur': async () => {
 		const s = await girisli();
-		const ogle = new Date().setHours(12, 0, 0, 0);
+		const ogle = new Date(saat.simdi).setHours(12, 0, 0, 0);
 		s.gecmis([mesaj(1, 'dünkü', { zaman: ogle })]);
-		s.oc.ilerlet(86400000);
+		uyusun(86400000);
 		s.yazi(2, 'bugünkü', { zaman: ogle + 86400000 });
-		await s.oc.tur(60000);
+		await bekle(60000);
 		const gunler = s.hepsi('#mesajlar .gun').map((x) => x.textContent).join();
 		denetle('gün değişince eski ayırıcı "Dün" olur', gunler === 'Dün,Bugün' && !/Bugün/.test(s.d.querySelector('#mesajlar .saat').title), gunler);
 	},

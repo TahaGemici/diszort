@@ -1,8 +1,7 @@
 // Grup listesi, giriş, kapıdakiler ve üyeler, kopan bağlantı, oturumun devri, yeni sürüm.
 'use strict';
 
-const { bekle } = require('../ortak');
-const { ANAHTAR, GIRILMIS, GRUPLAR, denetle, girisli, hazirIletisi, kur, mesaj } = require('./sahte');
+const { ANAHTAR, GIRILMIS, GRUPLAR, bekle, denetle, girisli, hazirIletisi, kur, mesaj } = require('./sahte');
 
 module.exports = {
 	'giriş: grup seçilir, kapı çalınır, kabul edilince girilir': async () => {
@@ -78,15 +77,14 @@ module.exports = {
 	'sayfa öne gelince sunucu yoklanır: yanıtsız bağlantı yenilenir, ses sürer': async () => {
 		const s = await girisli();
 		await s.seseGir();
-		s.oc.kisalt(6000);
 		const [once, pingler] = [s.oc.wsler.length, s.say('ping')];
 		s.gorunurluk('visible');
 		denetle('öne gelince yoklanır', s.say('ping') === pingler + 1, `${pingler} → ${s.say('ping')}`);
-		s.gelsin({ type: 'pong' });
-		await bekle(500);
+		await bekle(10000);
 		denetle('yanıt veren bağlantı korunur', s.oc.wsler.length === once);
+		s.oc.sunucuSustu = true;
 		s.gorunurluk('visible');
-		await bekle(1400);
+		await bekle(8000);
 		denetle('yanıtsız bağlantı yenilenir, ses bağlantısı kapanmaz', s.oc.wsler.length === once + 1 && s.oc.acikPc() === 1 && s.son('giris').ses === 'sesli-sohbet');
 		await s.hazir();
 		denetle('kanala devam edilir', s.son('ses-gir').devam === true);
@@ -215,11 +213,10 @@ module.exports = {
 
 	'karşıdan ses çıkmayan bağlantı bırakılıp yeniden denenir': async () => {
 		const s = await girisli();
-		s.oc.kisalt(15000);
 		await s.kopsun();
 		const once = s.oc.wsler.length;
 		denetle('yeniden bağlanıyor', /bağlanılıyor/.test(s.metin('baglanti-durumu')));
-		await bekle(2500);
+		await bekle(20000);
 		denetle('15 sn içinde yanıt gelmeyen bağlantı bırakılıp yeniden denenir', s.oc.wsler.length > once, String(s.oc.wsler.length - once));
 	},
 
@@ -229,11 +226,10 @@ module.exports = {
 		denetle('adresteki grubun girişi doğrudan açılır', s.gorunur('giris') && s.metin('giris-grup') === 'lise');
 		await s.kapiyiCal('deniz');
 		s.gelsin({ type: 'bekleniyor', anahtarGecersiz: false });
-		await bekle(20);
-		s.w.eval('canlilikDenetle(200)'); // sayfa öne geldi
-		await bekle(20);
+		s.oc.sunucuSustu = true;
+		s.gorunurluk('visible');
 		denetle('kapıda beklerken de bağlantı yoklanır', s.oc.gonderilen.at(-1).type === 'ping');
-		await bekle(300);
+		await bekle(6000);
 		denetle('kapıda beklerken bağlantı ölmüşse söylenir', /Bağlantı koptu/.test(s.metin('giris-durum')) && !s.id('gir').disabled, s.metin('giris-durum'));
 	},
 

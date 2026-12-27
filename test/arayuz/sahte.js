@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
-const { KOK, bekle } = require('../ortak');
+const { KOK } = require('../ortak');
 
 const SAYFA = fs.readFileSync(path.join(KOK, 'web/index.html'), 'utf8');
 const HTML = SAYFA.replace(/<script[^>]*><\/script>/g, '');
@@ -49,11 +49,60 @@ const hazirIletisi = (kimler = ['taha', 'bora'], ek = {}) => ({
 	girisAralikMs: 100,
 	...ek,
 });
-const mesaj = (id, metin = 'm' + id, ek = {}) => ({ id, ad: 'bora', metin, zaman: Date.now() - 60000 + id, ...ek });
+const mesaj = (id, metin = 'm' + id, ek = {}) => ({ id, ad: 'bora', metin, zaman: saat.simdi - 60000 + id, ...ek });
 
 function denetle(ad, kosul, ek = '') {
 	if (!kosul) throw new Error(ad + (ek === '' ? '' : ' — ' + ek));
 }
+
+// ---------------------------------------------------------------- sanal saat
+//
+// Sayfaların zamanı yalnızca deneme bekleyince geçer: bekle(ms), o arada zamanı gelen işleri sırasıyla yürütür. Gerçekte
+// beklenmez; sonuç makinenin hızına bağlı değildir.
+
+const saat = { simdi: 0, isler: new Map(), sonNo: 0 };
+// Yeni deneme: bir pazartesi, öğleden sonra; önceki denemenin sayfaları durur.
+function saatiKur() {
+	saat.simdi = new Date(2026, 0, 5, 15).getTime();
+	saat.isler.clear();
+}
+const sozlerYurusun = async () => {
+	for (let i = 0; i < 10; i++) await new Promise(setImmediate);
+};
+async function bekle(ms) {
+	const son = saat.simdi + ms;
+	await sozlerYurusun();
+	for (;;) {
+		const [is] = [...saat.isler.values()].filter((x) => x.an <= son).sort((a, b) => a.an - b.an);
+		if (!is) break;
+		saat.simdi = Math.max(saat.simdi, is.an);
+		if (is.aralik) is.an = saat.simdi + is.aralik;
+		else saat.isler.delete(is.no);
+		is.fn(...is.ek);
+		await sozlerYurusun();
+	}
+	saat.simdi = son;
+}
+// Bilgisayar uyudu: zaman geçer, işler uyanınca yürür.
+const uyusun = (ms) => (saat.simdi += ms);
+
+function zamaniKur(w) {
+	const Saat = w.Date;
+	w.Date = class extends Saat {
+		constructor(...a) {
+			super(...(a.length ? a : [saat.simdi]));
+		}
+		static now() {
+			return saat.simdi;
+		}
+	};
+	const ekle = (is) => (saat.isler.set((is.no = ++saat.sonNo), is), is.no);
+	w.setTimeout = (fn, ms = 0, ...ek) => ekle({ fn, ek, an: saat.simdi + ms });
+	w.setInterval = (fn, ms, ...ek) => ekle({ fn, ek, an: saat.simdi + ms, aralik: ms });
+	w.clearTimeout = w.clearInterval = (no) => void saat.isler.delete(no);
+}
+
+// ---------------------------------------------------------------- sayfa
 
 // Sayfayı açar. depo, oturumDepo: localStorage, sessionStorage; gruplar: sunucunun listesi (null: ulaşılamıyor);
 // ekranYok: tarayıcı ekran paylaşımı sunmuyor; red: RED'i biliyor; rnnoise: rnnoise.wasm geliyor (yoksa 404).
@@ -73,7 +122,7 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar
 	w.ResizeObserver = class {
 		observe() {}
 	};
-	zamaniKur(w, oc);
+	zamaniKur(w);
 	agiKur(w, oc, rnnoise);
 	medyaKur(w, oc, tanimla, ekranYok);
 	rtcKur(w, oc, red);
@@ -98,41 +147,8 @@ async function girisli(secenek = {}) {
 
 // ---------------------------------------------------------------- taklitler
 
-// Sayfanın bir saniye ve daha seyrek işleri kendiliğinden yürümez: deneme, saati ilerletip yürütür (tur(2000, 3): iki
-// saniyede bir yapılanlar üç kez). kisalt: bu süreli beklemeler 300 ms sürsün.
-function zamaniKur(w, oc) {
-	const { Date: Saat, setInterval: aralik, clearInterval: aralikSil, setTimeout: sonra } = w;
-	let ileri = 0;
-	w.Date = class extends Saat {
-		constructor(...a) {
-			super(...(a.length ? a : [w.Date.now()]));
-		}
-		static now() {
-			return Saat.now() + ileri;
-		}
-	};
-	const isler = new Set();
-	w.setInterval = (fn, ms) => {
-		if (ms < 1000) return aralik(fn, ms);
-		const is = { fn, ms };
-		isler.add(is);
-		return is;
-	};
-	w.clearInterval = (x) => isler.delete(x) || aralikSil(x);
-	oc.ilerlet = (ms) => (ileri += ms);
-	oc.tur = async (ms, kez = 1) => {
-		for (; kez > 0; kez--) {
-			ileri += ms;
-			for (const is of [...isler].filter((x) => x.ms === ms)) await is.fn();
-			await bekle(5);
-		}
-	};
-	oc.kisalt = (sure) => (w.setTimeout = (fn, ms, ...ek) => sonra(fn, ms === sure ? 300 : ms, ...ek));
-}
-
 function agiKur(w, oc, rnnoise) {
-	oc.gonderilen = [];
-	oc.wsler = [];
+	Object.assign(oc, { gonderilen: [], wsler: [], sunucuSustu: false }); // sunucuSustu: bağlantı sessizce ölmüş, yoklama yanıtsız
 	w.WebSocket = class {
 		static OPEN = 1;
 		readyState = 1;
@@ -140,10 +156,12 @@ function agiKur(w, oc, rnnoise) {
 			this.url = url;
 			oc.ws = this;
 			oc.wsler.push(this);
-			setTimeout(() => this.onopen?.(), 0);
+			w.setTimeout(() => this.onopen?.());
 		}
 		send(metin) {
-			oc.gonderilen.push(JSON.parse(metin));
+			const m = JSON.parse(metin);
+			oc.gonderilen.push(m);
+			if (m.type === 'ping' && !oc.sunucuSustu) w.setTimeout(() => this.onmessage?.({ data: '{"type":"pong"}' }));
 		}
 		close() {
 			this.readyState = 3;
@@ -296,19 +314,20 @@ function rtcKur(w, oc, red) {
 		pcler: [],
 		uzaklar: [], // uygulanan uzak açıklamalar
 		adayTuru: 'srflx', // 'relay': bağlantı sunucu (TURN) üzerinden
-		// Açık bağlantılar kuruldu (yeni kurulan ilk saniyelerde ölçülmez).
-		baglansin() {
+		// Açık bağlantılar kurulur (ilk saniyelerde ölçülmez).
+		async baglansin() {
 			for (const pc of oc.pcler.filter((x) => !x.kapandi)) {
 				pc.connectionState = 'connected';
 				pc.onconnectionstatechange?.();
 			}
-			oc.ilerlet(7000);
+			await bekle(7000);
 		},
 		acikPc: () => oc.pcler.filter((x) => !x.kapandi).length,
 	});
 	w.RTCPeerConnection = class {
 		tr = []; // kanallar: mikrofon, paylaşılan ses, görüntü
 		veri = []; // veri kanalları
+		adaylar = []; // karşıdan gelip uygulananlar
 		signalingState = 'stable';
 		connectionState = 'new';
 		iceConnectionState = 'new';
@@ -348,7 +367,7 @@ function rtcKur(w, oc, red) {
 			this.tr.push(tr);
 		}
 		addTransceiver(iz, { direction }) {
-			if (!this.tr.length) setTimeout(() => this.onnegotiationneeded?.(), 0);
+			if (!this.tr.length) w.setTimeout(() => this.onnegotiationneeded?.());
 			if (typeof iz === 'string') this.kanalEkle(null, iz, { direction });
 			else this.kanalEkle(iz, iz.kind, { direction });
 		}
@@ -366,7 +385,7 @@ function rtcKur(w, oc, red) {
 				close() {
 					if (k.readyState === 'closed') return;
 					k.readyState = 'closed';
-					setTimeout(() => k.onclose?.(), 0);
+					w.setTimeout(() => k.onclose?.());
 				},
 				ac() {
 					k.readyState = 'open';
@@ -401,7 +420,9 @@ function rtcKur(w, oc, red) {
 			// Tarayıcı gibi: tekliften oluşan kanal yalnızca alır.
 			if (a.type === 'offer' && !this.tr.length) [...a.sdp.matchAll(/^m=(\w+)/gm)].forEach(([, tur], i) => this.kanalEkle(null, tur, { mid: String(i), direction: 'recvonly' }));
 		}
-		async addIceCandidate() {}
+		async addIceCandidate(aday) {
+			this.adaylar.push(aday);
+		}
 		// Sayaçlar iki bakış arasında geçen süre kadar artar. yon: yalnızca o yönün kaydı.
 		async getStats(yon) {
 			const s = this.sayac;
@@ -595,7 +616,7 @@ function yardimcilar(w, d, oc) {
 		async kopsun() {
 			const once = oc.wsler.length;
 			oc.ws.close();
-			for (let i = 0; i < 60 && oc.wsler.length === once; i++) await bekle(50);
+			for (let i = 0; i < 100 && oc.wsler.length === once; i++) await bekle(50);
 			await bekle(20);
 		},
 
@@ -614,8 +635,8 @@ function yardimcilar(w, d, oc) {
 			s.gelsin({ type: 'sdp', from: ad, sdp: { type: 'answer', sdp }, oturum });
 			await bekle(40);
 		},
-		async teklifEt(ad, sdp = UC_KANALLI) {
-			s.gelsin({ type: 'sdp', from: ad, sdp: { type: 'offer', sdp }, oturum: 'zoturum12345' });
+		async teklifEt(ad, sdp = UC_KANALLI, oturum = 'zoturum12345') {
+			s.gelsin({ type: 'sdp', from: ad, sdp: { type: 'offer', sdp }, oturum });
 			await bekle(60);
 		},
 		// Sesli Sohbet'tekilerin durumu: { ad: { sessiz, sagir, yayin } }.
@@ -624,4 +645,4 @@ function yardimcilar(w, d, oc) {
 	return s;
 }
 
-module.exports = { ANAHTAR, GIRILMIS, GRUPLAR, ICE, KANALLAR, RED_ONDE, UC_KANALLI, denetle, girisli, hazirIletisi, kur, mesaj };
+module.exports = { ANAHTAR, GIRILMIS, GRUPLAR, KANALLAR, RED_ONDE, UC_KANALLI, bekle, denetle, girisli, hazirIletisi, kur, mesaj, saat, saatiKur, uyusun };

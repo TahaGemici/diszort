@@ -1,8 +1,7 @@
 // Sesli kanal: girme ve çıkma, eşler arası bağlantı, kalitesi ve onarımı, RED, debug paneli.
 'use strict';
 
-const { bekle } = require('../ortak');
-const { KANALLAR, RED_ONDE, UC_KANALLI, denetle, girisli } = require('./sahte');
+const { KANALLAR, RED_ONDE, UC_KANALLI, bekle, denetle, girisli, saat } = require('./sahte');
 
 const bolumler = (sdp) => sdp.split('m=').slice(1); // konuşma, paylaşılan ses, görüntü
 const icerir = (metin, ...parcalar) => parcalar.every((x) => metin.includes(x));
@@ -82,6 +81,68 @@ module.exports = {
 		denetle('yinelenen teklif yeniden uygulanmaz, yanıtı yinelenir', s.oc.uzaklar.length === 1 && s.say('sdp', 'zeynep') === 2 && s.son('sdp').oturum === 'zoturum12345');
 	},
 
+	'bozulan bağlantı onarılır: önce ICE yenilenir, olmazsa baştan kurulur; yanıtlayan karşıdan ister': async () => {
+		const s = await girisli();
+		await s.seseGir(['bora', 'zeynep']);
+		await s.yanitla('bora');
+		await s.teklifEt('zeynep');
+		await s.oc.baglansin();
+		const [bora, zeynep] = [s.es('bora').pc, s.es('zeynep').pc];
+		const olsun = (durum, ...pcler) => {
+			for (const pc of pcler) {
+				pc.connectionState = durum;
+				pc.onconnectionstatechange();
+			}
+		};
+		const onarim = () => `${s.say('sdp', 'bora')} teklif, ${s.oc.pcler.length} bağlantı, ${s.say('yenile', 'zeynep')} istek`;
+		olsun('disconnected', bora, zeynep);
+		await bekle(4000);
+		denetle('kısa kopukluk beklenir', onarim() === '1 teklif, 2 bağlantı, 0 istek', onarim());
+		await bekle(2000);
+		denetle("5 saniyede düzelmezse teklif eden ICE'yi yeniler, yanıtlayan ondan ister", onarim() === '2 teklif, 2 bağlantı, 1 istek' && s.tanilar('ice-yenile').length === 1 && s.son('yenile').oturum === 'zoturum12345', onarim());
+		await s.yanitla('bora');
+		olsun('connected', bora, zeynep);
+		await bekle(60000);
+		denetle('düzelince durur', onarim() === '2 teklif, 2 bağlantı, 1 istek', onarim());
+		olsun('failed', bora, zeynep);
+		await bekle(20);
+		denetle('"failed" beklenmez', onarim() === '3 teklif, 2 bağlantı, 2 istek', onarim());
+		await bekle(9000); // teklif yanıtsız
+		denetle('ICE yenilemek işe yaramazsa baştan kurulur', bora.kapandi && s.es('bora').pc === s.oc.pcler[2] && !zeynep.kapandi, onarim());
+
+		const [kurulan, istenen] = [s.oc.pcler.length, s.say('yenile', 'zeynep')];
+		await bekle(300000);
+		const [kurmalar, istekler] = [s.oc.pcler.length - kurulan, s.say('yenile', 'zeynep') - istenen];
+		denetle('denemeler seyrekleşir ama bitmez (en çok 30 saniyede bir)', [kurmalar, istekler].every((x) => x >= 9 && x <= 11), `${kurmalar} ${istekler}`);
+		s.oc.ws.close();
+		s.w.eval('bagliyim = false; clearTimeout(yenidenZamanlayici)');
+		const once = onarim();
+		await bekle(60000);
+		denetle('sunucuya bağlı değilken denenmez', onarim() === once && s.w.eval('esler.size') === 2, onarim());
+	},
+
+	'ICE adayları: açıklamadan önce gelen onu, yeni oturumunki yeni teklifi bekler': async () => {
+		const s = await girisli();
+		await s.seseGir(['bora', 'zeynep']);
+		const aday = (from, oturum, no) => s.gelsin({ type: 'ice', from, ice: no, oturum });
+		const uygulanan = (ad) => s.es(ad).pc.adaylar.join();
+		const { oturum } = s.son('sdp', 'bora');
+		aday('bora', oturum, 1);
+		aday('bora', 'eski-oturum', 2);
+		denetle('yanıttan önce gelen aday bekler', uygulanan('bora') === '');
+		await s.yanitla('bora');
+		aday('bora', oturum, 3);
+		denetle('yanıtla birlikte uygulanır; başka oturumun adayı uygulanmaz', uygulanan('bora') === '1,3', uygulanan('bora'));
+
+		await s.teklifEt('zeynep');
+		const ilk = s.es('zeynep').pc;
+		aday('zeynep', 'zoturum12345', 4);
+		aday('zeynep', 'zoturum-yeni', 5); // teklifinden önce ulaştı
+		denetle('yeni oturumun adayı eski bağlantıya uygulanmaz', uygulanan('zeynep') === '4', uygulanan('zeynep'));
+		await s.teklifEt('zeynep', undefined, 'zoturum-yeni');
+		denetle('yeni teklifle uygulanır', ilk.kapandi && uygulanan('zeynep') === '5', uygulanan('zeynep'));
+	},
+
 	'bağlantının türü ve kalitesi: kısa kayıp uyarı vermez, bozulan ses verir': async () => {
 		const s = await girisli();
 		await s.seseGir(['bora', 'zeynep']);
@@ -90,25 +151,25 @@ module.exports = {
 		const kutu = s.istatistik('bora');
 		const panel = () => `${s.metin('ses-baglanti-durum')} | ${s.metin('ses-baglanti-kanal')}`;
 		const kotu = (oge) => oge.classList.contains('kotu');
-		s.oc.baglansin();
-		await s.oc.tur(2000, 3);
+		await s.oc.baglansin();
+		await bekle(6000);
 		denetle('doğrudan bağlantı ve gecikmesi; ayrıntısı ipucunda', /P2P.*ms/.test(kutu.textContent) && !kutu.classList.contains('turn') && /kbps.*kayıp/.test(kutu.title) && /Ses bağlı/.test(panel()), `${kutu.textContent} | ${kutu.title} | ${panel()}`);
 		s.oc.adayTuru = 'relay';
-		await s.oc.tur(2000);
+		await bekle(2000);
 		denetle('sunucu üzerinden giden turuncu', /TURN/.test(kutu.textContent) && kutu.classList.contains('turn'), kutu.textContent);
 		s.oc.adayTuru = 'srflx';
 		bora.kayipHizi = zeynep.kayipHizi = 12; // tek ölçümde ~%20 kayıp; ses kurtarılıyor
-		await s.oc.tur(2000);
+		await bekle(2000);
 		bora.kayipHizi = zeynep.kayipHizi = 0;
 		denetle('kısa kayıp uyarı vermez', /Ses bağlı/.test(panel()) && !kotu(s.id('ses-baglanti')) && !kotu(kutu), panel());
 		bora.gizlemeOrani = 0.3; // gerçekten kesik
-		await s.oc.tur(2000, 2);
+		await bekle(4000);
 		denetle('sesi bozulan kişinin kutusu kırmızı, ne kadarının uydurulduğu yazar', kotu(kutu) && /ses uyduruldu/.test(kutu.title), kutu.title);
 		denetle('tek kişininki paneli kırmızı yapmaz, altında yazar', /Ses bağlı.*bora: bağlantısı zayıf/.test(panel()) && !kotu(s.id('ses-baglanti')), panel());
 		zeynep.gizlemeOrani = 0.3; // herkesten gelen bozuk: sorun bizde
-		await s.oc.tur(2000, 2);
+		await bekle(4000);
 		denetle('herkesinki bozuksa "Bağlantı zayıf"', /Bağlantı zayıf/.test(panel()) && kotu(s.id('ses-baglanti')), panel());
-		await s.oc.tur(10000);
+		await bekle(10000);
 		const { veri } = s.gidenler('tani').find((m) => m.veri.esler);
 		denetle('10 saniyede bir teşhis gider: mikrofonun yolu, kişiler', veri.mikrofon.yol === 'ham' && veri.esler.map((e) => e.ad).join() === 'bora,zeynep', JSON.stringify(veri));
 	},
@@ -140,7 +201,7 @@ module.exports = {
 		await s.seseGir(['bora', 'ali', 'zeynep']);
 		// Bora ile bağlantı kuruldu; ötekilerle henüz kurulmadı.
 		w.eval("esler.get('bora').pc").connectionState = 'connected';
-		await s.oc.tur(2000, 3);
+		await bekle(6000);
 		const l = satirlar();
 		denetle('dört kişilik kanalda üç satır: her kişiyle benim aramdaki bağlantı', l.length === 3 && l.map((x) => /^(ali|bora|zeynep)/.exec(x[0])[1]).join() === 'ali,bora,zeynep', JSON.stringify(l));
 		denetle('açıkken yenilenir; henüz ölçülmeyende çizgi', l[0].join('|') === 'ali|—|—|—', l[0].join('|'));
@@ -180,32 +241,30 @@ module.exports = {
 
 	'yanıt gelmeyen giriş: bağlantı yenilenir, vazgeçilir': async () => {
 		const s = await girisli();
-		s.oc.kisalt(10000);
 		s.w.eval("sesAc('sesli-sohbet')");
-		await bekle(100);
+		await bekle(4000);
 		s.w.eval('sesKapat()');
-		await bekle(100);
+		await bekle(4000);
 		s.w.eval("sesAc('sesli-sohbet')");
-		s.gelsin({ type: 'pong' });
-		await bekle(250); // ilk girişin süresi doldu
+		await bekle(4000); // ilk girişin süresi doldu
 		s.sesGirdi(['bora']);
 		await bekle(40);
 		denetle('çıkıp hemen yeniden girince mikrofon açık kalır', s.w.eval('sesKanal') === 'sesli-sohbet' && s.oc.sonIz.readyState === 'live' && !!s.w.eval('mikrofon'));
 		s.w.eval('sesKapat()');
-		s.gelsin({ type: 'pong' });
 		const baglanti = s.oc.wsler.length;
+		s.oc.sunucuSustu = true;
 		s.w.eval("sesAc('sesli-sohbet')");
-		for (let i = 0; i < 60 && s.oc.wsler.length === baglanti; i++) await bekle(50);
+		await bekle(12000);
 		denetle('yanıt gelmeyince bağlantı yenilenir, girişten vazgeçilir', s.oc.wsler.length > baglanti && !s.w.eval('sesGirisi || sesKanal || mikrofon') && s.oc.sonIz.readyState === 'ended');
 	},
 
 	'arka planda kapatılan sayfa dönünce sesli kanala girer (en çok 10 dakika sonra)': async () => {
 		const donen = async (dk) => {
-			const s = await girisli({ oturumDepo: { 'ses-devam': JSON.stringify({ grup: 'g1', kanal: 'sesli-sohbet', zaman: Date.now() - dk * 60000 }) } });
+			const s = await girisli({ oturumDepo: { 'ses-devam': JSON.stringify({ grup: 'g1', kanal: 'sesli-sohbet', zaman: saat.simdi - dk * 60000 }) } });
 			await bekle(600);
 			return s;
 		};
-		const [yeni, eski] = await Promise.all([donen(1), donen(20)]);
+		const [yeni, eski] = [await donen(1), await donen(20)];
 		denetle('arka planda kapatılan sayfa açılınca sesli kanala geri girer', yeni.son('ses-gir')?.kanal === 'sesli-sohbet' && !yeni.w.sessionStorage.getItem('ses-devam'));
 		denetle('10 dakikadan eski not yok sayılır', !eski.say('ses-gir'));
 	},
@@ -220,17 +279,17 @@ module.exports = {
 		await s.teklifEt('zeynep');
 		denetle('yanıt üretilirken de önde', zeynep.pc.yanitKodekleri.join() === 'audio/red,audio/red,', zeynep.pc.yanitKodekleri.join());
 		denetle('anlaşıldığı görülür (giden ve gelen)', s.w.eval("['giden', 'gelen'].every((yon) => redAnlasildi(esler.get('bora').mik.tr, yon))"));
-		s.oc.baglansin();
+		await s.oc.baglansin();
 		bora.pc.gizlemeOrani = 0.97; // çözülemiyor
 		zeynep.pc.gizlemeOrani = 0.3; // kayıplı ama çözülüyor
 		const teklifler = s.say('sdp', 'bora');
-		await s.oc.tur(2000, 4);
+		await bekle(8000);
 		const [tani] = s.tanilar('cozulemiyor');
 		denetle('çözülemeyen ses teşhise yazılır', tani?.es === 'bora' && tani.kanal === 'ses' && tani.red === true, JSON.stringify(tani));
 		denetle('onunla RED bırakılır: listeden çıkar, yeniden teklif verilir', bora.redKapali && kodekler(bora.pc).startsWith('opus,G722') && s.say('sdp', 'bora') === teklifler + 1, kodekler(bora.pc));
 		denetle('kayıplı ama çözülen seste RED sürer, ipucunda yazar', !zeynep.redKapali && kodekler(zeynep.pc).startsWith('red') && /yedekli \(RED\)/.test(s.istatistik('zeynep').title), s.istatistik('zeynep').title);
 		zeynep.pc.gizlemeOrani = 0.97;
-		await s.oc.tur(2000, 4);
+		await bekle(8000);
 		denetle('teklifi karşı taraf veriyorsa yenisi ondan istenir', zeynep.redKapali && s.say('yenile', 'zeynep') === 1 && s.son('yenile', 'zeynep').teklif === true, JSON.stringify(s.gidenler('yenile')));
 	},
 
@@ -241,16 +300,16 @@ module.exports = {
 		denetle('masaüstünde ekran kilidi istenmez', !s.oc.ekranKilitleri.length);
 		const [bora, zeynep] = [s.es('bora'), s.es('zeynep')];
 		const [bPc, zPc] = [bora.pc, zeynep.pc];
-		s.oc.baglansin();
-		await s.oc.tur(2000, 3);
+		await s.oc.baglansin();
+		await bekle(6000);
 		denetle('tampon hedefindeyken bağlantıya dokunulmaz', bora.pc === bPc && zeynep.pc === zPc && !s.tanilar('birikme').length);
 		bPc.tamponSn = zPc.tamponSn = 1.5;
-		await s.oc.tur(2000, 2);
+		await bekle(4000);
 		denetle('birikme teşhise yazılır', JSON.stringify(s.tanilar('birikme')[0]) === '{"olay":"birikme","es":"bora","kanal":"ses","tamponMs":1500,"hedefMs":50}', JSON.stringify(s.tanilar('birikme')));
 		denetle('teklif eden bağlantıyı baştan kurar', bPc.kapandi && bora.pc !== bPc);
 		const istekler = () => s.gidenler('yenile', 'zeynep').filter((m) => m.tam && m.oturum === 'zoturum12345').length;
 		denetle('yanıtlayan ondan ister, kendisi kapatmaz', istekler() === 1 && !zPc.kapandi);
-		await s.oc.tur(2000, 3);
+		await bekle(6000);
 		denetle('30 saniye dolmadan yinelenmez', istekler() === 1);
 		const yeniPc = bora.pc;
 		s.gelsin({ type: 'yenile', from: 'bora', oturum: bora.oturum, tam: true });
@@ -311,12 +370,12 @@ module.exports = {
 		denetle('karşı tarafın teklif isteği: yalnızca yeni teklif, ICE yenilenmez', verilenler.join() === 'false' && bora.pc === pc);
 		await s.yanitla('bora');
 
-		oc.baglansin();
+		await oc.baglansin();
 		s.oc.adayTuru = 'relay';
-		await oc.tur(2000);
+		await bekle(2000);
 		denetle('sunucu üzerinden giden ekran en çok 3 Mbit/s', tavan(bora, 2).maxBitrate === 3000000);
 		s.oc.adayTuru = 'srflx';
-		await oc.tur(2000);
+		await bekle(2000);
 		denetle('doğrudan bağlantıya dönünce yine sınırsız', tavan(bora, 2).maxBitrate === 100000000);
 		w.eval('ekransizAyarla(true)');
 		denetle('ekran gizliyken saniyede bir kare yakalanır', ekranIzi.kisit.frameRate.max === 1);
