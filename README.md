@@ -176,8 +176,8 @@ bir kez sorar. Girdi ya da çıktı terminal değilse program satır satır okur
 - **Paylaşılan ses** işlenmeden, stereo gider (varsayılan 192, en çok 320 kbps); yalnızca kanaldakilerin ona karışan
   konuşması çıkarılır.
 - **Yedek (RED):** her paket bir öncekinin kopyasını taşır, tek tük kaybolan paket duyulmaz. Bedeli iki kat veri.
-  %10 kayıpta uydurulan ses (`make kayip`): konuşmada %9,5'ten %0'a, müzikte (192 kbps) %4,7'den %0'a iner; paketler üçer
-  üçer kaybolursa kazanç üçte bir kadardır. 192 kbps'nin üstünde pakete sığmaz, orada kapalıdır. Firefox RED bilmez:
+  %10 kayıpta uydurulan ses (`make kayip`): konuşmada %10'dan, müzikte (192 kbps) %5'ten %0'a iner; paketler üçer üçer
+  kaybolursa kazanç üçte bir kadardır. 192 kbps'nin üstünde pakete sığmaz, orada kapalıdır. Firefox RED bilmez:
   onunla bağlantılar yedeksizdir.
 - **Ekran** kendi çözünürlüğünde gider; hızı ve niteliği ağa göre tarayıcı ayarlar. İzlemeyene gönderilmez.
 - **Telefon:** sesli kanaldayken ekran kapanmaz; Android'de sayfa arka planda da çalar. Bluetooth kulaklıkla telefonun
