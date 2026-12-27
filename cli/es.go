@@ -25,7 +25,7 @@ import (
 // Sesli kanaldaki bir eş: onunla bir RTCPeerConnection. Kanallar (web'deki sırayla): 1. ses =
 // mikrofon, 2. ses = paylaşımın sesi (stereo), görüntü = ekran. Her çiftte teklifi adı (UTF-16 sırasıyla)
 // büyük olan verir. Her bağlantının bir "oturum" kimliği vardır (teklif eden üretir); eski bağlantıya ait
-// yanıt/adaylar bununla ayıklanır. Bkz. web/ana.js "sesli kanal: eşler".
+// yanıt/adaylar bununla ayıklanır. Bkz. web/sesli.js.
 
 type bekleyenAday struct {
 	oturum string

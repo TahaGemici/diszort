@@ -15,7 +15,7 @@ import (
 )
 
 // Sesli kanal: giriş/çıkış, mikrofon, sağırlık, eşler, kurtarma döngüsü, bit hızları.
-// Bkz. web/ana.js "sesli kanal".
+// Bkz. web/sesli.js.
 
 // mikSessizMi: kanaldakilere ses gitmiyor (kapalı, sağır ya da mikrofon yok).
 func (u *Uygulama) mikSessizMi() bool {

@@ -198,7 +198,7 @@ async function sesliyeGir(k, kanal = 'Sesli Sohbet') {
 	await goruneneKadar(k, '#ses-karti');
 }
 
-// Sayfadaki ses durumunu oku (ana.js'in üst düzey değişkenleri sayfa betiğinden görünür). Her kanal
+// Sayfadaki ses durumunu oku (betiklerin üst düzey değişkenleri sayfa betiğinden görünür). Her kanal
 // (mikrofon, yayın sesi, görüntü) kendi alıcı/gönderici istatistiğinden okunur: bağlantıda birden
 // çok ses kaydı vardır.
 function durumu(k) {

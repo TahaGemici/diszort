@@ -4,7 +4,7 @@
 // düşer. Alıcıda duyulan bozulma ölçülür: uydurulan (sessiz olmayan) ses / alınan ses.
 //
 // Konuşma (mikrofon kanalının Opus ayarlarıyla: mono, 96 kbps) ve müzik (paylaşım kanalınınkiyle:
-// stereo, yedekli 192 kbps; yedeğin sığmadığı 510 ayrıca), düz Opus ve RED'le (kodek sırası ana.js'teki kodekSirasi ile, uygulamadaki gibi).
+// stereo, yedekli 192 kbps; yedeğin sığmadığı 510 ayrıca), düz Opus ve RED'le (kodek sırası web/kodek.js'teki kodekSirasi ile, uygulamadaki gibi).
 // Beklenen: düz Opus'ta kaybın yaklaşık yarısı ile tamamı arası uydurulur (Opus'un kendi yedeği ancak
 // kodlayıcı kaybı öğrenince, düşük kalitede devreye girer), RED'le yalnızca art arda iki paketin birden
 // düştüğü yerler (rastgele %10 kayıpta ~%1). Kayıplar art arda gelince (ortalama 3 paketlik
@@ -30,8 +30,8 @@ try {
 
 const KOK = path.resolve(__dirname, '..');
 // Uygulamanın kodek sırası işlevi (RED önde), sayfada aynen çalıştırılır.
-const KODEK_SIRASI = (fs.readFileSync(path.join(KOK, 'web/ana.js'), 'utf8').match(/\nfunction kodekSirasi\(red\) \{[\s\S]*?\n\}\n/) || [])[0];
-if (!KODEK_SIRASI) throw new Error('ana.js içinde kodekSirasi bulunamadı');
+const KODEK_SIRASI = (fs.readFileSync(path.join(KOK, 'web/kodek.js'), 'utf8').match(/\nfunction kodekSirasi\(red\) \{[\s\S]*?\n\}\n/) || [])[0];
+if (!KODEK_SIRASI) throw new Error('web/kodek.js içinde kodekSirasi bulunamadı');
 const KAYIP = 0.1;
 const PATLAMA = 3; // patlamalı denemede art arda düşen paket sayısının ortalaması (20 ms'lik paketler: 60 ms)
 const SURE = 12000; // ölçüm (ms), 3 sn ısınmadan sonra

@@ -504,7 +504,7 @@ async function turnAl(port, kullanici, sifre) {
 		// Arayüz vaadi: yazılı + sesli kanalların ikisi de sayfada olmalı.
 		assert.match(sayfa, /Yazılı Kanallar/);
 		assert.match(sayfa, /Sesli Kanallar/);
-		for (const d of ['/ana.js', '/stil.css', '/favicon.svg', '/favicon.ico']) {
+		for (const d of ['/ana.js', '/temel.js', '/stil.css', '/favicon.svg', '/favicon.ico']) {
 			assert.equal((await fetch(ADRES + d)).status, 200, d);
 		}
 		assert.equal((await fetch(ADRES + '/../../etc/passwd')).status, 404);

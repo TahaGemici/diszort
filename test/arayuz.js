@@ -1,4 +1,4 @@
-// Tarayıcısız arayüz denemesi: gerçek index.html + ana.js, jsdom içinde.
+// Tarayıcısız arayüz denemesi: gerçek index.html ve betikleri, jsdom içinde.
 // WebSocket/getUserMedia/getDisplayMedia/RTCPeerConnection (veri kanalı dahil)/AudioContext taklit
 // edilir. Grup listesi ve gruplar arası geçiş, giriş (kapıyı çalma, anahtar), kanal seçimi, mesaj çizimi (gruplama, bahsetme,
 // bağlantılar), kanal ekleme/silme, giriş istekleri (kayıtlı ad uyarısı), atma, kişi limiti, P2P dosya
@@ -27,8 +27,9 @@ try {
 }
 
 const KOK = path.resolve(__dirname, '..');
-const HTML = fs.readFileSync(path.join(KOK, 'web/index.html'), 'utf8').replace(/<script[^>]*><\/script>/g, '');
-const BETIK = fs.readFileSync(path.join(KOK, 'web/ana.js'), 'utf8');
+const SAYFA = fs.readFileSync(path.join(KOK, 'web/index.html'), 'utf8');
+const HTML = SAYFA.replace(/<script[^>]*><\/script>/g, '');
+const BETIKLER = [...SAYFA.matchAll(/<script src="\/([\w.]+)" defer><\/script>/g)].map(([, ad]) => fs.readFileSync(path.join(KOK, 'web', ad), 'utf8'));
 const bekle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 const ANAHTAR = 'f'.repeat(128);
@@ -65,7 +66,7 @@ const RED_ONDE =
 	'm=audio 9 UDP/TLS/RTP/SAVPF 63 111\r\na=mid:1\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n' +
 	'm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:2\r\na=rtpmap:96 VP8/90000\r\n';
 
-// Sayfayı kur: DOM + taklitler + ana.js. Birden çok kez çağrılabilir (hash/depo senaryoları).
+// Sayfayı kur: DOM + taklitler + sayfanın betikleri. Birden çok kez çağrılabilir (hash/depo senaryoları).
 // ekranYok: tarayıcı ekran paylaşımı sunmuyor (ör. telefon). red: tarayıcı RED'i (RFC 2198) biliyor
 // (RTCRtpReceiver.getCapabilities onu da listeler; yoksa RTCRtpReceiver hiç yok). dokunmatik:
 // telefon gibi (pointer: coarse). android: tarayıcı kimliği Android'deki Chrome. firefox: masaüstü
@@ -585,9 +586,11 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, ekranYo
 	// <script> öğesiyle yükle (tarayıcıdaki gibi): üst düzey let/const genel kapsamda olur ve
 	// deneme window.eval('esler') gibi iç duruma bakabilir. window.eval(BETIK) 'use strict' yüzünden
 	// bunları o eval'e hapsediyordu.
-	const betik = window.document.createElement('script');
-	betik.textContent = BETIK;
-	window.document.body.append(betik);
+	for (const metin of BETIKLER) {
+		const betik = window.document.createElement('script');
+		betik.textContent = metin;
+		window.document.body.append(betik);
+	}
 	window.sayfayiYenile = () => void durum.yenileme++; // jsdom sayfayı yenileyemez
 	Object.assign(durum, durumEk);
 	durum.getirilen = getirilen;
