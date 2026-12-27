@@ -171,7 +171,6 @@ func (u *Uygulama) gonder(v map[string]any) {
 func (u *Uygulama) baglantiKoptu() {
 	onceki := u.bagli
 	u.bagli = false
-	u.istemGuncelle()
 	if u.durduruldu {
 		return
 	}

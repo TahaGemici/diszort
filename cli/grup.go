@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -68,27 +70,21 @@ func (u *Uygulama) grupSirasi(id string) int {
 
 // grupBul: listedeki sırasıyla (1'den) ya da adıyla.
 func (u *Uygulama) grupBul(ara string) *Grup {
-	var no int
-	if _, err := fmt.Sscanf(ara, "%d", &no); err == nil && fmt.Sprint(no) == ara && no >= 1 && no <= len(u.gruplar) {
-		return &u.gruplar[no-1]
+	i := adBul(u.grupAdlari(), ara)
+	if no, err := strconv.Atoi(ara); err == nil && no >= 1 && no <= len(u.gruplar) {
+		i = no - 1
 	}
-	adlar := make([]string, len(u.gruplar))
-	for i, g := range u.gruplar {
-		adlar[i] = g.Ad
+	if i < 0 {
+		return nil
 	}
-	if i := adEsle(adlar, ara); i >= 0 {
-		return &u.gruplar[i]
+	return &u.gruplar[i]
+}
+
+func (u *Uygulama) grupAdlari() (adlar []string) {
+	for _, g := range u.gruplar {
+		adlar = append(adlar, g.Ad)
 	}
-	var bulunan *Grup
-	for i, ad := range adlar {
-		if strings.HasPrefix(sadelestir(ad), sadelestir(ara)) {
-			if bulunan != nil {
-				return nil // birden çok grubun başı
-			}
-			bulunan = &u.gruplar[i]
-		}
-	}
-	return bulunan
+	return adlar
 }
 
 func (u *Uygulama) grupAyari() *GrupAyari { return u.ayar.grup(u.grup.ID) }
@@ -138,7 +134,7 @@ func (u *Uygulama) gruptanCik() {
 		u.gonder(map[string]any{"type": "ses-cik"})
 	}
 	u.sesKapat(false)
-	u.dosyalar.hepsiniKapat(u)
+	u.dosyalariKapat()
 	for _, z := range []*time.Timer{u.yenidenZaman, u.canlilik} {
 		if z != nil {
 			z.Stop()
@@ -162,7 +158,6 @@ func (u *Uygulama) grupDegistir(g Grup) {
 	if u.ekran != nil {
 		u.ekran.grupDegisti(onceki, g.ID)
 	}
-	u.istemGuncelle()
 }
 
 // grubaGir: anahtarı varsa doğrudan girilir, yoksa ad sorulur.
@@ -171,7 +166,7 @@ func (u *Uygulama) grubaGir(g Grup) {
 	if u.grupSirasi(g.ID) < 0 {
 		u.gruplariAl(func(error) {}) // adı listeden öğrenilir
 	}
-	u.dosyalar.yukle(u)
+	u.paylasimlariYukle()
 	if u.grupAyari().Anahtar == "" {
 		u.adSor("")
 		return
@@ -187,12 +182,8 @@ func (u *Uygulama) girisSor(asama, soru, not string, cevap func(string)) {
 	if not != "" {
 		u.durum(not, true)
 	}
-	u.istemGuncelle()
 	bu := u.grupNo
 	al := func(s string) {
-		if bu != u.grupNo || u.asama != asama {
-			return // bu arada başka bir gruba geçildi
-		}
 		if s = strings.TrimSpace(s); !strings.HasPrefix(s, "/") {
 			u.asama = ""
 			cevap(s)
@@ -203,16 +194,15 @@ func (u *Uygulama) girisSor(asama, soru, not string, cevap func(string)) {
 			u.girisSor(asama, soru, "", cevap)
 		}
 	}
-	if u.ekran == nil {
-		if asama != "grup" {
-			u.ui.Yaz(girisNotu)
-		}
-		u.ui.Sor(soru+": ", false, func(s string) { u.calistir(func() { al(s) }) })
+	if u.ekran != nil {
+		u.ekran.Sor(soru+":", al, func() { u.grupSor("") })
+		u.ui.Yaz(u.ui.Soluk("· " + soru + " · sohbet bölmesinde cevapla (Alt+←)"))
 		return
 	}
-	u.ekran.Sor(soru+":", false, al)
-	u.ekran.soru.vazgec = func() { u.grupSor("") }
-	u.ui.Yaz(u.ui.Soluk("· " + soru + " · sohbet bölmesinde cevapla (" + strings.Replace(bolmeGecisi(), "→", "←", 1) + ")"))
+	if asama != "grup" {
+		u.ui.Yaz(girisNotu)
+	}
+	u.ui.Sor(soru+":", al)
 }
 
 // grupSor: hangi gruba girilecek? not: listeye neden dönüldüğü. Tam ekranda liste sohbetin yerinde durur ve
@@ -278,7 +268,7 @@ func (u *Uygulama) adSor(not string) {
 		soru = fmt.Sprintf("Adın [%s]", onceki)
 	}
 	u.girisSor("ad", soru, not, func(s string) {
-		if s = kisalt(firstNonEmpty(s, onceki), 32); s == "" {
+		if s = kisalt(cmp.Or(s, onceki), 32); s == "" {
 			u.adSor("Bir ad yaz.")
 			return
 		}

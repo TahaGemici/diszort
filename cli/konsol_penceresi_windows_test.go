@@ -493,19 +493,11 @@ func TestWindowsKonsolu(t *testing.T) {
 	k.boyut(120, 30)
 	k.gorunsun("Komutlar", "Hoş geldin")
 
-	// Komutlar ayrı bir pencerede de verilir.
-	ayri := konsolAc(t, 100, 25, klasor, `"`+program+`" komut`, ortam)
-	ayri.gorunsun("Diszort'a bağlandı.")
-	ayri.tusla("kanallar")
-	ayri.bas("\r")
-	ayri.gorunsun("♪ Sesli")
-
 	// /güncelle: program kendini değiştirir, aynı konsolda yeniden başlar; hiçbir tuş kaybolmaz.
 	yeniVar.Store(true)
 	k.tusla("güncelle")
 	k.bas("\r")
 	girsin("a")
-	ayri.gorunsun("yeniden başlıyor")
 	k.gorunsun("#genel", "Komutlar", "Hoş geldin")
 	k.tusla("0123456789 abcdefghijklmnopqrstuvwxyz 9876543210")
 	k.gorunsun("› 0123456789 abcdefghijklmnopqrstuvwxyz 9876543210")
@@ -522,10 +514,6 @@ func TestWindowsKonsolu(t *testing.T) {
 	k.bas("\r")
 	k.bekle("cmd'nin sürmesi", func(e string) bool { return strings.Contains(e, "\nbitti0") })
 	istem()
-	ayri.gorunsun("Diszort kapandı.")
-	if !ayri.bitsin(5 * time.Second) {
-		t.Fatal("Diszort kapanınca komut konsolu kapanmadı")
-	}
 
 	// Yeniden açılış: ayarlar durur. Yeni programın içindeki sürüm eskisininki, yayındaki hâlâ daha yeni:
 	// açılışta kendiliğinden bir kez daha güncellenir; önceki güncellemede kenara alınan program silinir.

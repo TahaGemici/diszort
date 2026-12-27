@@ -3,92 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/gorilla/websocket"
-	"github.com/pion/webrtc/v4"
 )
-
-// gidenleriTut: gerçek bağlantı olmadan, uygulamanın sunucuya yolladıkları.
-func gidenleriTut(u *Uygulama) func() []map[string]any {
-	s := &soket{gid: make(chan any, 1024), bitti: make(chan struct{})}
-	u.ws = s
-	return func() (liste []map[string]any) {
-		for {
-			select {
-			case v := <-s.gid:
-				if m, ok := v.(map[string]any); ok {
-					liste = append(liste, m)
-				}
-			default:
-				return liste
-			}
-		}
-	}
-}
-
-// sahteKonsol: komut konsoluna yazılanlar.
-type sahteKonsol struct{ strings.Builder }
-
-func (k *sahteKonsol) yaz(metin string) { k.WriteString(metin + "\n") }
-func (k *sahteKonsol) istem(string)     {}
-func (k *sahteKonsol) sor(string, bool) {}
-func (k *sahteKonsol) sorBitti()        {}
-
-func turleri(liste []map[string]any, tur string) (l []map[string]any) {
-	for _, m := range liste {
-		if m["type"] == tur {
-			l = append(l, m)
-		}
-	}
-	return l
-}
-
-// islet: olay döngüsünün işini yap (denemede döngü yok): sıradakiler bitene kadar.
-func islet(u *Uygulama) {
-	for {
-		select {
-		case f := <-u.is:
-			f()
-		default:
-			return
-		}
-	}
-}
-
-// donene: koşul olana kadar olay döngüsünü çalıştır.
-func donene(t *testing.T, u *Uygulama, ne string, kosul func() bool) {
-	t.Helper()
-	son := time.After(5 * time.Second)
-	for !kosul() {
-		select {
-		case f := <-u.is:
-			f()
-		case <-time.After(5 * time.Millisecond):
-		case <-son:
-			t.Fatalf("olmadı: %s", ne)
-		}
-	}
-}
-
-// gelsin: sunucudan bu JSON gelmiş gibi.
-func gelsin(t *testing.T, u *Uygulama, ham string, a ...any) {
-	t.Helper()
-	var m Gelen
-	if err := json.Unmarshal([]byte(fmt.Sprintf(ham, a...)), &m); err != nil {
-		t.Fatal(err)
-	}
-	u.iletiGeldi(m)
-}
 
 // sayfa: bas..son numaralı mesajlar (JSON).
 func sayfa(bas, son int) string {
@@ -128,9 +50,9 @@ func aralikMi(u *Uygulama, bas, son int64) bool {
 func TestGirmedenBosKomut(t *testing.T) {
 	u := denemeUygulamasi(t)
 	u.oturumVardi, u.bagli = false, false
-	u.konsolSatiri("/")
-	u.satirGeldi("/")
-	u.satirGeldi("/   ")
+	for _, s := range []string{"", "/", "/   "} {
+		u.satirGeldi(s)
+	}
 }
 
 // dosyaAdresi: yolun file:// hali (dosya yöneticisinden yapıştırılınca böyle gelebilir).
@@ -152,41 +74,16 @@ func TestDosyaYolundaArti(t *testing.T) {
 }
 
 // Komut bölmesine sürüklenen dosya: bazı terminaller yolu tırnaksız yapıştırır ("/ev/resim.png").
-func TestKonsoldaDosyaYolu(t *testing.T) {
+func TestKomutBolmesineDosya(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
 	yol := filepath.Join(t.TempDir(), "resim.png")
 	os.WriteFile(yol, []byte("x"), 0o600)
 	for _, s := range []string{yol, "'" + yol + "'", yol + " "} {
 		u.ui.soru = nil
-		u.konsolSatiri(s)
+		u.satirGeldi(s)
 		if u.ui.soru == nil || !strings.Contains(u.ui.soru.metin, "paylaşılsın mı") {
 			t.Fatalf("%q: sorulmadı (%s)", s, u.ekran.bildirim)
-		}
-	}
-}
-
-// Komut bölmesinde "/" yazılmadan da Tab tamamlar.
-func TestKonsoldaTab(t *testing.T) {
-	u := denemeUygulamasi(t)
-	tamamla := konsolTamamlayicisi(u.tamamla)
-	for _, d := range [][2]string{{"kanall", "kanallar "}, {"/kanall", "/kanallar "}, {"git oy", "git oyun"}, {"at zey", "at zeynep "}} {
-		sonuc := make(chan string, 1)
-		go func() {
-			y, _ := tamamla(d[0])
-			sonuc <- y
-		}()
-		var y string
-		donene(t, u, "tamamlama", func() bool {
-			select {
-			case y = <-sonuc:
-				return true
-			default:
-				return false
-			}
-		})
-		if y != d[1] {
-			t.Errorf("%q → %q, beklenen %q", d[0], y, d[1])
 		}
 	}
 }
@@ -197,10 +94,11 @@ func TestTamamlama(t *testing.T) {
 	u.kanallar = append(u.kanallar, Kanal{ID: "k3", Ad: "Film Gecesi", Tur: "yazi"})
 	u.kimler = append(u.kimler, Kim{Ad: "Ali Veli"})
 	for girdi, beklenen := range map[string]string{
-		"/git Film G": "/git Film Gecesi", "/git fi": "/git Film Gecesi", "/kanal sil film ge": "/kanal sil Film Gecesi",
+		"kanall": "kanallar ", "/kanall": "/kanallar ", "git oy": "git oyun ", "ayar kal": "ayar kalite ",
+		"/git Film G": "/git Film Gecesi ", "/git fi": "/git Film Gecesi ", "/kanal sil film ge": "/kanal sil Film Gecesi ",
 		"/at Ali V": "/at Ali Veli ", "/seviye ali v": "/seviye Ali Veli ", "/seviye Ali Veli p": "/seviye Ali Veli paylaşım ",
 	} {
-		if y, _ := u.tamamlaIc(girdi); y != beklenen {
+		if y, _ := u.tamamla(girdi); y != beklenen {
 			t.Errorf("%q → %q, beklenen %q", girdi, y, beklenen)
 		}
 	}
@@ -213,7 +111,7 @@ func TestTamamlama(t *testing.T) {
 	if windowsMu {
 		yolu += "film" // orada harfin büyüğü küçüğü bir
 	}
-	if y, o := u.tamamlaIc("/dosya " + harfler + "/"); !strings.EqualFold(y, yolu) || len(o) != sayi {
+	if y, o := u.tamamla("/dosya " + harfler + "/"); !strings.EqualFold(y, yolu) || len(o) != sayi {
 		t.Errorf("%q %v", y, o)
 	}
 	klasor := filepath.Join(t.TempDir(), "Ali'nin Arşivi")
@@ -227,9 +125,9 @@ func TestTamamlama(t *testing.T) {
 	}
 	os.WriteFile(dosya, []byte("x"), 0o600)
 	for _, girdi := range girdiler {
-		y, _ := u.tamamlaIc(girdi)
+		y, _ := u.tamamla(girdi)
 		if strings.HasSuffix(y, "/") || strings.HasSuffix(y, `\`) { // klasör tamamlandı: içindeki dosya
-			y, _ = u.tamamlaIc(y)
+			y, _ = u.tamamla(y)
 		}
 		yollar := yollariAyir(strings.TrimPrefix(y, "/dosya "))
 		if len(yollar) != 1 || (yolAc(yollar[0]) != dosya && !strings.HasPrefix(girdi, `/dosya "`)) || !strings.HasPrefix(yolAc(yollar[0]), klasor) {
@@ -291,7 +189,7 @@ func TestTemizleKomutu(t *testing.T) {
 			t.Errorf("%q: onay sorulmadı (%s)", d.arg, u.ekran.bildirim)
 			continue
 		}
-		u.ui.UzakSatir("e")
+		u.satirGeldi("e")
 		islet(u)
 		g := turleri(gidenler(), "sohbet-temizle")
 		if len(g) != 1 || g[0]["kanal"] != d.kanal || g[0]["gun"] != d.gun {
@@ -400,7 +298,7 @@ func TestKacirilanlarCok(t *testing.T) {
 	}
 	// Eskiler yukarı kaydırınca eksiksiz gelir.
 	gidenler()
-	u.eskiIste()
+	u.gecmisIste(u.mesajlar[0].ID, 0)
 	if g := turleri(gidenler(), "gecmis"); len(g) != 1 || g[0]["once"] != int64(101) {
 		t.Fatalf("istek: %v", g)
 	}
@@ -416,7 +314,7 @@ func TestEskilerSilinince(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenler := gidenleriTut(u)
 	e := u.ekran
-	e.gen, e.yuk = 100, 120
+	e.boyutla(160, 120)
 	u.kanalSec("k2")
 	gelsin(t, u, `{"type":"gecmis","kanal":"k2","once":0,"ilk":1,"mesajlar":%s,"bitti":false}`, sayfa(1, 50))
 	gidenler()
@@ -450,11 +348,11 @@ func TestKaydirmaYeriKorunur(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
 	e := u.ekran
-	e.gen, e.yuk = 100, 20
+	e.boyutla(160, 20)
 	e.olustur()
 	e.tus("sayfa-yukari")
 	govde := func() string {
-		s := e.olustur()
+		s, _ := e.olustur()
 		return renksiz(strings.Join(s[1:len(s)-2], "\n"))
 	}
 	gelsin(t, u, yenidenHazir) // kenar çubuğu (kanallar, kişiler) değişir
@@ -470,16 +368,11 @@ func TestKaydirmaYeriKorunur(t *testing.T) {
 
 // ---------------------------------------------------------------- yazılan kaybolmaz
 
-func yaz(e *TamEkran, s string) {
-	e.girdi, e.imlec = []rune(s), len([]rune(s))
-	e.gonder()
-}
-
 func TestYazilanKaybolmaz(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenler := gidenleriTut(u)
 	e := u.ekran
-	kutu := func() string { return string(e.girdi) }
+	kutu := e.girdi.metin
 
 	// Bağlantı yokken Enter: yazılan durur.
 	u.bagli = false
@@ -514,16 +407,16 @@ func TestYazilanKaybolmaz(t *testing.T) {
 	if g := turleri(gidenler(), "yazi"); len(g) != 3 {
 		t.Fatalf("giden: %v", g)
 	}
-	e.girdi, e.imlec = []rune("dört"), 4
+	e.girdi.koy("dört")
 	gelsin(t, u, `{"type":"yazi","kanal":"k1","mesaj":{"id":900,"ad":"taha","metin":"bir","zaman":%d}}`, time.Now().UnixMilli())
 	gelsin(t, u, `{"type":"hata","message":"Çok hızlı yazıyorsun; birkaç saniye bekle.","kod":"yazi-red"}`)
 	gelsin(t, u, `{"type":"hata","message":"Çok hızlı yazıyorsun; birkaç saniye bekle.","kod":"yazi-red"}`)
-	if kutu() != "iki\nüç\ndört" || e.imlec != len(e.girdi) {
-		t.Errorf("reddedilenler: %q (imleç %d)", kutu(), e.imlec)
+	if kutu() != "iki\nüç\ndört" || e.girdi.imlec != len(e.girdi.yazi) {
+		t.Errorf("reddedilenler: %q (imleç %d)", kutu(), e.girdi.imlec)
 	}
 
 	// Kutu boşken de sıra değişmez.
-	e.girdiKoy("")
+	e.girdi.koy("")
 	yaz(e, "beş")
 	yaz(e, "altı")
 	gelsin(t, u, `{"type":"hata","message":"Çok hızlı yazıyorsun.","kod":"yazi-red"}`)
@@ -531,20 +424,20 @@ func TestYazilanKaybolmaz(t *testing.T) {
 	if kutu() != "beş\naltı" {
 		t.Errorf("boş kutuya geri konanlar: %q", kutu())
 	}
-	e.girdiKoy("")
+	e.girdi.koy("")
 
 	// Soru sorulurken (ör. ad) yazılmakta olan mesaj kenara konur, cevaptan sonra geri gelir.
-	e.girdiKoy("yarım kalan")
+	e.girdi.koy("yarım kalan")
 	cevap := ""
-	e.Sor("Adın:", false, func(c string) { cevap = c })
-	e.harf('a')
+	e.Sor("Adın:", func(c string) { cevap = c }, nil)
+	e.yaz("a")
 	e.tus("enter")
 	if cevap != "a" || kutu() != "yarım kalan" {
 		t.Errorf("soru: cevap %q, kutu %q", cevap, kutu())
 	}
-	e.Sor("Emin misin?", true, func(c string) { cevap = c })
+	e.Sor("Emin misin?", nil, func() { cevap = "vazgeçti" })
 	e.tus("esc")
-	if cevap != "" || kutu() != "yarım kalan" {
+	if cevap != "vazgeçti" || kutu() != "yarım kalan" {
 		t.Errorf("Esc: cevap %q, kutu %q", cevap, kutu())
 	}
 }
@@ -558,303 +451,12 @@ func TestYoldaKopan(t *testing.T) {
 	yaz(e, "ulaşmayan")
 	gelsin(t, u, yenidenHazir)
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":[{"id":60,"ad":"zeynep","metin":"mesaj 60","zaman":1},{"id":61,"ad":"taha","metin":"ulaşan","zaman":2}],"bitti":false}`)
-	if s := string(e.girdi); s != "ulaşmayan" {
+	if s := e.girdi.metin(); s != "ulaşmayan" {
 		t.Fatalf("kutuda %q", s)
 	}
 }
 
-// ---------------------------------------------------------------- dosyalar
-
-// dosya-sun yanıtı yoldayken paylaşılan dosya yanıtta yoktur; sunulmaya devam eder. Sunucunun geri
-// çevirdiği bırakılır; kopukluk yüzünden hiç ulaşmamış paylaşım yeniden gönderilir.
-func TestSunulanDosyalar(t *testing.T) {
-	u := denemeUygulamasi(t)
-	gidenler := gidenleriTut(u)
-	klasor := t.TempDir()
-	paylas := func(ad string) string {
-		yol := filepath.Join(klasor, ad)
-		os.WriteFile(yol, []byte("içerik"), 0o600)
-		u.dosyalariPaylas([]string{yol})
-		return turleri(gidenler(), "dosya-paylas")[0]["id"].(string)
-	}
-	eski := paylas("eski.txt")
-	gelsin(t, u, `{"type":"yazi","kanal":"k1","mesaj":{"id":900,"ad":"taha","zaman":1,"dosya":{"id":%q,"ad":"eski.txt","boyut":7}}}`, eski)
-	yolda := paylas("yolda.txt")
-	gelsin(t, u, `{"type":"dosya-sun","idler":[%q],"red":[]}`, eski)
-	if u.dosyalar.paylasimlarim[yolda] == nil || u.dosyalar.paylasimlarim[eski] == nil {
-		t.Fatal("yanıt yoldayken paylaşılan dosya bırakıldı")
-	}
-	// Bağlantı koptu: "yolda.txt" sunucuya hiç ulaşmamış.
-	gelsin(t, u, `{"type":"dosya-sun","idler":[],"red":[%q,%q]}`, eski, yolda)
-	if u.dosyalar.paylasimlarim[eski] != nil || u.dosyalar.paylasimlarim[yolda] == nil {
-		t.Fatalf("eski %v, yolda %v", u.dosyalar.paylasimlarim[eski], u.dosyalar.paylasimlarim[yolda])
-	}
-	if g := turleri(gidenler(), "dosya-paylas"); len(g) != 1 || g[0]["id"] != yolda {
-		t.Fatalf("yeniden gönderilen: %v", g)
-	}
-	// Sunucu paylaşımı reddetti.
-	gelsin(t, u, `{"type":"hata","message":"Bilinmeyen kanal.","kod":"dosya-red","id":%q}`, yolda)
-	if u.dosyalar.paylasimlarim[yolda] != nil {
-		t.Fatal("reddedilen paylaşım sunuluyor sanılıyor")
-	}
-}
-
-// Uzun bir indirme, arada ilerledikçe kaç kez kopsa da bırakılmaz; hiç ilerlemezse 6 denemede bırakılır.
-func TestKopaKopaIndirme(t *testing.T) {
-	u := denemeUygulamasi(t)
-	akt := &gelenAktarim{id: "x", bilgi: &dosyaKaydi{}, hedef: filepath.Join(t.TempDir(), "x")}
-	u.dosyalar.indirmeler["x"] = akt
-	for i := 0; i < 20; i++ {
-		akt.alinan += 1 << 20
-		u.aktarimKoptu(akt, "koptu")
-	}
-	if akt.bitti {
-		t.Fatal("ilerleyen indirme bırakıldı")
-	}
-	for i := 0; i < 7; i++ {
-		u.aktarimKoptu(akt, "koptu")
-	}
-	if !akt.bitti {
-		t.Fatal("ilerlemeyen indirme bırakılmadı")
-	}
-}
-
-// uzakEs: dosya bağlantısının öbür ucu (başka birinin programı). tasi: uygulamanın yolladığı sinyalleri
-// ona iletir (teklifse yanıtlar).
-func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *webrtc.PeerConnection, tasi func()) {
-	uzak, err := u.dosyaAPI().NewPeerConnection(webrtc.Configuration{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		uzak.Close()
-		u.dosyalar.hepsiniKapat(u)
-	})
-	return uzak, func() {
-		for _, m := range turleri(gidenler(), "dosya-sinyal") {
-			veri := m["veri"].(map[string]any)
-			switch veri["tur"] {
-			case "teklif", "yanit":
-				s := veri["sdp"].(map[string]string)
-				if err := uzak.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.NewSDPType(s["type"]), SDP: s["sdp"]}); err != nil {
-					t.Fatal(err)
-				}
-				if veri["tur"] == "teklif" {
-					yanit, err := uzak.CreateAnswer(nil)
-					if err != nil {
-						t.Fatal(err)
-					}
-					ham, _ := json.Marshal(map[string]any{"tur": "yanit", "bag": veri["bag"], "sdp": yerelTanim(t, uzak, yanit)})
-					u.dosyaSinyaliGeldi(m["to"].(string), ham)
-				}
-			case "aday":
-				uzak.AddICECandidate(veri["aday"].(webrtc.ICECandidateInit))
-			}
-		}
-	}
-}
-
-// yerelTanim: SDP, bütün adresler toplandıktan sonra.
-func yerelTanim(t *testing.T, pc *webrtc.PeerConnection, s webrtc.SessionDescription) *webrtc.SessionDescription {
-	t.Helper()
-	toplandi := webrtc.GatheringCompletePromise(pc)
-	if err := pc.SetLocalDescription(s); err != nil {
-		t.Fatal(err)
-	}
-	<-toplandi
-	return pc.LocalDescription()
-}
-
-// Dosya isteyen, kanal açılır açılmaz ne istediğini yazar: olay döngüsü o sırada meşgulse istek
-// kaybolmaz (kaybolunca isteyen, ör. resim önizlemesi bekleyen tarayıcı, sonsuza dek bekliyordu).
-func TestDosyaIstegiKaybolmaz(t *testing.T) {
-	u := denemeUygulamasi(t)
-	gidenler := gidenleriTut(u)
-	yol := filepath.Join(t.TempDir(), "a.txt")
-	os.WriteFile(yol, []byte("içerik"), 0o600)
-	u.dosyalariPaylas([]string{yol})
-	id := turleri(gidenler(), "dosya-paylas")[0]["id"].(string)
-	uzak, tasi := uzakEs(t, u, gidenler)
-	iste := func() chan string {
-		dc, err := uzak.CreateDataChannel("dosya", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		gelen := make(chan string, 10)
-		dc.OnMessage(func(m webrtc.DataChannelMessage) { gelen <- string(m.Data) })
-		dc.OnOpen(func() { dc.SendText(fmt.Sprintf(`{"istek":%q,"baslangic":0}`, id)) })
-		return gelen
-	}
-	ilk := iste()
-	teklif, err := uzak.CreateOffer(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.dosyaTeklifiGeldi("bora", "abcdefgh", yerelTanim(t, uzak, teklif), nil)
-	donene(t, u, "ilk istek yanıtlandı", func() bool {
-		tasi()
-		return len(ilk) > 0
-	})
-	ikinci := iste()
-	time.Sleep(300 * time.Millisecond) // olay döngüsü meşgul
-	donene(t, u, "olay döngüsü meşgulken gelen istek yanıtlandı", func() bool { return len(ikinci) > 0 })
-	if s := <-ikinci; !strings.Contains(s, `"tamam":true`) {
-		t.Fatalf("yanıt: %s", s)
-	}
-}
-
-// Veri kanalı açıldı ama paylaşan yanıt vermiyor (programı donmuş): sonsuza dek beklenmez, yeniden istenir.
-func TestYanitVermeyenPaylasan(t *testing.T) {
-	defer func(s time.Duration) { yanitSuresi = s }(yanitSuresi)
-	yanitSuresi = 3 * time.Second // kanal bu sürede açılmalı
-	u := denemeUygulamasi(t)
-	u.bagli = true
-	gidenler := gidenleriTut(u)
-	uzak, tasi := uzakEs(t, u, gidenler)
-	uzak.OnDataChannel(func(*webrtc.DataChannel) {}) // kabul eder, yanıtlamaz (yoksa pion kapatır)
-	akt := &gelenAktarim{id: "x", bilgi: &dosyaKaydi{}, kisi: "bora", hedef: filepath.Join(t.TempDir(), "x")}
-	u.dosyalar.indirmeler["x"] = akt
-	u.indirmeKanaliAc(akt)
-	dc := akt.kanal
-	donene(t, u, "kanal açıldı", func() bool {
-		tasi()
-		return dc.ReadyState() == webrtc.DataChannelStateOpen
-	})
-	donene(t, u, "yanıt gelmeyince yeniden denenir", func() bool { return akt.deneme == 1 && akt.durum == "bekliyor" })
-}
-
-// Kapanırken yarım kalan indirmenin dosyası İndirilenler'de bırakılmaz (kaldığı yerden sürmez).
-func TestYarimIndirmeSilinir(t *testing.T) {
-	u := denemeUygulamasi(t)
-	hedef := filepath.Join(t.TempDir(), "film.mkv")
-	f, err := os.Create(hedef + ".part")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.dosyalar.indirmeler["x"] = &gelenAktarim{id: "x", bilgi: &dosyaKaydi{}, hedef: hedef, f: f}
-	u.bitir(nil)
-	if _, err := os.Stat(hedef + ".part"); err == nil {
-		t.Fatal(".part kaldı")
-	}
-}
-
-// Yankısı kopukken kaçan paylaşım: sohbet temizlenip yeniden bağlanınca kendiliğinden geri gelmez.
-func TestTemizlenenPaylasim(t *testing.T) {
-	u := denemeUygulamasi(t)
-	gidenler := gidenleriTut(u)
-	yol := filepath.Join(t.TempDir(), "a.txt")
-	os.WriteFile(yol, []byte("x"), 0o600)
-	u.dosyalariPaylas([]string{yol})
-	id := gidenler()[0]["id"].(string)
-	gelsin(t, u, `{"type":"dosya-sun","idler":[%q],"red":[]}`, id) // yeniden bağlanıldı: sunucuda var
-	gelsin(t, u, `{"type":"dosya-sun","idler":[],"red":[%q]}`, id) // sohbet temizlendi, yine bağlanıldı
-	if g := turleri(gidenler(), "dosya-paylas"); len(g) != 0 || len(u.dosyalar.paylasimlarim) != 0 {
-		t.Fatalf("silinen dosya yeniden paylaşıldı: %v", g)
-	}
-}
-
 // ---------------------------------------------------------------- sunucu bağlantısı
-
-// sahteSunucu: /rtc: gelen iletileri verir, bağlantıları (hangi gruba açıldıklarını da) tutar; /gruplar:
-// verilen liste.
-type sahteSunucu struct {
-	adres    string
-	gelen    chan map[string]any
-	mu       sync.Mutex
-	baglar   []*websocket.Conn
-	gruplari []string
-	acik     int
-	gruplar  string // "" : /gruplar yanıt vermez (503)
-}
-
-func sahteSunucuAc(t *testing.T) *sahteSunucu {
-	t.Helper()
-	s := &sahteSunucu{gelen: make(chan map[string]any, 256)}
-	yukselt := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/gruplar" {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.gruplar == "" {
-				w.WriteHeader(http.StatusServiceUnavailable)
-			}
-			fmt.Fprintf(w, `{"gruplar":%s}`, s.gruplar)
-			return
-		}
-		c, err := yukselt.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		s.mu.Lock()
-		s.baglar = append(s.baglar, c)
-		s.gruplari = append(s.gruplari, r.URL.Query().Get("grup"))
-		s.acik++
-		s.mu.Unlock()
-		for {
-			var m map[string]any
-			if c.ReadJSON(&m) != nil {
-				break
-			}
-			s.gelen <- m
-		}
-		c.Close()
-		s.mu.Lock()
-		s.acik--
-		s.mu.Unlock()
-	}))
-	t.Cleanup(h.Close)
-	s.adres = h.URL
-	return s
-}
-
-func (s *sahteSunucu) grupListesi(json string) {
-	s.mu.Lock()
-	s.gruplar = json
-	s.mu.Unlock()
-}
-
-// grubu: i. bağlantı hangi gruba açıldı.
-func (s *sahteSunucu) grubu(i int) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.gruplari[i]
-}
-
-func (s *sahteSunucu) sayilar() (toplam, acik int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.baglar), s.acik
-}
-
-func (s *sahteSunucu) yolla(t *testing.T, i int, ham string) {
-	t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.baglar[i].WriteMessage(websocket.TextMessage, []byte(ham)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (s *sahteSunucu) bekle(t *testing.T, u *Uygulama, tur string) map[string]any {
-	t.Helper()
-	var bulunan map[string]any
-	donene(t, u, tur+" gelmedi", func() bool {
-		for {
-			select {
-			case m := <-s.gelen:
-				if m["type"] == tur {
-					bulunan = m
-					return true
-				}
-			default:
-				return false
-			}
-		}
-	})
-	return bulunan
-}
-
-const hazirIletisi = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[]}`
 
 // Çıkarken sesli kanaldan ayrılındığı sunucuya ulaşır (yoksa kanaldakiler "bağlantısı koptu" görür).
 func TestCikarkenSesCik(t *testing.T) {
@@ -1000,11 +602,9 @@ func TestSilinenKanalinOkunmamislari(t *testing.T) {
 func TestBeyazListeSiniri(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
-	k := &sahteKonsol{}
-	u.ui.konsol = k
 	u.maxKullanici = 20
 	gelsin(t, u, `{"type":"beyaz-liste","kisiler":[{"ad":"ali","son_giris":0}],"maxKullanici":5}`)
-	if s := renksiz(k.String()); !strings.Contains(s, "Beyaz liste 1/5") {
+	if s := komutlarda(u); !strings.Contains(s, "Beyaz liste 1/5") {
 		t.Fatal(s)
 	}
 }
@@ -1013,7 +613,6 @@ func TestBeyazListeSiniri(t *testing.T) {
 func TestSunucuGuncellenince(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
-	u.betik = false
 	u.sunucuSurumu = "v0"
 	once := runtime.NumGoroutine()
 	for i := 1; i <= 20; i++ {

@@ -9,21 +9,26 @@ import (
 
 // İşletim sistemine bağlı küçük işler, Linux (Windows'unkiler: sistem_windows.go).
 
-const yardimMetni = `%s — terminalden Diszort
-
-  ./diszort                      tmux'ta açılır: solda sohbet (yazdığın mesaj olarak gider), sağda
-                                 komutlar; ayar dosyasındaki sunucuya bağlanır (ilk açılışta sorulur)
-  ./diszort https://sunucu/…     o sunucuya bağlanır (grubun adresi, …/#grup da olur)
-  ./diszort --guncelle           son sürüme günceller (açılışta zaten kendiliğinden güncellenir)
-  ./diszort --surum              sürümü yazar
-
-tmux gerekir (sudo apt install tmux). Ayarlar: %s
-Bölmeler arası Alt+←/→. Komut bölmesinde "yardım" komutları listeler. Sohbette: Alt+↑/↓ kanal,
-↑/↓ ve PgUp/PgDn kaydır, Esc en alta, Alt+M mikrofon, Alt+D sağırlaştır. Ctrl+C: hepsini kapatır.
-`
-
 // programAdi: programı kullanıcı nasıl çağırır (iletilerde).
 func programAdi() string { return "./diszort" }
+
+// tekKopya: aynı klasörde ikinci bir Diszort açılmasın (ikisi de aynı ayar dosyasına yazardı). Kilit süreç
+// bitince kendiliğinden kalkar; dönen işlev daha önce bırakır.
+func tekKopya(ayarDosyasi string) (func(), error) {
+	d, err := os.Open(filepath.Dir(ayarDosyasi))
+	if err != nil {
+		return func() {}, nil
+	}
+	if syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK {
+		d.Close()
+		return nil, errZatenAcik
+	}
+	return func() { d.Close() }, nil
+}
+
+func kapanmadanBekle() {} // Windows'ta programla birlikte penceresi de kapanabilir
+
+func eskileriSil() {} // Windows'ta güncellemeden sonra eski program dosyası kalır
 
 // indirmeKlasoru: XDG İndirilenler klasörü (~/Downloads, ~/İndirilenler…).
 func indirmeKlasoru() string {

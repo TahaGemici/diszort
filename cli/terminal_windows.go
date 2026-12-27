@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -48,20 +47,17 @@ var tusOkuyucu struct {
 	bitti    chan struct{}
 }
 
-// hamKip: tuşlar tek tek, yankısız gelsin (Ctrl+C de tuştur); tamEkran: satır sonunda alta geçilmesin
-// (düzen bozulmasın), pencerenin adı Diszort olsun. Dönen işlev konsolu eski haline getirir ve tuşların
-// okunmasını durdurur: /güncelle'den sonra bu süreç aynı konsoldaki yeni sürümü bekler, okumayı
+// hamKip: tuşlar tek tek, yankısız gelsin (Ctrl+C de tuştur), satır sonunda alta geçilmesin (düzen
+// bozulmasın), pencerenin adı Diszort olsun. Dönen işlev konsolu eski haline getirir ve tuşların
+// okunmasını durdurur: güncelledikten sonra bu süreç aynı konsoldaki yeni sürümü bekler, okumayı
 // sürdürse tuşların bir kısmı ona ulaşmazdı.
-func hamKip(tamEkran bool) (func(), error) {
+func hamKip() (func(), error) {
 	gir, cik := windows.Handle(os.Stdin.Fd()), windows.Handle(os.Stdout.Fd())
 	var eskiGir, eskiCik uint32
 	if err := errors.Join(windows.GetConsoleMode(gir, &eskiGir), windows.GetConsoleMode(cik, &eskiCik)); err != nil {
 		return nil, err
 	}
-	yeniCik := eskiCik | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
-	if tamEkran {
-		yeniCik &^= windows.ENABLE_WRAP_AT_EOL_OUTPUT
-	}
+	yeniCik := (eskiCik | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN) &^ windows.ENABLE_WRAP_AT_EOL_OUTPUT
 	if windows.SetConsoleMode(cik, yeniCik) != nil {
 		return nil, errors.New("bu konsol eski kipte (renkleri ve imleci bilmiyor): Windows 10 ya da sonrası gerekir; pencerenin Özellikler'inde \"eski konsolu kullan\" seçiliyse kaldır ya da Windows Terminal'de aç")
 	}
@@ -80,11 +76,9 @@ func hamKip(tamEkran bool) (func(), error) {
 	bitti := make(chan struct{})
 	tusOkuyucu.beklenen, tusOkuyucu.bitti = [2]windows.Handle{dur, gir}, bitti
 	eskiAd := make([]uint16, 1024)
-	if tamEkran {
-		procGetConsoleTitle.Call(uintptr(unsafe.Pointer(&eskiAd[0])), uintptr(len(eskiAd)))
-		if ad, err := windows.UTF16PtrFromString("Diszort"); err == nil {
-			procSetConsoleTitle.Call(uintptr(unsafe.Pointer(ad)))
-		}
+	procGetConsoleTitle.Call(uintptr(unsafe.Pointer(&eskiAd[0])), uintptr(len(eskiAd)))
+	if ad, err := windows.UTF16PtrFromString("Diszort"); err == nil {
+		procSetConsoleTitle.Call(uintptr(unsafe.Pointer(ad)))
 	}
 	return func() {
 		windows.SetEvent(dur)
@@ -94,7 +88,7 @@ func hamKip(tamEkran bool) (func(), error) {
 		}
 		windows.SetConsoleMode(gir, eskiGir)
 		windows.SetConsoleMode(cik, eskiCik)
-		if tamEkran && eskiAd[0] != 0 {
+		if eskiAd[0] != 0 {
 			procSetConsoleTitle.Call(uintptr(unsafe.Pointer(&eskiAd[0])))
 		}
 	}, nil
@@ -121,7 +115,7 @@ func tuslariDinle(a tusAlici) {
 	a.Tus = func(ad string) {
 		if ad != "yapistir" {
 			tus(ad)
-		} else if s := panoMetni(); s != "" && a.Yapistir != nil {
+		} else if s := panoMetni(); s != "" {
 			a.Yapistir(s)
 		}
 	}
@@ -160,7 +154,7 @@ func tuslariDinle(a tusAlici) {
 		}
 		c.cevir(olaylar, a)
 	}
-	if s, _ := windows.WaitForSingleObject(dur, 0); s != windows.WAIT_OBJECT_0 && a.Bitti != nil {
+	if s, _ := windows.WaitForSingleObject(dur, 0); s != windows.WAIT_OBJECT_0 {
 		a.Bitti() // konsol gitti
 	}
 }
@@ -190,7 +184,7 @@ func panoMetni() string {
 	defer procGlobalUnlock.Call(h)
 	boy, _, _ := procGlobalSize.Call(h)
 	s := windows.UTF16ToString(unsafe.Slice(*(**uint16)(unsafe.Pointer(&yazi)), min(boy/2, 1<<20)))
-	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	return satirSonlari(s)
 }
 
 // boyutuIzle: pencerenin boyutu değiştikçe f (konsol bunu yalnızca girdi olayı olarak bildirir; o da

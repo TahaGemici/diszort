@@ -25,9 +25,8 @@ const (
 // tamRenkVar: terminal 24 bit renk biliyor mu.
 func tamRenkVar(colorterm string) bool { return colorterm == "truecolor" || colorterm == "24bit" }
 
-// hamKip: tuşlar tek tek, yankısız gelsin (tamEkran: ekranı bütünüyle biz çizeriz). Dönen işlev
-// terminali eski haline getirir.
-func hamKip(tamEkran bool) (func(), error) {
+// hamKip: tuşlar tek tek, yankısız gelsin. Dönen işlev terminali eski haline getirir.
+func hamKip() (func(), error) {
 	durum, err := term.MakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
 		return nil, err

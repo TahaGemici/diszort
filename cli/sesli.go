@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -81,10 +82,8 @@ func (u *Uygulama) sesAc(kanal string) {
 				u.motor.Cikis(false, "")
 				u.mikUygula()
 			}
-			u.istemGuncelle()
 		}
 	})
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) sesGirisiBasarisiz() {
@@ -96,7 +95,6 @@ func (u *Uygulama) sesGirisiBasarisiz() {
 	if u.sesKanal == "" {
 		u.sesKapat(false)
 	}
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) sesKatil(m Gelen) {
@@ -154,7 +152,6 @@ func (u *Uygulama) sesKatil(m Gelen) {
 		u.ton("giris")
 		u.taniGonder(map[string]any{"olay": "kanala-girdi", "istemci": "cli " + surum})
 	}
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) sesKapat(bildir bool) {
@@ -184,7 +181,6 @@ func (u *Uygulama) sesKapat(bildir bool) {
 	if vardi && bildir {
 		u.durum("Sesli kanaldan ayrıldın.", false)
 	}
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) mikDegistir() {
@@ -226,7 +222,6 @@ func (u *Uygulama) sesDurumunuUygula() {
 	if u.sesKanal != "" {
 		u.gonder(map[string]any{"type": "sessiz", "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir})
 	}
-	u.istemGuncelle()
 }
 
 // ---------------------------------------------------------------- eşler
@@ -277,7 +272,6 @@ func (u *Uygulama) esGirdi(ad string, devam, bildir bool) {
 		u.ton("kisi-girdi")
 	}
 	u.bitHizlariniAyarla()
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) esCikti(ad string) {
@@ -288,7 +282,6 @@ func (u *Uygulama) esCikti(ad string) {
 	u.ui.Yaz(u.ui.Soluk("· ") + u.ui.Ad(ad) + u.ui.Soluk(" sesli kanaldan çıktı"))
 	u.ton("kisi-cikti")
 	u.bitHizlariniAyarla()
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) esKapat(ad string) {
@@ -306,13 +299,9 @@ func (u *Uygulama) esKapat(ad string) {
 // izKaydi: ses motorunun ve ekran kodlayıcısının (kendi goroutine'lerinde) paket yazdığı izler.
 type izKaydi struct {
 	mu       sync.Mutex
-	mik      []*sesIzi
-	pay      []*sesIzi
+	mik, pay []*sesIzi
 	goruntu  []*goruntuIzi
-	kareIste func()
 }
-
-var izler izKaydi
 
 // izleriKaydet: bağlı eşlerin izlerini kaydet (görüntü yalnızca ekranımı izleyenlere).
 func (u *Uygulama) izleriKaydet() {
@@ -320,71 +309,61 @@ func (u *Uygulama) izleriKaydet() {
 	var goruntu []*goruntuIzi
 	goster := u.yayin.ekran != nil && !u.yayin.ekransiz
 	for _, es := range u.esler {
-		if es.pc == nil || !es.izlerEklendi {
+		if !es.izlerEklendi {
 			continue
 		}
-		if es.mikIz != nil {
-			mik = append(mik, es.mikIz)
-		}
-		if es.payIz != nil && u.yayin.ses {
+		mik = append(mik, es.mikIz)
+		if u.yayin.ses {
 			pay = append(pay, es.payIz)
 		}
-		if goster && es.izliyor && es.goruntuIz != nil && es.durum == webrtc.PeerConnectionStateConnected {
+		if goster && es.izliyor && es.durum == webrtc.PeerConnectionStateConnected {
 			goruntu = append(goruntu, es.goruntuIz)
 		}
 	}
-	izler.mu.Lock()
-	yeniIzleyen := len(goruntu) > len(izler.goruntu)
-	izler.mik, izler.pay, izler.goruntu = mik, pay, goruntu
-	izler.mu.Unlock()
+	u.izler.mu.Lock()
+	yeniIzleyen := len(goruntu) > len(u.izler.goruntu)
+	u.izler.mik, u.izler.pay, u.izler.goruntu = mik, pay, goruntu
+	u.izler.mu.Unlock()
 	if yeniIzleyen {
 		u.anahtarKareIste()
 	}
 }
 
 func (u *Uygulama) sesMotorunuBagla() {
-	u.motor.MikPaketi = func(veri []byte, sure int, basla bool) {
-		izler.mu.Lock()
-		liste := izler.mik
-		izler.mu.Unlock()
-		for _, iz := range liste {
-			iz.gonder(veri, sure, basla)
+	gonderen := func(kayitli *[]*sesIzi) func([]byte, int, bool) {
+		return func(veri []byte, sure int, basla bool) {
+			u.izler.mu.Lock()
+			liste := *kayitli
+			u.izler.mu.Unlock()
+			for _, iz := range liste {
+				iz.gonder(veri, sure, basla)
+			}
 		}
 	}
-	u.motor.PaylasimPaketi = func(veri []byte, sure int, basla bool) {
-		izler.mu.Lock()
-		liste := izler.pay
-		izler.mu.Unlock()
-		for _, iz := range liste {
-			iz.gonder(veri, sure, basla)
-		}
-	}
+	u.motor.MikPaketi, u.motor.PaylasimPaketi = gonderen(&u.izler.mik), gonderen(&u.izler.pay)
 }
 
 // goruntuGonder: kodlanmış bir ekran karesini izleyenlere gönder (ekran goroutine'inden). an: karenin
 // paylaşım başından beri yakalandığı an.
-func goruntuGonder(kare []byte, an time.Duration) {
-	izler.mu.Lock()
-	liste := izler.goruntu
-	izler.mu.Unlock()
+func (u *Uygulama) goruntuGonder(kare []byte, an time.Duration) {
+	u.izler.mu.Lock()
+	liste := u.izler.goruntu
+	u.izler.mu.Unlock()
 	for _, iz := range liste {
 		iz.gonder(kare, an)
 	}
 }
 
-func goruntuIzleyenVar() bool {
-	izler.mu.Lock()
-	defer izler.mu.Unlock()
-	return len(izler.goruntu) > 0
+func (u *Uygulama) goruntuIzleyenVar() bool {
+	u.izler.mu.Lock()
+	defer u.izler.mu.Unlock()
+	return len(u.izler.goruntu) > 0
 }
 
 // anahtarKareIste: ekran kodlayıcısı bir sonraki kareyi anahtar kare yapsın.
 func (u *Uygulama) anahtarKareIste() {
-	izler.mu.Lock()
-	f := izler.kareIste
-	izler.mu.Unlock()
-	if f != nil {
-		f()
+	if u.yayin.ekran != nil {
+		u.yayin.ekran.AnahtarKare()
 	}
 }
 
@@ -398,8 +377,10 @@ func (u *Uygulama) bitHizlariniAyarla() {
 	pay := int(math.Round(math.Min(float64(u.ayar.Ses.YayinSes), math.Max(64, 3000/float64(n)))))
 	var mikKayip, payKayip uint32
 	for _, es := range u.esler {
-		mikKayip = max(mikKayip, es.mikKayip.Load())
-		payKayip = max(payKayip, es.payKayip.Load())
+		if es.izlerEklendi {
+			mikKayip = max(mikKayip, es.mikIz.oran.Load())
+			payKayip = max(payKayip, es.payIz.oran.Load())
+		}
 	}
 	u.motor.MikBitHizi(mik*1000, int(mikKayip/10))
 	u.motor.PaylasimBitHizi(pay*1000, int(payKayip/10))
@@ -408,9 +389,21 @@ func (u *Uygulama) bitHizlariniAyarla() {
 	}
 }
 
-// ---------------------------------------------------------------- saniyelik işler
+// opusYenile: karşı taraftaki Firefox Opus hedefini ancak yeniden anlaşmada uygular: teklif ettiğimiz
+// bağlantılarda yeni teklif, yanıtladıklarımızda karşıdan yeni teklif iste. (Bizim kodlayıcımız
+// hemen ayarlanır.)
+func (u *Uygulama) opusYenile() {
+	for _, es := range u.esler {
+		if es.pc == nil || esKapandi(es) || es.pc.RemoteDescription() == nil {
+			continue
+		}
+		if !es.teklifci {
+			u.gonder(map[string]any{"type": "yenile", "to": es.ad, "oturum": es.oturum, "teklif": true})
+		}
+	}
+}
 
-var sonIstatistik time.Time
+// ---------------------------------------------------------------- saniyelik işler
 
 func (u *Uygulama) sesSaniyelik() {
 	u.canlilikDenetle()
@@ -422,13 +415,11 @@ func (u *Uygulama) sesSaniyelik() {
 	if md.Acik != u.mikVar {
 		u.mikVar = md.Acik
 		u.gonder(map[string]any{"type": "sessiz", "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir})
-		u.istemGuncelle()
 	}
 	u.kurtarmaTuru()
 	u.bitHizlariniAyarla()
-	if time.Since(sonIstatistik) > 2*time.Second {
-		sonIstatistik = time.Now()
-		u.olcumBildir()
+	if time.Since(u.sonIstatistik) > 2*time.Second {
+		u.sonIstatistik = time.Now()
 		for _, es := range u.esler {
 			if es.pc != nil {
 				go u.esIstatistik(es, es.pc)
@@ -518,8 +509,6 @@ func (u *Uygulama) kurtarmaTuru() {
 
 // ---------------------------------------------------------------- teşhis
 
-var sonTani time.Time
-
 func (u *Uygulama) taniGonder(veri map[string]any) {
 	if u.sesKanal == "" && veri["olay"] != "kanala-girdi" {
 		return
@@ -529,10 +518,10 @@ func (u *Uygulama) taniGonder(veri map[string]any) {
 
 // taniBelki: 10 saniyede bir kısa durum (sunucu yalnızca günlüğe yazar).
 func (u *Uygulama) taniBelki() {
-	if time.Since(sonTani) < 10*time.Second {
+	if time.Since(u.sonTani) < 10*time.Second {
 		return
 	}
-	sonTani = time.Now()
+	u.sonTani = time.Now()
 	esler := map[string]any{}
 	for _, es := range u.esler {
 		d := map[string]any{"durum": es.durum.String(), "tip": es.sonTip, "rttMs": math.Round(es.rtt * 1000)}
@@ -562,7 +551,7 @@ func (u *Uygulama) sesDurumuYaz() {
 	case u.ayar.Ses.Sagir:
 		mik = "sağır"
 	case md.Acik:
-		mik = fmt.Sprintf("açık (%s) · konuşma %%%d · gürültü %+.0f dB", firstNonEmpty(md.Aygit, "varsayılan"), int(md.Olcum.Konusma*100), math.Min(0, md.Olcum.RnnDb-md.Olcum.GirisDb))
+		mik = fmt.Sprintf("açık (%s) · konuşma %%%d · gürültü %+.0f dB", cmp.Or(md.Aygit, "varsayılan"), int(md.Olcum.Konusma*100), math.Min(0, md.Olcum.RnnDb-md.Olcum.GirisDb))
 		if u.ayar.Ses.Esik > 0 {
 			if md.Olcum.Acik {
 				mik += " · ses gidiyor"

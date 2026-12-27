@@ -3,7 +3,6 @@ module github.com/TahaGemici/diszort
 go 1.26.0
 
 require (
-	github.com/Microsoft/go-winio v0.6.2
 	github.com/clipperhouse/uax29/v2 v2.2.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/websocket v1.5.3

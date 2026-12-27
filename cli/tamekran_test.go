@@ -1,43 +1,17 @@
 package main
 
 import (
-	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-// denemeUygulamasi: terminalsiz, sunucusuz bir tam ekran uygulaması (çizim denemeleri için).
-func denemeUygulamasi(t *testing.T) *Uygulama {
-	t.Helper()
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("TERM", "xterm-256color")
-	u := yeniUygulama(&Ayar{Sunucu: "https://sohbet.ornek.com", yol: filepath.Join(t.TempDir(), "diszort.json")}, false, true, nil)
-	u.grup = Grup{ID: "g1", Ad: "Arkadaşlar"}
-	u.ben = "taha"
-	u.bagli, u.oturumVardi = true, true
-	u.kanallar = []Kanal{
-		{ID: "k1", Ad: "genel", Tur: "yazi"},
-		{ID: "k2", Ad: "oyun", Tur: "yazi"},
-		{ID: "s1", Ad: "Sesli Sohbet", Tur: "ses", Kisiler: []SesKisi{{Ad: "zeynep"}, {Ad: "ali", Sessiz: true, Yayin: &YayinBilgi{Goruntu: true}}}},
-	}
-	u.kimler = []Kim{{Ad: "taha"}, {Ad: "zeynep"}, {Ad: "ali"}}
-	u.aktifKanal = "k1"
-	u.okunmamis["k2"] = 3
-	simdi := time.Now().UnixMilli()
-	for i := 0; i < 60; i++ {
-		u.mesajlar = append(u.mesajlar, Mesaj{ID: int64(i + 1), Ad: []string{"zeynep", "ali", "taha"}[i%3], Metin: fmt.Sprintf("mesaj %d: biraz uzunca bir yazı ki satırlar bölünsün ve çizimin taşmadığı görülsün", i), Zaman: simdi - int64(60-i)*60000})
-	}
-	return u
-}
 
 func TestTamEkranDuzen(t *testing.T) {
 	u := denemeUygulamasi(t)
 	e := u.ekran
 	for _, boy := range [][2]int{{120, 30}, {80, 24}, {60, 20}, {31, 9}} {
 		e.gen, e.yuk = boy[0], boy[1]
-		satirlar := e.olustur()
+		satirlar, _ := e.olustur()
 		if len(satirlar) != e.yuk {
 			t.Fatalf("%v: %d satır", boy, len(satirlar))
 		}
@@ -65,7 +39,7 @@ func TestTamEkranDuzen(t *testing.T) {
 		}
 	}
 	e.gen, e.yuk = 20, 5
-	if s := renksiz(e.olustur()[0]); !strings.Contains(s, "küçük") {
+	if s := ekrani(u); !strings.Contains(s, "küçük") {
 		t.Fatalf("küçük pencere: %q", s)
 	}
 }
@@ -74,9 +48,9 @@ func TestTamEkranKaydirma(t *testing.T) {
 	u := denemeUygulamasi(t)
 	u.gecmisBitti = true
 	e := u.ekran
-	e.gen, e.yuk = 100, 20
+	e.boyutla(160, 20)
 	e.tus("sayfa-yukari")
-	ekran := renksiz(strings.Join(e.olustur(), "\n"))
+	ekran := ekrani(u)
 	if strings.Contains(ekran, "mesaj 59") || !strings.Contains(ekran, "geçmişe bakıyorsun") {
 		t.Fatalf("yukarı kaymadı:\n%s", ekran)
 	}
@@ -88,12 +62,12 @@ func TestTamEkranKaydirma(t *testing.T) {
 	}
 	// En başa kadar: kanalın başı yazar, daha yukarı gidilmez.
 	e.tus("ctrl+bas")
-	ekran = renksiz(strings.Join(e.olustur(), "\n"))
+	ekran = ekrani(u)
 	if !strings.Contains(ekran, "kanalının başı") || !strings.Contains(ekran, "mesaj 0:") {
 		t.Fatalf("başa gelinmedi:\n%s", ekran)
 	}
 	e.tus("esc")
-	ekran = renksiz(strings.Join(e.olustur(), "\n"))
+	ekran = ekrani(u)
 	if !strings.Contains(ekran, "yeni gelen") || e.kaydirma != 0 {
 		t.Fatalf("Esc en alta indirmedi:\n%s", ekran)
 	}
@@ -102,19 +76,16 @@ func TestTamEkranKaydirma(t *testing.T) {
 func TestTamEkranYazma(t *testing.T) {
 	u := denemeUygulamasi(t)
 	e := u.ekran
-	e.gen, e.yuk = 100, 20
-	for _, r := range "@zey" {
-		e.harf(r)
-	}
+	e.boyutla(160, 20)
+	e.yaz("@zey")
 	e.tus("tab")
-	if string(e.girdi) != "@zeynep " {
-		t.Fatalf("ad tamamlama: %q", string(e.girdi))
+	if s := e.girdi.metin(); s != "@zeynep " {
+		t.Fatalf("ad tamamlama: %q", s)
 	}
 	// Komut gibi yazılan ilk Enter'da gitmez, uyarılır.
-	e.girdi, e.imlec = []rune("/kanallar"), 9
-	e.gonder()
-	if string(e.girdi) != "/kanallar" || !strings.Contains(e.bildirim, "komut") {
-		t.Fatalf("komut uyarısı yok: %q %q", string(e.girdi), e.bildirim)
+	yaz(e, "/kanallar")
+	if s := e.girdi.metin(); s != "/kanallar" || !strings.Contains(e.bildirim, "komut") {
+		t.Fatalf("komut uyarısı yok: %q %q", s, e.bildirim)
 	}
 	// Kanallar arasında gezinme.
 	e.tus("alt+asagi")
@@ -126,7 +97,7 @@ func TestTamEkranYazma(t *testing.T) {
 		t.Fatalf("Alt+1: %s", u.aktifKanal)
 	}
 	// Ctrl+C (satırda yazı olsa da) hemen hepsini kapatır.
-	e.girdi, e.imlec = []rune("yarım mesaj"), 11
+	e.girdi.koy("yarım mesaj")
 	e.tus("ctrl+c")
 	if !u.durduruldu {
 		t.Fatal("Ctrl+C kapatmadı")

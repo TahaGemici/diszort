@@ -1,12 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -14,21 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// İşletim sistemine bağlı küçük işler, Windows (Linux'unkiler: sistem_linux.go, tmux.go).
-
-const yardimMetni = `%s — terminalden Diszort
-
-  diszort                        solda sohbet (yazdığın mesaj olarak gider), sağda komutlar; ayar
-                                 dosyasındaki sunucuya bağlanır (ilk açılışta sorulur)
-  diszort https://sunucu/…       o sunucuya bağlanır (grubun adresi, …/#grup da olur)
-  diszort komut                  komutları ayrı bir pencerede açar (Diszort açıkken)
-  diszort --guncelle             son sürüme günceller (açılışta zaten kendiliğinden güncellenir)
-  diszort --surum                sürümü yazar
-
-Ayarlar: %s
-Bölmeler arası Alt+←/→ (ya da F6). Komut bölmesinde "yardım" komutları listeler. Sohbette: Alt+↑/↓
-kanal, ↑/↓ ve PgUp/PgDn kaydır, Esc en alta, Alt+M mikrofon, Alt+D sağırlaştır. Ctrl+C: kapatır.
-`
+// İşletim sistemine bağlı küçük işler, Windows (Linux'unkiler: sistem_linux.go).
 
 // programAdi: programı kullanıcı nasıl çağırır (iletilerde): dosyanın adı neyse.
 func programAdi() string {
@@ -38,22 +26,23 @@ func programAdi() string {
 	return "diszort.exe"
 }
 
-// ---------------------------------------------------------------- başlatma
-
-// tekPencere: sohbet ve komutlar aynı pencerede, bu programın çizdiği iki bölmede (tmux yok).
-func tekPencere() bool { return true }
-
-func bolmede() bool { return false }
-
-func bolmeleriKapat(string) {}
-
-// baslat: açılıştan önceki denetimler; başarıda program bu süreçte sürer.
-func baslat(argv []string, ayarDosyasi string) error {
-	if _, err := adresArgumanlari(argv); err != nil {
-		return err
+// tekKopya: aynı klasörde ikinci bir Diszort açılmasın (ikisi de aynı ayar dosyasına yazardı). Kilit süreç
+// bitince kendiliğinden kalkar; dönen işlev daha önce bırakır (yeniden başlatılırken bu süreç bekler).
+func tekKopya(ayarDosyasi string) (func(), error) {
+	yol, err := filepath.Abs(ayarDosyasi)
+	if err != nil {
+		return func() {}, nil
 	}
-	eskileriSil()
-	return tekBaslat(ayarDosyasi)
+	ad, err := windows.UTF16PtrFromString(fmt.Sprintf("Local\\diszort-%x", sha256.Sum256([]byte(strings.ToLower(yol)))))
+	if err != nil {
+		return func() {}, nil
+	}
+	h, err := windows.CreateMutex(nil, false, ad)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		windows.CloseHandle(h)
+		return nil, errZatenAcik
+	}
+	return func() { windows.CloseHandle(h) }, nil
 }
 
 var (
@@ -61,12 +50,13 @@ var (
 	procGetConsoleProcesList = kernel32.NewProc("GetConsoleProcessList")
 )
 
-// pencereKapanacak: konsolda bizden başkası yok (dosyaya çift tıklandı): program bitince pencere de
-// kapanır.
-func pencereKapanacak() bool {
+// kapanmadanBekle: konsolda bizden başkası yoksa (dosyaya çift tıklandı) program bitince pencere de
+// kapanır: hata okunabilsin.
+func kapanmadanBekle() {
 	var l [4]uint32
-	n, _, _ := procGetConsoleProcesList.Call(uintptr(unsafe.Pointer(&l[0])), uintptr(len(l)))
-	return n == 1
+	if n, _, _ := procGetConsoleProcesList.Call(uintptr(unsafe.Pointer(&l[0])), uintptr(len(l))); n == 1 {
+		satirOku("\nKapatmak için Enter… ")
+	}
 }
 
 // ---------------------------------------------------------------- güncelleme
@@ -96,20 +86,15 @@ func yerineKoy(yeni, program string) error {
 
 // eskileriSil: önceki güncellemelerden kalan program dosyaları (hâlâ çalışan varsa kalır).
 func eskileriSil() {
-	program, err := os.Executable()
+	program, err := programYolu()
 	if err != nil {
 		return
 	}
-	if g, err := filepath.EvalSymlinks(program); err == nil {
-		program = g
-	}
-	girdiler, err := os.ReadDir(filepath.Dir(program))
-	if err != nil {
-		return
-	}
+	klasor := filepath.Dir(program)
+	girdiler, _ := os.ReadDir(klasor)
 	for _, g := range girdiler {
 		if uyar, _ := filepath.Match(eskiKalibi, g.Name()); uyar && !g.IsDir() {
-			os.Remove(filepath.Join(filepath.Dir(program), g.Name()))
+			os.Remove(filepath.Join(klasor, g.Name()))
 		}
 	}
 }

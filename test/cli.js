@@ -7,7 +7,7 @@
 //   - kapıyı çalma: Chromium'daki kişinin isteği CLI'da görünür, /kabul ile içeri alınır
 //   - yazı: iki yönde
 //   - ses: CLI ↔ Chromium iki yönde (CLI hoparlöre gerçekten çalıyor), kayıplara karşı yedek (RED) iki yönde
-//   - /debug: iki yönde sayılan paketler, kayıp oranı ve ping
+//   - /debug: Chromium'la aramızdaki bağlantının iki yönü: sayılan paketler, kayıp oranı ve ping
 //   - ses paylaşımı: CLI bilgisayardaki uygulamaların sesini paylaşır (kendi çaldığı hariç), Chromium alır
 //   - yankı engelleme: hoparlörden mikrofona dönen ses kanala geri gitmez
 //   - ekran paylaşımı (Xvfb varsa): CLI ekranını paylaşır, Chromium görüntüyü çözer
@@ -429,7 +429,7 @@ const tarayiciHatalari = [];
 			}
 			const bas = cikti.length;
 			cliYaz('/ayar');
-			await cliBekle(/mik: .*(Deneme-Mikrofon|diszort_mik)/, 5000, bas);
+			await cliBekle(/mikrofon: .*(Deneme-Mikrofon|diszort_mik)/, 5000, bas);
 			await cliBekle(/hoparlör: .*(Deneme-Hoparlor|diszort_hoparlor)/, 5000, bas);
 		}
 	});
@@ -454,28 +454,10 @@ const tarayiciHatalari = [];
 		await cliBekle(new RegExp(ADI + ': ' + yanit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 	});
 
-	await dene('komut konsolu: ./diszort komut açık programa bağlanır; yazılan komut olarak çalışır, mesaj olarak gitmez; ikinci kopya açılmaz', async () => {
-		// Önce ikinci kopya: Wine ilk bağlantıyı adlı borunun kimsenin dinlemediği ucuna verir (Windows vermez).
+	await dene('aynı klasörde ikinci kopya açılmaz', async () => {
 		const ikinci = programi(spawnSync, [], { input: '', encoding: 'utf8', timeout: 10000 });
 		assert.notEqual(ikinci.status, 0, 'aynı klasörde ikinci kopya açıldı');
 		assert.match(ikinci.stderr, /zaten açık/);
-		const konsol = programi(spawn, ['komut'], { stdio: ['pipe', 'pipe', 'pipe'] });
-		const kc = [];
-		readline.createInterface({ input: konsol.stdout }).on('line', (s) => kc.push(s));
-		try {
-			await kosul('konsol bağlandı', () => kc.some((s) => /Diszort'a bağlandı/.test(s)));
-			const bas = kc.length;
-			konsol.stdin.write('durum json\n');
-			const s = await kosul('konsolda "durum json" (başında / yok)', () => kc.slice(bas).find((x) => /^DURUM /.test(x)));
-			assert.equal(JSON.parse(s.slice(6)).ben, 'taha');
-			const gitmemeli = 'konsoldan gitmemeli ' + crypto.randomBytes(3).toString('hex');
-			konsol.stdin.write(gitmemeli + '\n');
-			await kosul('düz yazı konsolda komut sayılır', () => kc.slice(bas).some((x) => /Bilinmeyen komut/.test(x)));
-			await bekle(500);
-			assert.ok(!(await sayfa.evaluate((m) => [...document.querySelectorAll('#mesajlar .metin')].some((e) => e.textContent.includes(m)), gitmemeli)), 'konsola yazılan mesaj olarak gitti');
-		} finally {
-			konsol.kill();
-		}
 	});
 
 	let durCal = sesVar ? cal('diszort_mikkaynak', konusma) : () => {};
@@ -528,22 +510,23 @@ const tarayiciHatalari = [];
 		assert.match(sonra.tip, /P2P|TURN/);
 	});
 
-	await dene('/debug: iki yönde sayılan paketler, kayıp oranı, ping', async () => {
-		// Mikrofonu olmayan makineden ses gitmez: o yönde sayılacak paket yoktur.
-		const yonler = [[ADI, 'taha'], ...(sesVar ? [['taha', ADI]] : [])].map(([a, b]) => new RegExp(`${a} → ${b}: [\\d.]+ \\(%[\\d,]+\\)`));
+	await dene('/debug: karşıdakiyle aramızdaki bağlantı: iki yönde sayılan paketler, kayıp oranı, ping', async () => {
 		const sayi = (s) => Number(s.replaceAll('.', ''));
-		// Ölçümler birkaç saniyede bir bildirilir: kanala yeni girildiyse ilki yalnızca birkaç paketlidir.
-		const [satir, a, b, kayip, toplam] = await kosul('yönler ölçüldü, paketler sayılıyor', async () => {
+		const [satir, ad, kayip, toplam, ayrinti] = await kosul('iki yön de ölçüldü, paketler sayılıyor', async () => {
 			const bas = cikti.length;
 			cliYaz('/debug');
 			await cliBekle(/^Debug · Sesli Sohbet · \d+:\d\d$/, 5000, bas);
 			await bekle(200);
-			const satirlar = cikti.slice(bas);
-			const ozet = satirlar.map((s) => s.match(/^ {2}(\S+) ↔ (\S+) · kayıp ([\d.]+) \/ ([\d.]+) \(%([\d,]+)\) · ping (\d+) ms$/)).find(Boolean);
-			return ozet && sayi(ozet[4]) > 200 && satirlar.some((s) => yonler.every((y) => y.test(s))) && ozet;
-		}, 15000, 1000);
-		console.log('    ' + satir);
-		assert.deepEqual([a, b].sort(), ['taha', ADI].sort());
+			const satirlar = cikti.slice(bas + 1);
+			assert.equal(satirlar.length, 2, 'iki kişilik kanalda tek bağlantı olmalı: ' + satirlar.join(' | '));
+			const o = satirlar[0].match(/^ {2}(\S+) · kayıp ([\d.]+) \/ ([\d.]+) \(%[\d,]+\) · ping \d+ ms$/);
+			return o && sayi(o[3]) > 400 && [...o, satirlar[1]];
+		}, 20000, 1000);
+		console.log('    ' + satir + ayrinti);
+		assert.equal(ad, ADI);
+		const [, gelen, giden] = ayrinti.match(/^ {6}gelen [\d.]+ \/ ([\d.]+) \(%[\d,]+\) · giden [\d.]+ \/ ([\d.]+) \(%[\d,]+\)$/);
+		assert.equal(sayi(gelen) + sayi(giden), sayi(toplam));
+		assert.ok(sayi(gelen) > 100 && (!sesVar || sayi(giden) > 100), 'iki yön de sayılmalı: ' + ayrinti); // mikrofonsuz makineden ses gitmez
 		assert.ok(sayi(kayip) < sayi(toplam) * 0.02, 'aynı makinede kayıp olmamalı: ' + satir);
 	});
 

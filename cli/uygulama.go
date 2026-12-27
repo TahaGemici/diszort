@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
+	"cmp"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"math/rand"
-	"net"
 	"os"
 	"regexp"
 	"slices"
@@ -117,7 +120,6 @@ type Gelen struct {
 	Dosya            json.RawMessage            `json:"dosya"`
 	BosAlan          *float64                   `json:"bosAlan"`
 	Silinen          float64                    `json:"silinen"`
-	Ciftler          []Cift                     `json:"ciftler"`
 }
 
 // ---------------------------------------------------------------- uygulama
@@ -144,8 +146,8 @@ type Uygulama struct {
 	is    chan func()
 	ayar  *Ayar
 	ui    *Arayuz
+	ekran *TamEkran // nil: betik
 	motor *ses.Motor
-	betik bool
 	cikis chan error
 
 	// sunucu
@@ -163,17 +165,14 @@ type Uygulama struct {
 
 	grupDurumu
 
-	denemede bool // mikrofon deneniyor
-	yayin    yayinDurumu
+	denemede      bool // mikrofon deneniyor
+	yayin         yayinDurumu
+	izler         izKaydi
+	sonIstatistik time.Time
+	sonTani       time.Time
 
-	guncelleme      *yenisurum.Bilgi
-	guncelleniyor   bool // /güncelle sürüyor
-	yenidenBasliyor bool
-
-	// tam ekran sohbet (tamekran.go) ve komut konsolu (konsol.go)
-	ekran     *TamEkran
-	konsol    *konsolSunucu
-	dinleyici net.Listener
+	guncelleme    *yenisurum.Bilgi
+	guncelleniyor bool // /güncelle sürüyor
 }
 
 // grupDurumu: girilen (ya da girilmekte olan) gruba ait her şey: başka gruba geçilince baştan başlar.
@@ -231,7 +230,7 @@ type grupDurumu struct {
 }
 
 func yeniGrupDurumu() grupDurumu {
-	d := grupDurumu{
+	return grupDurumu{
 		sunucuMax:    10,
 		maxKullanici: 10,
 		okunmamis:    map[string]int{},
@@ -240,28 +239,24 @@ func yeniGrupDurumu() grupDurumu {
 		sesDurumlari: map[string]SesKisi{},
 		esler:        map[string]*Es{},
 		gecmisBitti:  true,
+		dosyalar:     yeniDosyaDurumu(),
 	}
-	d.dosyalar.kur()
-	return d
 }
 
-// yeniUygulama: tamEkran: sohbet terminali kaplar, komutlar komut konsolundan (yoksa satır arayüzü).
-// dinleyici: komut konsolunun soketi (nil: konsol yok).
-func yeniUygulama(ayar *Ayar, betik, tamEkran bool, dinleyici net.Listener) *Uygulama {
+// yeniUygulama: betik: satır satır okur ve yazar; değilse tam ekran.
+func yeniUygulama(ayar *Ayar, betik bool) *Uygulama {
 	u := &Uygulama{
 		is:           make(chan func(), 1024),
 		ayar:         ayar,
-		ui:           yeniArayuz(betik),
-		betik:        betik,
+		ui:           &Arayuz{},
 		cikis:        make(chan error, 1),
 		sekme:        rastgeleKimlik(16),
 		girisAraligi: 10000,
 		girisKovasi:  1,
 		grupDurumu:   yeniGrupDurumu(),
-		dinleyici:    dinleyici,
 	}
-	if tamEkran {
-		u.ui.uzak = true
+	if !betik {
+		u.ui = &Arayuz{renkler: yeniRenkler(), bolme: &komutBolmesi{u: u, gen: 40}}
 		u.ekran = yeniTamEkran(u)
 	}
 	u.motor = ses.YeniMotor()
@@ -273,14 +268,7 @@ func yeniUygulama(ayar *Ayar, betik, tamEkran bool, dinleyici net.Listener) *Uyg
 }
 
 // calistir: işi olay döngüsünde yap (durum yalnızca orada değişir).
-func (u *Uygulama) calistir(f func()) {
-	select {
-	case u.is <- f:
-	default:
-		// Döngü tıkandıysa (olmamalı) bekle.
-		u.is <- f
-	}
-}
+func (u *Uygulama) calistir(f func()) { u.is <- f }
 
 // sonra: ms sonra olay döngüsünde.
 func (u *Uygulama) sonra(d time.Duration, f func()) *time.Timer {
@@ -296,93 +284,62 @@ func (u *Uygulama) gunluk(s string) {
 	}
 }
 
+// Calis: olay döngüsü; program bitene kadar dönmez.
 func (u *Uygulama) Calis() error {
 	u.sesMotorunuBagla()
-	u.ui.Satir = func(s string) { u.calistir(func() { u.satirGeldi(s) }) }
-	u.ui.KonsolSatir = func(s string) { u.calistir(func() { u.konsolSatiri(s) }) }
-	u.ui.Degisti = func(s string) { u.calistir(func() { u.girdiDegisti(s) }) }
-	u.ui.Tus = func(t string) { u.calistir(func() { u.tusGeldi(t) }) }
-	u.ui.Tamamla = u.tamamla
-	var konsollar cokluKonsol
-	if u.dinleyici != nil {
-		u.konsol = yeniKonsolSunucu(u.dinleyici, u.ui)
-		u.konsol.tamamla = konsolTamamlayicisi(u.tamamla)
-		u.konsol.tus = func(t string) { u.calistir(func() { u.tusGeldi(t) }) }
-		u.konsol.cik = func() { u.calistir(func() { u.bitir(nil) }) }
-		konsollar = append(konsollar, u.konsol)
-	}
-	if u.ekran != nil && tekPencere() {
-		u.ekran.bolme = yeniKomutBolmesi(u)
-		konsollar = append(konsollar, u.ekran.bolme)
-	}
-	if len(konsollar) > 0 {
-		u.ui.konsol = konsollar
-	}
-	if err := u.ui.Baslat(); err != nil {
-		return err
-	}
-	defer u.ui.Bitir()
-	if u.ekran != nil {
+	yardim := "/yardım komutları listeler"
+	var konusan <-chan time.Time // konuşanların işareti hızlı değişir
+	if u.ekran == nil {
+		go u.betikOku()
+	} else {
 		if err := u.ekran.Baslat(); err != nil {
 			return err
 		}
-		defer u.ekran.Bitir()
+		defer u.ekran.Bitir() // çökünce de terminal ham kipte kalmasın
+		if surum != "yerel" {
+			go u.guncellemeDenetle()
+		}
+		yardim = "yardım: komutların listesi"
+		konusan = time.Tick(200 * time.Millisecond)
 	}
-	if u.konsol != nil {
-		u.konsol.baslat()
-	}
-	if u.ekran != nil {
-		u.ui.Yaz(u.ui.Kalin(surumYazisi()) + u.ui.Soluk(" · "+u.ayar.Sunucu+" · yardım: komutların listesi"))
-	} else {
-		u.ui.Yaz(u.ui.Kalin(surumYazisi()) + u.ui.Soluk(" · "+u.ayar.Sunucu+" · /yardım komutları listeler"))
-	}
-	u.istemGuncelle()
-	go func() {
-		// Çökerse terminal ham kipte kalmasın.
-		defer func() {
-			if r := recover(); r != nil {
-				if u.ekran != nil {
-					u.ekran.Bitir()
-				}
-				u.ui.Bitir()
-				panic(r)
-			}
-		}()
-		for f := range u.is {
+	u.ui.Yaz(u.ui.Kalin(surumYazisi()) + u.ui.Soluk(" · "+u.ayar.Sunucu+" · "+yardim))
+	u.basla()
+	saniye := time.Tick(time.Second)
+	for {
+		select {
+		case f := <-u.is:
 			f()
-			if u.ekran != nil {
-				u.ekran.belkiCiz()
+		case <-saniye:
+			u.sesSaniyelik()
+			u.dosyaSaniyelik()
+		case <-konusan:
+			if u.sesKanal == "" {
+				continue
 			}
+		case err := <-u.cikis:
+			return err
 		}
-	}()
-	u.calistir(u.basla)
-	// Saniyede bir: yazıyor göstergesi, istem, ses durumu, kurtarma.
-	go func() {
-		for range time.Tick(time.Second) {
-			u.calistir(u.saniyelik)
+		if u.ekran != nil {
+			u.ekran.belkiCiz()
 		}
-	}()
-	if !u.betik && surum != "yerel" {
-		go u.guncellemeDenetle()
 	}
-	err := <-u.cikis
-	return err
+}
+
+// betikOku: girdinin her satırı komut ya da mesajdır; girdi bitince program da biter.
+func (u *Uygulama) betikOku() {
+	girdi := bufio.NewScanner(os.Stdin)
+	girdi.Buffer(nil, 1<<20)
+	for girdi.Scan() {
+		s := girdi.Text()
+		u.calistir(func() { u.satirGeldi(s) })
+	}
+	u.calistir(func() { u.bitir(nil) })
 }
 
 func (u *Uygulama) bitir(err error) {
 	u.gruptanCik()
 	u.motor.Kapat()
 	u.ayarKaydet()
-	if u.konsol != nil {
-		neden := "bitti"
-		if u.yenidenBasliyor {
-			neden = "yeniden"
-		}
-		u.konsol.kapat(neden)
-	}
-	if u.ekran != nil {
-		u.ekran.Bitir()
-	}
 	select {
 	case u.cikis <- err:
 	default:
@@ -411,12 +368,10 @@ func (u *Uygulama) durum(metin string, hata bool) {
 	}
 }
 
-// zil: adın geçince, kapı çalınınca (tam ekranda sohbetin terminalinde).
+// zil: adın geçince, kapı çalınınca.
 func (u *Uygulama) zil() {
 	if u.ekran != nil {
-		u.ekran.zil()
-	} else {
-		u.ui.Zil()
+		u.ekran.zilCal = true
 	}
 }
 
@@ -426,58 +381,10 @@ func (u *Uygulama) ton(tur string) {
 	}
 }
 
-// istemGuncelle: giriş satırının (tam ekranda: komut konsolunun) başı: bağlantı, sesli kanal,
-// açık kanal; satır arayüzünde okunmamışlar ve yazanlar da.
-func (u *Uygulama) istemGuncelle() {
-	var p []string
-	if u.ekran != nil {
-		p = u.konsolParcalari()
-	} else {
-		p = u.durumParcalari(false)
-	}
-	kanal := "#" + u.kanalAdi(u.aktifKanal)
-	if u.aktifKanal == "" {
-		kanal = ""
-	}
-	ist := strings.Join(p, " ")
-	if ist != "" {
-		ist += " "
-	}
-	u.ui.Istem(ist + u.ui.Kalin(kanal) + "> ")
-}
-
-// baglantiParcasi: bağlantıda bir sorun varsa ya da henüz girilmediyse istemde ne yazar.
-func (u *Uygulama) baglantiParcasi(iptal string) []string {
-	switch {
-	case u.bekleyenIstek:
-		return []string{u.ui.Sari("[izin bekleniyor · " + iptal + "]")}
-	case u.bagli:
-		return nil
-	case u.oturumVardi:
-		return []string{u.ui.Sari("[bağlantı koptu]")}
-	case u.asama != "" || u.durduruldu:
-		return []string{u.ui.Soluk("[bağlı değil]")}
-	}
-	return []string{u.ui.Soluk("[bağlanıyor…]")}
-}
-
-// konsolParcalari: tam ekranda komut bölmesinin istemi kısa (sesli kanal, paylaşım ve aktarımlar
-// sohbetin durum çubuğunda): bağlantı sorunu, kapıdakiler, mikrofon denemesi.
-func (u *Uygulama) konsolParcalari() []string {
-	p := u.baglantiParcasi("iptal")
-	if len(u.istekler) > 0 {
-		p = append(p, u.ui.Sari(fmt.Sprintf("[kapıda %d]", len(u.istekler))))
-	}
-	if u.denemede {
-		p = append(p, u.denemeIstemi())
-	}
-	return p
-}
-
-// durumParcalari: istemin (ya da tam ekranın durum çubuğunun) parçaları. tam: okunmamışlar ve
-// yazanlar hariç (tam ekranda kendi yerlerinde görünür), kapıda bekleyenler dahil.
-func (u *Uygulama) durumParcalari(tam bool) []string {
-	p := u.baglantiParcasi("/iptal")
+// durumParcalari: sohbetin durum çubuğunda: bağlantı, sesli kanal, kapıdakiler, aktarımlar, mikrofon
+// denemesi, yeni sürüm.
+func (u *Uygulama) durumParcalari() []string {
+	var ses, aktarim, yeniSurum string
 	if u.sesKanal != "" {
 		durum := "mik açık"
 		switch {
@@ -488,40 +395,47 @@ func (u *Uygulama) durumParcalari(tam bool) []string {
 		case !u.mikVar:
 			durum = "yalnızca dinliyor"
 		}
-		parca := []string{"♪ " + u.kanalAdi(u.sesKanal), durum, fmt.Sprintf("%d kişi", u.esSayisi()+1)}
+		ses = fmt.Sprintf("[♪ %s · %s · %d kişi", u.kanalAdi(u.sesKanal), durum, u.esSayisi()+1)
 		if u.yayin.var_() {
-			parca = append(parca, u.yayinOzeti())
+			ses += " · " + u.yayinOzeti()
 		}
-		p = append(p, u.ui.Yesil("["+strings.Join(parca, " · ")+"]"))
+		ses = u.ui.Yesil(ses + "]")
 	} else if u.sesGiriliyor {
-		p = append(p, u.ui.Soluk("[sesli kanala giriliyor…]"))
-	}
-	if !tam {
-		var ok []string
-		for _, k := range u.kanallar {
-			if n := u.okunmamis[k.ID]; n > 0 && k.Tur == "yazi" {
-				ok = append(ok, fmt.Sprintf("+%d #%s", n, k.Ad))
-			}
-		}
-		if len(ok) > 0 {
-			p = append(p, u.ui.Sari(strings.Join(ok, " ")))
-		}
-		if y := u.yazanlar(); y != "" {
-			p = append(p, u.ui.Soluk(y))
-		}
-	} else if len(u.istekler) > 0 {
-		p = append(p, u.ui.Sari(fmt.Sprintf("[kapıda %d kişi]", len(u.istekler))))
+		ses = u.ui.Soluk("[sesli kanala giriliyor…]")
 	}
 	if a := u.aktarimOzeti(); a != "" {
-		p = append(p, u.ui.Mavi("["+a+"]"))
-	}
-	if u.denemede {
-		p = append(p, u.denemeIstemi())
+		aktarim = u.ui.Mavi("[" + a + "]")
 	}
 	if u.guncelleme != nil {
-		p = append(p, u.ui.Mavi("[yeni sürüm "+u.guncelleme.Surum+": /güncelle]"))
+		yeniSurum = u.ui.Mavi("[yeni sürüm " + u.guncelleme.Surum + ": güncelle]")
 	}
-	return p
+	return dolular(u.baglantiParcasi(), ses, u.kapidakiler(), aktarim, u.denemeParcasi(), yeniSurum)
+}
+
+func dolular(p ...string) []string {
+	return slices.DeleteFunc(p, func(s string) bool { return s == "" })
+}
+
+// baglantiParcasi: bağlantıda bir sorun varsa ya da henüz girilmediyse.
+func (u *Uygulama) baglantiParcasi() string {
+	switch {
+	case u.bekleyenIstek:
+		return u.ui.Sari("[izin bekleniyor · iptal]")
+	case u.bagli:
+		return ""
+	case u.oturumVardi:
+		return u.ui.Sari("[bağlantı koptu]")
+	case u.asama != "" || u.durduruldu:
+		return u.ui.Soluk("[bağlı değil]")
+	}
+	return u.ui.Soluk("[bağlanıyor…]")
+}
+
+func (u *Uygulama) kapidakiler() string {
+	if len(u.istekler) == 0 {
+		return ""
+	}
+	return u.ui.Sari(fmt.Sprintf("[kapıda %d]", len(u.istekler)))
 }
 
 func (u *Uygulama) yazanlar() string {
@@ -545,12 +459,6 @@ func (u *Uygulama) yazanlar() string {
 	return strings.Join(adlar, ", ") + " yazıyor…"
 }
 
-func (u *Uygulama) saniyelik() {
-	u.istemGuncelle()
-	u.sesSaniyelik()
-	u.dosyalar.saniyelik(u)
-}
-
 // ---------------------------------------------------------------- kanallar
 
 func (u *Uygulama) kanalBilgi(id string) *Kanal {
@@ -569,51 +477,43 @@ func (u *Uygulama) kanalAdi(id string) string {
 	return id
 }
 
-// kanalBul: ad ya da kimlikle (başında # olabilir; büyük/küçük harf ve Türkçe harf farkı yok).
+// kanalBul: ad (yalnızca başı da olabilir) ya da kimlikle; başında # olabilir. tur "": hepsi.
 func (u *Uygulama) kanalBul(ara, tur string) *Kanal {
-	ara = strings.TrimPrefix(strings.TrimSpace(ara), "#")
-	if ara == "" {
-		return nil
-	}
-	if k := u.kanalTam(ara, tur); k != nil {
-		return k
-	}
-	n := sadelestir(ara)
-	var adaylar []*Kanal
-	for i := range u.kanallar {
-		k := &u.kanallar[i]
-		if (tur == "" || k.Tur == tur) && strings.HasPrefix(sadelestir(k.Ad), n) {
-			adaylar = append(adaylar, k)
-		}
-	}
-	if len(adaylar) == 1 {
-		return adaylar[0]
-	}
-	return nil
+	return u.kanalSecici(ara, tur, adBul)
 }
 
 // kanalTam: adı (yalnızca başı değil) ya da kimliği bu olan kanal.
 func (u *Uygulama) kanalTam(ara, tur string) *Kanal {
+	return u.kanalSecici(ara, tur, adEsle)
+}
+
+func (u *Uygulama) kanalSecici(ara, tur string, sec func(adlar []string, ara string) int) *Kanal {
 	ara = strings.TrimPrefix(strings.TrimSpace(ara), "#")
-	var kanallar []*Kanal
-	var adlar []string
+	kanallar := u.turdeki(tur)
+	i := slices.IndexFunc(kanallar, func(k *Kanal) bool { return k.ID == ara })
+	if i < 0 {
+		i = sec(u.kanalAdlari(tur), ara)
+	}
+	if i < 0 {
+		return nil
+	}
+	return kanallar[i]
+}
+
+func (u *Uygulama) turdeki(tur string) (kanallar []*Kanal) {
 	for i := range u.kanallar {
-		k := &u.kanallar[i]
-		if tur != "" && k.Tur != tur {
-			continue
+		if k := &u.kanallar[i]; tur == "" || k.Tur == tur {
+			kanallar = append(kanallar, k)
 		}
-		kanallar = append(kanallar, k)
+	}
+	return kanallar
+}
+
+func (u *Uygulama) kanalAdlari(tur string) (adlar []string) {
+	for _, k := range u.turdeki(tur) {
 		adlar = append(adlar, k.Ad)
 	}
-	if i := adEsle(adlar, ara); i >= 0 {
-		return kanallar[i]
-	}
-	for _, k := range kanallar {
-		if k.ID == ara {
-			return k
-		}
-	}
-	return nil
+	return adlar
 }
 
 // adEsle: ara hangi ad (dizini, yoksa -1): önce birebir, sonra büyük/küçük harf, en son Türkçe harf
@@ -638,16 +538,35 @@ func adEsle(adlar []string, ara string) int {
 	return -1
 }
 
-func (u *Uygulama) ilkKanal() string {
-	if k := u.kanalBilgi(u.grupAyari().Kanal); k != nil && k.Tur == "yazi" {
-		return k.ID
+// adBul: adEsle gibi; hiçbiri değilse yalnızca birinin başı da olabilir.
+func adBul(adlar []string, ara string) int {
+	if i := adEsle(adlar, ara); i >= 0 || strings.TrimSpace(ara) == "" {
+		return i
 	}
-	for _, k := range u.kanallar {
-		if k.Tur == "yazi" {
+	bulunan := -1
+	for i, a := range adlar {
+		if strings.HasPrefix(sadelestir(a), sadelestir(ara)) {
+			if bulunan >= 0 {
+				return -1
+			}
+			bulunan = i
+		}
+	}
+	return bulunan
+}
+
+// ilkKanal: gruba girince açılacak yazılı kanal: en son açık olan, yoksa ilki.
+func (u *Uygulama) ilkKanal() string {
+	yazili := u.turdeki("yazi")
+	if len(yazili) == 0 {
+		return ""
+	}
+	for _, k := range yazili {
+		if k.ID == u.grupAyari().Kanal {
 			return k.ID
 		}
 	}
-	return ""
+	return yazili[0].ID
 }
 
 func (u *Uygulama) kanallarGeldi(liste []Kanal) {
@@ -676,7 +595,6 @@ func (u *Uygulama) kanallarGeldi(liste []Kanal) {
 	if u.sesKanal != "" && u.kanalBilgi(u.sesKanal) == nil {
 		u.sesKapat(false)
 	}
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) kanalSec(id string) {
@@ -698,7 +616,6 @@ func (u *Uygulama) kanalSec(id string) {
 		u.ui.Yaz(u.ui.Kalin("── #" + k.Ad + " ──"))
 	}
 	u.gecmisIste(0, 0)
-	u.istemGuncelle()
 }
 
 // gecmisIste: açık kanalın once'den eski (0: en yeni) mesajları.
@@ -854,14 +771,9 @@ func boyutYaz(n int64) string {
 func (u *Uygulama) mesajSatiri(m Mesaj) string {
 	bas := u.ui.Soluk(saatYaz(m.Zaman)) + " " + u.ui.Ad(m.Ad)
 	if m.Dosya != nil {
-		u.dosyalar.bilgiEkle(*m.Dosya, m.Ad)
-		return bas + " " + u.dosyaSatiri(m.Dosya.ID)
+		return bas + " " + u.dosyaSatiri(u.dosyaGoruldu(*m.Dosya, m.Ad))
 	}
-	metin := u.metinCiz(m.Metin)
-	if strings.Contains(metin, "\n") {
-		metin = strings.ReplaceAll(metin, "\n", "\n      ")
-	}
-	return bas + ": " + metin
+	return bas + ": " + strings.ReplaceAll(u.metinCiz(m.Metin), "\n", "\n      ")
 }
 
 func (u *Uygulama) mesajlariYaz(liste []Mesaj, oncekiGun string) {
@@ -902,44 +814,17 @@ func (u *Uygulama) gecmisGeldi(m Gelen) {
 	if len(gelen) == 0 || len(eldeki) == 0 || gelen[0].ID <= eldeki[0].ID {
 		u.gecmisBitti = m.Bitti
 	}
-	ilkSayfa := len(u.mesajlar) == 0
-	eskiSayfa := len(eldeki) > 0 && len(yeniler) > 0 && yeniler[len(yeniler)-1].ID < eldeki[0].ID
-	var don func()
+	don := func() {}
 	if u.ekran != nil {
 		don = u.ekran.yeriTut()
 	}
-	hepsi := append(append([]Mesaj(nil), eldeki...), yeniler...)
-	sort.SliceStable(hepsi, func(i, j int) bool { return hepsi[i].ID < hepsi[j].ID })
-	u.mesajlar = hepsi
-	if u.ekran != nil {
-		don()
-		if sinir > 0 {
-			u.ekran.altaEklendi(mesajSuz(yeniler, func(x Mesaj) bool { return x.ID > sinir }))
-		}
-		return
-	}
-	if ilkSayfa {
-		goster := gelen
-		if len(goster) > 25 {
-			goster = goster[len(goster)-25:]
-			u.ui.Yaz(u.ui.Soluk(fmt.Sprintf("(daha önce %d mesaj daha var: /eski)", len(gelen)-25)))
-		} else if !m.Bitti {
-			u.ui.Yaz(u.ui.Soluk("(daha eski mesajlar: /eski)"))
-		}
-		if len(gelen) == 0 {
-			u.ui.Yaz(u.ui.Soluk("Henüz mesaj yok. İlk mesajı sen yaz."))
-		}
-		u.mesajlariYaz(goster, "")
-	} else if eskiSayfa {
-		u.ui.Yaz(u.ui.Soluk("── daha eski mesajlar ──"))
-		u.mesajlariYaz(yeniler, "")
-		u.ui.Yaz(u.ui.Soluk("── (eski mesajların sonu) ──"))
-	} else if len(yeniler) > 0 {
-		u.ui.Yaz(u.ui.Soluk("── bağlantı koptuğu sırada ──"))
-		if gelen[0].ID > sinir && !m.Bitti {
-			u.ui.Yaz(u.ui.Soluk("(daha önce gelenler de var: /eski)"))
-		}
-		u.mesajlariYaz(yeniler, "")
+	u.mesajlar = append(slices.Clone(eldeki), yeniler...)
+	slices.SortStableFunc(u.mesajlar, func(a, b Mesaj) int { return cmp.Compare(a.ID, b.ID) })
+	don()
+	if u.ekran == nil {
+		u.mesajlariYaz(yeniler[max(0, len(yeniler)-25):], "")
+	} else if sinir > 0 {
+		u.ekran.altaEklendi(mesajSuz(yeniler, func(x Mesaj) bool { return x.ID > sinir }))
 	}
 }
 
@@ -954,7 +839,7 @@ func mesajSuz(liste []Mesaj, kalsin func(Mesaj) bool) (l []Mesaj) {
 
 func (u *Uygulama) mesajGeldi(kanal string, m Mesaj) {
 	if m.Dosya != nil {
-		u.dosyalar.bilgiEkle(*m.Dosya, m.Ad)
+		u.dosyaGoruldu(*m.Dosya, m.Ad)
 	}
 	if m.Ad == u.ben {
 		u.yankiGeldi(kanal, m)
@@ -969,7 +854,7 @@ func (u *Uygulama) mesajGeldi(kanal string, m Mesaj) {
 		if n := len(u.mesajlar); n > 0 {
 			onceki = gunEtiketi(u.mesajlar[n-1].Zaman)
 		}
-		var don func()
+		don := func() {}
 		if u.ekran != nil {
 			don = u.ekran.yeriTut()
 		}
@@ -978,15 +863,15 @@ func (u *Uygulama) mesajGeldi(kanal string, m Mesaj) {
 		for i > 0 && u.mesajlar[i-1].ID > m.ID {
 			i--
 		}
-		u.mesajlar = append(u.mesajlar[:i], append([]Mesaj{m}, u.mesajlar[i:]...)...)
+		u.mesajlar = slices.Insert(u.mesajlar, i, m)
 		// Çok birikince eskiler bellekten atılır (geçmişe bakılmıyorsa); istenince sunucudan yine gelir.
 		if n := len(u.mesajlar); n > 2000 && (u.ekran == nil || u.ekran.kaydirma == 0) {
 			u.mesajlar = u.mesajlar[n-2000:]
 			u.gecmisBitti = false
 		}
 		delete(u.yaziyorlar, m.Ad)
+		don()
 		if u.ekran != nil {
-			don()
 			u.ekran.altaEklendi([]Mesaj{m})
 		} else {
 			u.mesajlariYaz([]Mesaj{m}, onceki)
@@ -1005,7 +890,6 @@ func (u *Uygulama) mesajGeldi(kanal string, m Mesaj) {
 			u.zil()
 		}
 	}
-	u.istemGuncelle()
 }
 
 const enUzunYazi = 2000
@@ -1134,7 +1018,7 @@ func (u *Uygulama) istekEkle(id, ad string, kayitli bool) {
 	}
 	u.ui.Yaz(satir)
 	if u.ekran != nil {
-		u.ekran.bildir(u.ui.Ad(ad)+u.ui.Sari(" girmek istiyor")+u.ui.Soluk(" · komut penceresinde: kabul "+ad+" ya da reddet "+ad), false)
+		u.ekran.bildir(u.ui.Ad(ad)+u.ui.Sari(" girmek istiyor")+u.ui.Soluk(" · komut bölmesinde: kabul "+ad+" ya da reddet "+ad), false)
 	}
 	u.zil()
 	u.ton("kapi")
@@ -1163,14 +1047,11 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 		} else {
 			u.durum("Kapıyı çaldın; izin bekleniyor… (vazgeçmek için /iptal)", false)
 		}
-		u.istemGuncelle()
 	case "giris-red":
 		u.girisReddi(m)
 	case "oturum-devralindi":
-		u.durduruldu = true
 		u.oturumuBitir(m.Message + " Burada sürdürmek için /bağlan.")
 	case "atildi":
-		u.durduruldu = true
 		u.grupAyari().Anahtar = ""
 		u.ayarKaydet()
 		u.oturumuBitir(m.Message + " (izin istemek: /bağlan · başka grup: /gruplar)")
@@ -1197,7 +1078,6 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 	case "yaziyor":
 		if m.Kanal == u.aktifKanal && m.Ad != u.ben {
 			u.yaziyorlar[m.Ad] = time.Now()
-			u.istemGuncelle()
 		}
 	case "ses-girdi":
 		u.sesKatil(m)
@@ -1225,17 +1105,15 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 	case "izle":
 		u.izleGeldi(m.From, m.Izle)
 	case "dosya-durum":
-		u.dosyalar.sunulanlarGeldi(m.Sunulan)
+		u.sunulanlarGeldi(m.Sunulan)
 	case "dosya-sun":
-		u.dosyalar.sunduklarimOnaylandi(u, m.Idler, m.Red)
+		u.paylasimlarOnaylandi(m.Idler, m.Red)
 	case "dosya-sinyal":
 		u.dosyaSinyaliGeldi(m.From, m.Veri)
 	case "sunucu-bilgi":
 		u.sunucuBilgisiGeldi(m)
 	case "sohbet-temizlendi":
 		u.sohbetTemizlendi(m)
-	case "olcumler":
-		u.olcumlerGeldi(m)
 	case "ice-sunuculari":
 		u.iceAyarla(m.Ice)
 	case "hata":
@@ -1246,24 +1124,15 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 		case "yazi-red":
 			u.yaziReddedildi()
 		case "dosya-red":
-			u.dosyalar.birak(u, m.ID)
+			u.paylasimiSil(m.ID)
 		}
 	}
-}
-
-func firstNonEmpty(a ...string) string {
-	for _, s := range a {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 func (u *Uygulama) oturumHazir(m Gelen) {
 	if u.sunucuSurumu != "" && m.Surum != u.sunucuSurumu {
 		u.durum("Sunucu güncellendi ("+m.Surum+").", false)
-		if !u.betik {
+		if u.ekran != nil {
 			go u.guncellemeyeBak()
 		}
 	}
@@ -1287,7 +1156,7 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 	u.ayarKaydet()
 	u.kimler, u.beyazListeAdlari, u.maxKullanici = m.Kimler, m.BeyazListeAdlari, m.MaxKullanici
 	u.sunucuMax = m.Max
-	u.dosyalar.oturumHazir(u, m.SunulanDosyalar)
+	u.sunulanlarGeldi(m.SunulanDosyalar)
 	u.istekler = nil
 	for i := range u.gidenYazilar {
 		u.gidenYazilar[i].kopuk = true // önceki bağlantıda gönderildi, yankısı gelmedi
@@ -1332,7 +1201,6 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 			u.gonder(map[string]any{"type": "ses-cik"})
 		}
 	}
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) girisReddi(m Gelen) {
@@ -1364,13 +1232,10 @@ func (u *Uygulama) girisReddi(m Gelen) {
 	}
 }
 
-// oturumuBitir: atıldın, başka yerde girildi, reddedildi: ses kapanır, bağlantı durur.
+// oturumuBitir: atıldın, başka yerde girildi, reddedildi: ses kapanır, bağlantı durur, bekleyen soru düşer.
 func (u *Uygulama) oturumuBitir(metin string) {
-	if u.yenidenZaman != nil {
-		u.yenidenZaman.Stop()
-	}
-	u.bagli = false
-	u.oturumVardi = false
+	u.durduruldu, u.bagli, u.oturumVardi = true, false, false
+	u.ui.soruyuAl()
 	if u.ws != nil {
 		u.ws.kapat()
 		u.ws = nil
@@ -1378,7 +1243,6 @@ func (u *Uygulama) oturumuBitir(metin string) {
 	u.sesKapat(false)
 	u.istekler = nil
 	u.durum(metin, true)
-	u.istemGuncelle()
 }
 
 func (u *Uygulama) beyazListeGeldi(m Gelen) {
@@ -1452,7 +1316,7 @@ func (u *Uygulama) sohbetTemizlendi(m Gelen) {
 	}
 	// Mesajı silinen dosyalar artık sunulmaz: sunucu geri çevirir.
 	if len(u.dosyalar.paylasimlarim) > 0 {
-		u.dosyalar.bildir(u)
+		u.paylasimlariBildir()
 	}
 }
 
@@ -1509,29 +1373,17 @@ func (u *Uygulama) guncellemeyeBak() {
 		if u.guncelleme == nil || u.guncelleme.Commit != s.Commit {
 			u.guncelleme = s
 			u.durum("Yeni sürüm var: "+s.Surum+" · /güncelle", false)
-			u.istemGuncelle()
 		}
 	})
 }
 
 // ---------------------------------------------------------------- yardımcılar
 
+// rastgeleKimlik: n haneli, onaltılık.
 func rastgeleKimlik(n int) string {
-	const harf = "abcdefghijklmnopqrstuvwxyz0123456789"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = harf[rand.Intn(len(harf))]
-	}
-	return string(b)
-}
-
-func rastgeleHex(n int) string {
-	const harf = "0123456789abcdef"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = harf[rand.Intn(16)]
-	}
-	return string(b)
+	b := make([]byte, n/2)
+	crand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 var trKucukHarf = strings.NewReplacer("I", "ı", "İ", "i")

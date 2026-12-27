@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -63,6 +64,14 @@ func tekTirnakKapaniyor(kalan string) bool {
 func yolAc(s string) string {
 	ev, _ := os.UserHomeDir()
 	return yolAcIc(s, ev, windowsMu)
+}
+
+// urlAc: %20 gibi kaçışlar ("+" olduğu gibi kalır: dosya adında boşluk demek değildir).
+func urlAc(s string) string {
+	if v, err := url.PathUnescape(s); err == nil {
+		return v
+	}
+	return s
 }
 
 func yolAcIc(s, ev string, win bool) string {

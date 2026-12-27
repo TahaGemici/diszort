@@ -132,7 +132,7 @@ func (c *konsolCevirici) coz(o konsolTusu) cozulmusTus {
 	case o.Harf == 0x1b:
 		return cozulmusTus{ad: "esc"}
 	case o.Harf < 0x20 || o.Harf == 0x7f:
-		return cozulmusTus{ad: denetimAdi(rune(o.Harf))}
+		return cozulmusTus{ad: denetimTuslari[rune(o.Harf)]}
 	case alt && !ctrl:
 		return cozulmusTus{ad: "alt+" + string(unicode.ToLower(rune(o.Harf)))}
 	}
@@ -195,15 +195,13 @@ func (c *konsolCevirici) cevir(olaylar []konsolTusu, a tusAlici) {
 			for _, t := range liste {
 				b.WriteRune(t.yazi)
 			}
-			if a.Yapistir != nil {
-				a.Yapistir(b.String())
-			}
+			a.Yapistir(b.String())
 			return
 		}
 		for _, t := range liste {
 			if t.ad != "" {
 				a.Tus(t.ad)
-			} else if a.Harf != nil {
+			} else {
 				a.Harf(t.yazi)
 			}
 		}

@@ -59,7 +59,6 @@ func (u *Uygulama) yayinDegisti() {
 	if u.sesKanal != "" {
 		u.gonder(map[string]any{"type": "yayin", "yayin": u.yayinBilgisi()})
 	}
-	u.istemGuncelle()
 }
 
 // paylasSes: bilgisayarın sesini paylaş. aygit "" = uygulamaların sesi (Diszort'un kendi çaldıkları
@@ -140,11 +139,8 @@ func (u *Uygulama) paylasEkran(monitor int) {
 				u.ayar.EkranIzni = p.IzinBelirteci
 				u.ayarKaydet()
 			}
-			p.Gonder = goruntuGonder
-			p.IzleyenVar = goruntuIzleyenVar
-			izler.mu.Lock()
-			izler.kareIste = p.AnahtarKare
-			izler.mu.Unlock()
+			p.Gonder = u.goruntuGonder
+			p.IzleyenVar = u.goruntuIzleyenVar
 			u.yayin.ekran = p
 			u.yayin.ekransiz = false
 			for _, es := range u.esler {
@@ -177,9 +173,6 @@ func (u *Uygulama) ekranBitti(p *ekran.Paylasim) {
 	}
 	u.yayin.ekran = nil
 	u.yayin.ekransiz = false
-	izler.mu.Lock()
-	izler.kareIste = nil
-	izler.mu.Unlock()
 	if p.Hata != nil {
 		u.durum("Ekran paylaşımı bitti: "+p.Hata.Error(), true)
 	}
@@ -216,9 +209,6 @@ func (u *Uygulama) yayinDurdur(bildir bool) {
 		u.yayin.ekran.Durdur()
 		u.yayin.ekran = nil
 	}
-	izler.mu.Lock()
-	izler.kareIste = nil
-	izler.mu.Unlock()
 	if u.yayin.ses {
 		u.motor.Paylasim(false, "")
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -9,62 +10,39 @@ import (
 	"time"
 )
 
-// Debug: sesli kanaldaki her kişi çifti için, ikisinin birlikte kanalda olduğu sürede toplam paket kaybı, oranı
-// ve ortalama ping. Paketler kişiler arasında doğrudan aktığı için sunucu bunları göremez: herkes kendine
-// gelenleri sayıp bildirir ("olcum"), sunucu birleştirip bütün çiftleri verir ("olcumler"). Bkz. web/ana.js
-// "debug paneli".
+// Debug: sesli kanaldaki her kişiyle aramızdaki bağlantı (N kişide N−1 satır): birlikte kanalda olduğumuz
+// sürede toplam paket kaybı, oranı ve ortalama ping. Gelenleri kendimiz sayarız; gönderdiklerimizin kaybını
+// karşı taraf bildirir (RTCP).
 
-type paketler struct {
-	Alinan int64 `json:"alinan"`
-	Kayip  int64 `json:"kayip"`
-}
+type paketler struct{ alinan, kayip int64 }
 
-type Cift struct {
-	A    string    `json:"a"`
-	B    string    `json:"b"`
-	AB   *paketler `json:"ab"` // a'dan b'ye gidenler (nil: henüz bildirilmedi)
-	BA   *paketler `json:"ba"`
-	Ping *float64  `json:"ping"` // ms (nil: henüz ölçülmedi)
-}
-
-// esToplami: eşten gelen her şey (konuşması, paylaştığı ses ve ekran). Bağlantı yeniden kurulsa da birikir.
+// esToplami: eşle aramızda akan her şey (konuşma, paylaşılan ses ve ekran). Bağlantı yeniden kurulsa da
+// birikir.
 type esToplami struct {
-	paketler
-	ping       float64
-	pingSayisi int
-	sayaclar   map[string]paketler // şimdiki bağlantının akışları: en son okunan
+	gelen, giden paketler
+	ping         float64
+	pingSayisi   int
+	sayaclar     map[string]paketler // şimdiki bağlantının akışları: en son okunan
 }
 
 // ekle: bağlantının yeni sayaçları. Kayıp azalabilir: geç gelen paket önce kayıp sayılmıştır.
-func (t *esToplami) ekle(akislar map[string]paketler, ping float64) {
+func (t *esToplami) ekle(gelen, giden map[string]paketler, ping float64) {
 	if t.sayaclar == nil {
 		t.sayaclar = map[string]paketler{}
 	}
-	for id, simdi := range akislar {
-		onceki := t.sayaclar[id]
-		t.Alinan += simdi.Alinan - onceki.Alinan
-		t.Kayip += simdi.Kayip - onceki.Kayip
-		t.sayaclar[id] = simdi
+	topla := func(toplam *paketler, akislar map[string]paketler) {
+		for id, simdi := range akislar {
+			onceki := t.sayaclar[id]
+			toplam.alinan += simdi.alinan - onceki.alinan
+			toplam.kayip += simdi.kayip - onceki.kayip
+			t.sayaclar[id] = simdi
+		}
 	}
+	topla(&t.gelen, gelen)
+	topla(&t.giden, giden)
 	if ping > 0 {
 		t.ping += ping
 		t.pingSayisi++
-	}
-}
-
-func (u *Uygulama) olcumBildir() {
-	esler := map[string]any{}
-	for ad, es := range u.esler {
-		if t := &es.toplam; t.Alinan > 0 {
-			o := map[string]any{"alinan": t.Alinan, "kayip": max(0, t.Kayip), "ping": nil}
-			if t.pingSayisi > 0 {
-				o["ping"] = t.ping / float64(t.pingSayisi)
-			}
-			esler[ad] = o
-		}
-	}
-	if len(esler) > 0 {
-		u.gonder(map[string]any{"type": "olcum", "esler": esler})
 	}
 }
 
@@ -73,77 +51,41 @@ func (u *Uygulama) kDebug(string) {
 		u.durum("Sesli kanalda değilsin (/ses <kanal>).", true)
 		return
 	}
-	if u.bagliMi() {
-		u.gonder(map[string]any{"type": "olcumler"})
-	}
-}
-
-func (u *Uygulama) olcumlerGeldi(m Gelen) {
-	if u.sesKanal == "" || m.Kanal != u.sesKanal {
-		return
-	}
-	u.ui.Yaz(u.ui.Kalin("Debug") + u.ui.Soluk(" · "+u.kanalAdi(u.sesKanal)+" · "+sureYaz(time.Since(u.sesGirisZamani))))
-	if len(m.Ciftler) == 0 {
-		u.ui.Yaz(u.ui.Soluk("  kanalda yalnızsın"))
-		return
-	}
-	baskasinin := func(c Cift) int {
-		if c.A == u.ben || c.B == u.ben {
-			return 0
-		}
-		return 1
-	}
-	slices.SortStableFunc(m.Ciftler, func(a, b Cift) int { return baskasinin(a) - baskasinin(b) })
-	for _, c := range m.Ciftler {
-		u.ciftiYaz(c)
-	}
-}
-
-func (u *Uygulama) ciftiYaz(c Cift) {
 	ui := u.ui
-	var toplam paketler
-	var yonler []string
-	for _, y := range []struct {
-		gonderen, alan string
-		p              *paketler
-	}{{c.A, c.B, c.AB}, {c.B, c.A, c.BA}} {
-		if y.p != nil {
-			toplam.Alinan += y.p.Alinan
-			toplam.Kayip += y.p.Kayip
-			yonler = append(yonler, fmt.Sprintf("%s → %s: %s (%s)", y.gonderen, y.alan, sayiYaz(y.p.Kayip), kayipYaz(*y.p)))
+	ui.Yaz(ui.Kalin("Debug") + ui.Soluk(" · "+u.kanalAdi(u.sesKanal)+" · "+sureYaz(time.Since(u.sesGirisZamani))))
+	if len(u.esler) == 0 {
+		ui.Yaz(ui.Soluk("  kanalda yalnızsın"))
+	}
+	for _, ad := range slices.Sorted(maps.Keys(u.esler)) {
+		t := &u.esler[ad].toplam
+		toplam := paketler{t.gelen.alinan + t.giden.alinan, t.gelen.kayip + t.giden.kayip}
+		kayip, ping := ui.Soluk("henüz ölçülmedi"), "—"
+		if toplam.alinan+toplam.kayip > 0 {
+			kayip = "kayıp " + toplam.yaz()
+			if o := toplam.oran(); o >= 0.05 {
+				kayip = ui.Kirmizi(kayip)
+			} else if o >= 0.01 {
+				kayip = ui.Sari(kayip)
+			}
 		}
-	}
-	kayip := ui.Soluk("henüz ölçülmedi")
-	if len(yonler) > 0 {
-		oran := kayipYaz(toplam)
-		if o := kayipOrani(toplam); o >= 0.05 {
-			oran = ui.Kirmizi(oran)
-		} else if o >= 0.01 {
-			oran = ui.Sari(oran)
+		if t.pingSayisi > 0 {
+			ping = fmt.Sprintf("%.0f ms", t.ping/float64(t.pingSayisi))
 		}
-		kayip = fmt.Sprintf("kayıp %s / %s (%s)", sayiYaz(toplam.Kayip), sayiYaz(toplam.Alinan+toplam.Kayip), oran)
-	}
-	ping := "ping —"
-	if c.Ping != nil {
-		ping = fmt.Sprintf("ping %d ms", int(math.Round(*c.Ping)))
-	}
-	ui.Yaz("  " + ui.Ad(c.A) + " ↔ " + ui.Ad(c.B) + " · " + kayip + " · " + ping)
-	if len(yonler) > 0 {
-		ui.Yaz(ui.Soluk("      " + strings.Join(yonler, " · ")))
+		ui.Yaz("  " + ui.Ad(ad) + " · " + kayip + " · ping " + ping)
+		if toplam.alinan+toplam.kayip > 0 {
+			ui.Yaz(ui.Soluk("      gelen " + t.gelen.yaz() + " · giden " + t.giden.yaz()))
+		}
 	}
 }
 
-func kayipOrani(p paketler) float64 {
-	if p.Alinan+p.Kayip <= 0 {
-		return 0
-	}
-	return float64(p.Kayip) / float64(p.Alinan+p.Kayip)
+func (p paketler) oran() float64 {
+	return float64(max(0, p.kayip)) / float64(max(1, p.alinan+p.kayip))
 }
 
-// kayipYaz: "%0,24" (en çok iki basamak).
-func kayipYaz(p paketler) string {
-	s := strconv.FormatFloat(math.Round(kayipOrani(p)*1e4)/100, 'f', -1, 64)
-	return "%" + strings.Replace(s, ".", ",", 1)
+// yaz: "4 / 1.234 (%0,32)".
+func (p paketler) yaz() string {
+	yuzde := strconv.FormatFloat(math.Round(p.oran()*1e4)/100, 'f', -1, 64)
+	return fmt.Sprintf("%s / %s (%%%s)", sayiYaz(max(0, p.kayip)), sayiYaz(p.alinan+p.kayip), strings.Replace(yuzde, ".", ",", 1))
 }
 
 // sayiYaz: 1234567 → "1.234.567".

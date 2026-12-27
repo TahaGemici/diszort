@@ -8,26 +8,20 @@ import (
 	"time"
 )
 
-// bolmeliUygulama: tek pencerede (tmux'suz) sohbet ve komut bölmesi.
+// bolmeliUygulama: sohbet ve komut bölmesi, bu boyda bir pencerede.
 func bolmeliUygulama(t *testing.T, gen, yuk int) *Uygulama {
 	t.Helper()
 	u := denemeUygulamasi(t)
-	e := u.ekran
-	u.ui.KonsolSatir = func(s string) { u.calistir(func() { u.konsolSatiri(s) }) }
-	e.bolme = yeniKomutBolmesi(u)
-	u.ui.konsol = cokluKonsol{e.bolme}
-	e.tamGen, e.yuk = gen, yuk
-	e.yerlestir()
+	u.ekran.boyutla(gen, yuk)
 	return u
 }
 
-func yazi(e *TamEkran, s string) {
-	for _, r := range s {
-		e.harf(r)
-	}
-}
-
 func kareMetni(e *TamEkran) string { return renksiz(strings.Join(e.kare().satirlar, "\n")) }
+
+func sagBolme(e *TamEkran) string {
+	satirlar, _ := e.bolme.ciz(e.tamGen-e.gen-1, e.yuk, true)
+	return renksiz(strings.Join(satirlar, "\n"))
+}
 
 // Geniş pencerede iki bölme yan yana, dar pencerede yalnızca seçili olan; satırlar taşmaz.
 func TestBolmeDuzeni(t *testing.T) {
@@ -36,7 +30,7 @@ func TestBolmeDuzeni(t *testing.T) {
 		e := u.ekran
 		u.durum("uzunca bir bildirim ki komut bölmesinde satırlara bölünsün, taşmasın", false)
 		for _, odak := range []bool{false, true} {
-			e.odakla(odak)
+			e.bolmeOdak = odak
 			k := e.kare()
 			if len(k.satirlar) != boy[1] {
 				t.Fatalf("%v: %d satır", boy, len(k.satirlar))
@@ -66,19 +60,19 @@ func TestBolmeOdagi(t *testing.T) {
 	u := bolmeliUygulama(t, 120, 30)
 	e := u.ekran
 	gidenler := gidenleriTut(u)
-	yazi(e, "selam")
+	e.yaz("selam")
 	e.tus("alt+sag")
-	yazi(e, "yardım")
-	if g := string(e.girdi); g != "selam" {
+	e.yaz("yardım")
+	if g := e.girdi.metin(); g != "selam" {
 		t.Fatalf("komut sohbete yazıldı: %q", g)
 	}
 	if k := e.kare(); k.imlecX <= e.gen {
 		t.Fatalf("imleç komut bölmesinde değil: %d", k.imlecX)
 	}
 	e.tus("enter")
-	donene(t, u, "komut çalıştı", func() bool {
-		return strings.Contains(kareMetni(e), "/güncelle") || strings.Contains(kareMetni(e), "yazılan komut olarak gider")
-	})
+	if m := kareMetni(e); !strings.Contains(m, "yazılan komut olarak gider") {
+		t.Fatalf("komut çalışmadı:\n%s", m)
+	}
 	if l := turleri(gidenler(), "yazi"); len(l) != 0 {
 		t.Fatalf("komut mesaj olarak gitti: %v", l)
 	}
@@ -87,10 +81,10 @@ func TestBolmeOdagi(t *testing.T) {
 		t.Fatalf("geçmiş:\n%s", m)
 	}
 	e.tus("esc")
-	yazi(e, "yard")
+	e.yaz("yard")
 	e.tus("tab")
-	if s, _ := e.bolme.girdiSatiri(40); !strings.Contains(renksiz(s), "yardım") {
-		t.Fatalf("Tab tamamlamadı: %q", renksiz(s))
+	if s := e.bolme.girdi.metin(); s != "yardım " {
+		t.Fatalf("Tab tamamlamadı: %q", s)
 	}
 	e.tus("f6")
 	e.tus("enter")
@@ -99,21 +93,27 @@ func TestBolmeOdagi(t *testing.T) {
 	}
 }
 
-// Komutun sorusu bölmede sorulur ve oradan cevaplanır; cevap komut sayılmaz.
+// Komutun sorusu bölmede sorulur ve oradan cevaplanır; cevap komut sayılmaz. Uzun soru kırpılmaz, bölünür.
 func TestBolmedeSoru(t *testing.T) {
 	u := bolmeliUygulama(t, 120, 30)
 	e := u.ekran
-	e.odakla(true)
+	e.bolmeOdak = true
 	cevap := ""
-	u.ui.Sor("Emin misin? (e/h) ", false, func(c string) { u.calistir(func() { cevap = c }) })
-	if m := kareMetni(e); !strings.Contains(m, "Emin misin?") {
+	u.ui.Sor("Bütün kanallardaki bütün mesajlar ve paylaşılan dosyaların kayıtları silinecek. Emin misin?", func(c string) { cevap = c })
+	m := strings.Join(strings.Fields(strings.NewReplacer("│", "", "\n", " ").Replace(sagBolme(e))), " ")
+	if !strings.Contains(m, "Bütün kanallardaki bütün mesajlar ve paylaşılan dosyaların kayıtları silinecek. Emin misin?") {
 		t.Fatalf("soru görünmüyor:\n%s", m)
 	}
-	yazi(e, "e")
+	e.yaz("e")
 	e.tus("enter")
-	donene(t, u, "cevap", func() bool { return cevap == "e" })
-	if m := kareMetni(e); strings.Contains(m, "Emin misin?") || strings.Contains(m, "Bilinmeyen komut") {
-		t.Fatalf("soru kalktı mı:\n%s", m)
+	if cevap != "e" || u.ui.soru != nil || strings.Contains(kareMetni(e), "Bilinmeyen komut") {
+		t.Fatalf("cevap %q, soru %v:\n%s", cevap, u.ui.soru, kareMetni(e))
+	}
+	// Esc: cevapsız.
+	u.ui.Sor("Emin misin?", func(c string) { cevap = c })
+	e.tus("esc")
+	if cevap != "" || u.ui.soru != nil {
+		t.Fatalf("Esc: %q", cevap)
 	}
 }
 
@@ -124,7 +124,7 @@ func TestBolmeKaydirma(t *testing.T) {
 	for i := range 100 {
 		u.ui.Yaz(fmt.Sprintf("satır %d.", i))
 	}
-	e.odakla(true)
+	e.bolmeOdak = true
 	e.kare()
 	e.tus("sayfa-yukari")
 	once := kareMetni(e)

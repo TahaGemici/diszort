@@ -270,11 +270,11 @@ func doldur(s string, w int) string {
 	return s
 }
 
-// iki: sol ve sağ parça w sütunda (sağdaki sağa yaslı; sığmazsa sol kırpılır).
+// iki: sol ve sağ parça tam w sütunda (sağdaki sağa yaslı; sığmazsa sol kırpılır).
 func iki(sol, sag string, w int) string {
 	sg := gorunur(sag)
 	if sg >= w {
-		return kes(sag, w)
+		return doldur(sag, w)
 	}
 	sol = kes(sol, w-sg-1)
 	return sol + strings.Repeat(" ", max(1, w-gorunur(sol)-sg)) + sag

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -77,14 +79,8 @@ func ayarYolu() string {
 	if y := os.Getenv("DISZORT_AYAR"); y != "" {
 		return y
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "diszort.json"
-	}
-	if gercek, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = gercek
-	}
-	return filepath.Join(filepath.Dir(exe), "diszort.json")
+	program, _ := programYolu() // bulunamazsa çalışılan klasör
+	return filepath.Join(filepath.Dir(program), "diszort.json")
 }
 
 func ayarOku(yol string) (*Ayar, error) {
@@ -109,11 +105,7 @@ func (a *Ayar) duzelt() {
 	if s.Kalite != 48 && s.Kalite != 96 && s.Kalite != 128 {
 		s.Kalite = 96
 	}
-	gecerli := false
-	for _, v := range yayinSesSecenekleri {
-		gecerli = gecerli || v == s.YayinSes
-	}
-	if !gecerli {
+	if !slices.Contains(yayinSesSecenekleri, s.YayinSes) {
 		s.YayinSes = 192
 	}
 	s.Esik = min(100, max(0, s.Esik))
@@ -187,7 +179,7 @@ func adresDuzelt(girdi string) (koken, grup string, ok bool) {
 	}
 	s, parca, _ := strings.Cut(s, "#")
 	grup, _, _ = strings.Cut(parca, "/")
-	u, err := urlCoz(s)
+	u, err := url.Parse(s)
 	if err != nil || u.Host == "" {
 		return "", "", false
 	}

@@ -20,23 +20,10 @@ func yeniAcilan(t *testing.T, s *sahteSunucu) *Uygulama {
 	listeAraligi = 20 * time.Millisecond
 	t.Cleanup(func() { listeAraligi = eski })
 	t.Setenv("PULSE_SERVER", "unix:/olmayan")
-	u := yeniUygulama(&Ayar{Sunucu: s.adres, yol: filepath.Join(t.TempDir(), "diszort.json")}, false, true, nil)
-	u.ekran.gen, u.ekran.yuk = 100, 24
+	u := yeniUygulama(&Ayar{Sunucu: s.adres, yol: filepath.Join(t.TempDir(), "diszort.json")}, false)
+	u.ekran.boyutla(160, 24)
 	t.Cleanup(u.gruptanCik)
 	return u
-}
-
-func ekrani(u *Uygulama) string { return renksiz(strings.Join(u.ekran.olustur(), "\n")) }
-
-func gorunsun(t *testing.T, u *Uygulama, ne string) {
-	t.Helper()
-	son := ""
-	defer func() {
-		if t.Failed() {
-			t.Logf("ekran:\n%s", son)
-		}
-	}()
-	donene(t, u, "ekranda "+ne, func() bool { son = ekrani(u); return strings.Contains(son, ne) })
 }
 
 func TestGrupBul(t *testing.T) {
@@ -69,11 +56,11 @@ func TestGrubaIlkGiris(t *testing.T) {
 		t.Fatalf("seçim ekranı:\n%s", ekran)
 	}
 	// Liste kendiliğinden tazelenir; yazılmakta olan cevap silinmez.
-	e.harf('4')
+	e.yaz("4")
 	s.grupListesi(strings.Replace(ikiGrup, "]", `,{"id":"g3","ad":"Yeni Açılan","cevrimici":0}]`, 1))
 	gorunsun(t, u, "3  Yeni Açılan")
-	if string(e.girdi) != "4" {
-		t.Fatalf("yazılan silindi: %q", string(e.girdi))
+	if s := e.girdi.metin(); s != "4" {
+		t.Fatalf("yazılan silindi: %q", s)
 	}
 	yaz(e, "4")
 	gorunsun(t, u, "Böyle bir grup yok: 4")
@@ -105,7 +92,7 @@ func TestGrubaIlkGiris(t *testing.T) {
 		t.Fatalf("ayar: %+v %v", a, err)
 	}
 	u.gruptanCik()
-	u = yeniUygulama(a, false, true, nil)
+	u = yeniUygulama(a, false)
 	t.Cleanup(u.gruptanCik)
 	u.basla()
 	if g := s.bekle(t, u, "giris"); s.grubu(2) != "g2" || g["anahtar"] != "b" || u.ekran.soru != nil {
@@ -145,10 +132,10 @@ func TestKapidaBekleyen(t *testing.T) {
 	s.yolla(t, 0, `{"type":"bekleniyor","anahtarGecersiz":false}`)
 	gorunsun(t, u, "izin bekleniyor")
 	// Vazgeçilir: sunucuya söylenir; yeniden istenebilir.
-	u.konsolSatiri("iptal")
+	u.satirGeldi("iptal")
 	s.bekle(t, u, "giris-iptal")
 	gorunsun(t, u, "Bağlı değil")
-	u.konsolSatiri("bağlan")
+	u.satirGeldi("bağlan")
 	gorunsun(t, u, "Adın [taha]")
 	yaz(u.ekran, "")
 	s.bekle(t, u, "giris")
@@ -165,8 +152,6 @@ func TestGrupGecisi(t *testing.T) {
 	u := yeniAcilan(t, s)
 	u.ayar.Grup = "g1"
 	u.ayar.grup("g1").Anahtar, u.ayar.grup("g2").Anahtar = "a", "b"
-	k := &sahteKonsol{}
-	u.ui.konsol = k
 	u.basla()
 	if g := s.bekle(t, u, "giris"); g["anahtar"] != "a" {
 		t.Fatalf("giriş %v", g)
@@ -179,47 +164,39 @@ func TestGrupGecisi(t *testing.T) {
 	os.WriteFile(yol, []byte("x"), 0o600)
 	u.dosyalariPaylas([]string{yol})
 	s.bekle(t, u, "dosya-paylas")
-	u.konsolSatiri("gruplar")
-	donene(t, u, "liste konsola yazıldı", func() bool {
-		return strings.Contains(renksiz(k.String()), "1. Arkadaşlar · buradasın · 2 çevrimiçi") && strings.Contains(renksiz(k.String()), "2. Oyun Gecesi · üyesin · çevrimiçi kimse yok")
+	u.satirGeldi("gruplar")
+	donene(t, u, "liste yazıldı", func() bool {
+		s := komutlarda(u)
+		return strings.Contains(s, "1. Arkadaşlar · buradasın · 2 çevrimiçi") && strings.Contains(s, "2. Oyun Gecesi · üyesin · çevrimiçi kimse yok")
 	})
-	u.konsolSatiri("grup 1")
+	u.satirGeldi("grup 1")
 	if !strings.Contains(u.ekran.bildirim, "Zaten Arkadaşlar") {
 		t.Fatalf("aynı grup: %s", u.ekran.bildirim)
 	}
-	u.ekran.girdiKoy("yarım kalan")
-	u.konsolSatiri("temizle") // onayı beklenirken geçilir
-	temizlik := u.ui.soru.cevap
+	u.ekran.girdi.koy("yarım kalan")
 	eski := u.ws
-	u.konsolSatiri("grup oyun")
-	if s := renksiz(k.String()); !strings.Contains(s, "paylaştığın 1 dosya, oraya dönene kadar indirilemez") {
+	u.satirGeldi("grup oyun")
+	if s := komutlarda(u); !strings.Contains(s, "paylaştığın 1 dosya, oraya dönene kadar indirilemez") {
 		t.Fatalf("paylaşım uyarısı yok:\n%s", s)
 	}
 	if g := s.bekle(t, u, "giris"); s.grubu(1) != "g2" || g["anahtar"] != "b" {
 		t.Fatalf("grup %q, giriş %v", s.grubu(1), g)
 	}
-	if !eski.kapandi.Load() || u.ui.soru != nil {
-		t.Fatal("eski grubun bağlantısı ya da sorusu duruyor")
+	if !eski.kapandi.Load() {
+		t.Fatal("eski grubun bağlantısı duruyor")
 	}
 	s.yolla(t, 1, hazirG2)
 	gorunsun(t, u, "Girdin: Oyun Gecesi")
-	temizlik("e")
-	islet(u)
 	if ekran := ekrani(u); strings.Contains(ekran, "birinci grubun") || strings.Contains(ekran, "yarım kalan") || len(u.dosyalar.paylasimlarim) != 0 {
 		t.Fatalf("önceki gruptan kalan var:\n%s", ekran)
 	}
-	u.ekran.girdiKoy("ikinciye")
-	u.konsolSatiri("grup 1")
+	u.ekran.girdi.koy("ikinciye")
+	u.satirGeldi("grup 1")
 	s.bekle(t, u, "giris")
 	s.yolla(t, 2, hazirIletisi)
 	donene(t, u, "geri dönüldü", func() bool { return u.bagli })
-	if s.grubu(2) != "g1" || string(u.ekran.girdi) != "yarım kalan" || len(u.dosyalar.paylasimlarim) != 1 {
-		t.Fatalf("grup %q, yazı %q, %d paylaşım", s.grubu(2), string(u.ekran.girdi), len(u.dosyalar.paylasimlarim))
-	}
-	for len(s.gelen) > 0 {
-		if m := <-s.gelen; m["type"] == "sohbet-temizle" {
-			t.Fatal("bir grupta sorulan temizlik ötekinde yapıldı")
-		}
+	if yazi := u.ekran.girdi.metin(); s.grubu(2) != "g1" || yazi != "yarım kalan" || len(u.dosyalar.paylasimlarim) != 1 {
+		t.Fatalf("grup %q, yazı %q, %d paylaşım", s.grubu(2), yazi, len(u.dosyalar.paylasimlarim))
 	}
 }
 
@@ -239,11 +216,11 @@ func TestSesliykenGrupGecisi(t *testing.T) {
 	s.yolla(t, 0, `{"type":"ses-girdi","kanal":"s1","kisiler":[]}`)
 	donene(t, u, "sesli kanal", func() bool { return u.sesKanal == "s1" })
 	for _, d := range []struct{ cevap, kanal string }{{"h", "s1"}, {"e", ""}} {
-		u.konsolSatiri("grup 2")
+		u.satirGeldi("grup 2")
 		if u.ui.soru == nil || !strings.Contains(u.ui.soru.metin, "Oyun Gecesi grubuna geçince sesli kanaldan çıkarsın") {
 			t.Fatalf("sorulmadı: %+v", u.ui.soru)
 		}
-		u.ui.UzakSatir(d.cevap)
+		u.satirGeldi(d.cevap)
 		islet(u)
 		if u.sesKanal != d.kanal {
 			t.Fatalf("%q dendi, sesli kanal %q", d.cevap, u.sesKanal)
@@ -267,15 +244,16 @@ func TestGruptanAtilan(t *testing.T) {
 	gidenleriTut(u)
 	u.ws = nil
 	u.ayar.grup("g1").Anahtar, u.ayar.grup("g2").Anahtar = "a", "b"
+	u.satirGeldi("temizle") // onayı beklenirken atılır: soru düşer
 	gelsin(t, u, `{"type":"atildi","message":"Gruptan atıldın; tekrar girmek için izin istemen gerek."}`)
 	a, err := ayarOku(u.ayar.yol)
 	if err != nil || a.grup("g1").Anahtar != "" || a.grup("g2").Anahtar != "b" {
 		t.Fatalf("%+v %+v %v", a.grup("g1"), a.grup("g2"), err)
 	}
-	if u.oturumVardi || u.ekran.soru != nil || !strings.Contains(u.ekran.bildirim, "Gruptan atıldın") {
+	if u.oturumVardi || u.ekran.soru != nil || u.ui.soru != nil || !strings.Contains(u.ekran.bildirim, "Gruptan atıldın") {
 		t.Fatalf("oturum %v, soru %v, bildirim %s", u.oturumVardi, u.ekran.soru, u.ekran.bildirim)
 	}
-	u.konsolSatiri("bağlan")
+	u.satirGeldi("bağlan")
 	if u.ekran.soru == nil || !strings.Contains(u.ekran.soru.metin, "Adın") {
 		t.Fatal("ad sorulmadı")
 	}
@@ -285,7 +263,7 @@ func TestGruptanAtilan(t *testing.T) {
 func TestBetikteGrupSecimi(t *testing.T) {
 	s := sahteSunucuAc(t)
 	s.grupListesi(ikiGrup)
-	u := yeniUygulama(&Ayar{Sunucu: s.adres, yol: filepath.Join(t.TempDir(), "diszort.json")}, true, false, nil)
+	u := yeniUygulama(&Ayar{Sunucu: s.adres, yol: filepath.Join(t.TempDir(), "diszort.json")}, true)
 	t.Cleanup(u.gruptanCik)
 	soru := func(metin string) {
 		t.Helper()
@@ -293,15 +271,15 @@ func TestBetikteGrupSecimi(t *testing.T) {
 	}
 	u.basla()
 	soru("Hangi grup?")
-	u.ui.UzakSatir("1")
+	u.satirGeldi("1")
 	soru("Adın")
-	u.ui.UzakSatir("/durum")
+	u.satirGeldi("/durum")
 	soru("Adın")
-	u.ui.UzakSatir("/gruplar")
+	u.satirGeldi("/gruplar")
 	soru("Hangi grup?")
-	u.ui.UzakSatir("1")
+	u.satirGeldi("1")
 	soru("Adın")
-	u.ui.UzakSatir("taha")
+	u.satirGeldi("taha")
 	if g := s.bekle(t, u, "giris"); s.grubu(0) != "g1" || g["ad"] != "taha" {
 		t.Fatalf("grup %q, giriş %v", s.grubu(0), g)
 	}
@@ -311,26 +289,24 @@ func TestBetikteGrupSecimi(t *testing.T) {
 func TestSuresiDolanlar(t *testing.T) {
 	u := denemeUygulamasi(t)
 	gidenleriTut(u)
-	k := &sahteKonsol{}
-	u.ui.konsol = k
 	bildirim := u.ekran.bildirim
 	gelsin(t, u, `{"type":"sohbet-temizlendi","kanal":"","once":%d,"ad":"","silinen":10}`, u.mesajlar[10].Zaman)
 	if len(u.mesajlar) != 50 || u.mesajlar[0].ID != 11 || !u.gecmisBitti {
 		t.Fatalf("%d mesaj kaldı, bitti %v", len(u.mesajlar), u.gecmisBitti)
 	}
-	if u.okunmamis["k2"] != 3 || k.String() != "" || u.ekran.bildirim != bildirim {
-		t.Fatalf("okunmamış %d, yazılan %q", u.okunmamis["k2"], k.String())
+	if yazilan := komutlarda(u); u.okunmamis["k2"] != 3 || yazilan != "" || u.ekran.bildirim != bildirim {
+		t.Fatalf("okunmamış %d, yazılan %q", u.okunmamis["k2"], yazilan)
 	}
 	gelsin(t, u, `{"type":"sohbet-temizlendi","kanal":"k1","once":0,"ad":"ali","silinen":50}`)
-	if len(u.mesajlar) != 0 || !strings.Contains(k.String(), "ali sohbeti temizledi (#genel): 50 mesaj silindi.") {
-		t.Fatalf("%d mesaj kaldı, yazılan %q", len(u.mesajlar), k.String())
+	if yazilan := komutlarda(u); len(u.mesajlar) != 0 || !strings.Contains(yazilan, "ali sohbeti temizledi (#genel): 50 mesaj silindi.") {
+		t.Fatalf("%d mesaj kaldı, yazılan %q", len(u.mesajlar), yazilan)
 	}
 }
 
 func TestTabGrup(t *testing.T) {
 	u := denemeUygulamasi(t)
 	u.gruplar = []Grup{{ID: "a", Ad: "Arkadaşlar"}, {ID: "c", Ad: "Oyun Gecesi"}}
-	if y, _ := u.tamamlaIc("/grup oyun g"); y != "/grup Oyun Gecesi" {
+	if y, _ := u.tamamla("/grup oyun g"); y != "/grup Oyun Gecesi " {
 		t.Fatalf("%q", y)
 	}
 }

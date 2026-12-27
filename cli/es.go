@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/rand"
 	"os"
@@ -61,8 +63,6 @@ type Es struct {
 
 	mikKaynak, payKaynak *ses.Kaynak
 	remb                 atomic.Uint64 // görüntü için alıcının tahmini (bit/sn)
-	mikKayip             atomic.Uint32 // alıcının bildirdiği kayıp (‰)
-	payKayip             atomic.Uint32
 }
 
 // adBuyukMu: JavaScript'in dize karşılaştırması (UTF-16 kod birimleri): web'le aynı teklif sırası.
@@ -80,25 +80,41 @@ func (u *Uygulama) esYap(ad string) *Es {
 	return &Es{u: u, ad: ad, teklifci: adBuyukMu(u.ben, ad), olusturma: time.Now(), izliyor: true}
 }
 
-// ---------------------------------------------------------------- giden ses izi
+// ---------------------------------------------------------------- giden izler
+
+// gidenSayac: bir izin gönderdiği paketler ve alıcının bildirdiği kayıp.
+type gidenSayac struct {
+	gonderilen, kayip atomic.Int64
+	oran              atomic.Uint32 // son raporda (‰)
+}
+
+func (g *gidenSayac) rapor(r rtcp.ReceptionReport) {
+	g.kayip.Store(int64(int32(r.TotalLost<<8) >> 8)) // 24 bit, işaretli: yinelenen paket eksiye düşürür
+	g.oran.Store(uint32(r.FractionLost) * 1000 / 256)
+}
+
+func (g *gidenSayac) paketler() paketler {
+	k := g.kayip.Load()
+	return paketler{alinan: g.gonderilen.Load() - k, kayip: k}
+}
 
 // sesIzi: Opus (ya da karşı taraf istiyorsa RED) gönderen iz. Kodlanmış çerçeveler ses motorundan
 // gelir; her eşin bağlantısı kendi izini (SSRC, sıra, zaman damgası) taşır.
 type sesIzi struct {
-	tur       string
-	mu        sync.Mutex
-	yaz       webrtc.TrackLocalWriter
-	ssrc      uint32
-	opusPT    uint8
-	redPT     uint8
-	redIstek  bool
-	seq       uint16
-	ts        uint32
-	sonZaman  time.Time
-	sonSure   int
-	onceki    []byte
-	oncekiTs  uint32
-	oncekiVar bool
+	gidenSayac
+	tur      string
+	mu       sync.Mutex
+	hedef    webrtc.TrackLocalWriter
+	ssrc     uint32
+	opusPT   uint8
+	redPT    uint8
+	redIstek bool
+	seq      uint16
+	ts       uint32
+	sonZaman time.Time
+	sonSure  int
+	onceki   []byte // bir önceki çerçeve (RED'in yedeği); nil: yok
+	oncekiTs uint32
 }
 
 func yeniSesIzi(tur string) *sesIzi {
@@ -106,36 +122,34 @@ func yeniSesIzi(tur string) *sesIzi {
 }
 
 func (s *sesIzi) Bind(c webrtc.TrackLocalContext) (webrtc.RTPCodecParameters, error) {
-	var opus *webrtc.RTPCodecParameters
-	var red uint8
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hedef, s.ssrc = c.WriteStream(), uint32(c.SSRC())
+	s.opusPT, s.redPT = yukTurleri(c.CodecParameters())
 	for _, k := range c.CodecParameters() {
-		switch strings.ToLower(k.MimeType) {
-		case "audio/opus":
-			if opus == nil {
-				kk := k
-				opus = &kk
-			}
-		case "audio/red":
-			if red == 0 {
-				red = uint8(k.PayloadType)
-			}
+		if uint8(k.PayloadType) == s.opusPT {
+			return k, nil
 		}
 	}
-	if opus == nil {
-		return webrtc.RTPCodecParameters{}, webrtc.ErrUnsupportedCodec
+	return webrtc.RTPCodecParameters{}, webrtc.ErrUnsupportedCodec
+}
+
+// yukTurleri: anlaşılan Opus ve RED'in yük türleri (0: yok).
+func yukTurleri(kodekler []webrtc.RTPCodecParameters) (opus, red uint8) {
+	for _, k := range kodekler {
+		switch strings.ToLower(k.MimeType) {
+		case "audio/opus":
+			opus = cmp.Or(opus, uint8(k.PayloadType))
+		case "audio/red":
+			red = cmp.Or(red, uint8(k.PayloadType))
+		}
 	}
-	s.mu.Lock()
-	s.yaz = c.WriteStream()
-	s.ssrc = uint32(c.SSRC())
-	s.opusPT = uint8(opus.PayloadType)
-	s.redPT = red
-	s.mu.Unlock()
-	return *opus, nil
+	return opus, red
 }
 
 func (s *sesIzi) Unbind(webrtc.TrackLocalContext) error {
 	s.mu.Lock()
-	s.yaz = nil
+	s.hedef = nil
 	s.mu.Unlock()
 	return nil
 }
@@ -150,6 +164,7 @@ func (s *sesIzi) Kind() webrtc.RTPCodecType { return webrtc.RTPCodecTypeAudio }
 // Kare başına sabit süre eklense geride kalır; izleyen gecikmeyi büyütür, sesle görüntü ayrılır.
 type goruntuIzi struct {
 	*webrtc.TrackLocalStaticRTP
+	gidenSayac
 	mu  sync.Mutex
 	bol codecs.VP8Payloader
 	seq uint16
@@ -167,34 +182,17 @@ func (g *goruntuIzi) gonder(kare []byte, an time.Duration) {
 	parcalar := g.bol.Payload(1200-12, kare)
 	for i, p := range parcalar {
 		g.seq++
-		g.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: i == len(parcalar)-1, SequenceNumber: g.seq, Timestamp: g.bas + uint32(an*90/time.Millisecond)}, Payload: p})
+		if g.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, Marker: i == len(parcalar)-1, SequenceNumber: g.seq, Timestamp: g.bas + uint32(an*90/time.Millisecond)}, Payload: p}) == nil {
+			g.gonderilen.Add(1)
+		}
 	}
 }
 
 // kodekleriGuncelle: yeniden anlaşmada karşı taraf RED'i bırakmış/eklemiş olabilir.
 func (s *sesIzi) kodekleriGuncelle(snd *webrtc.RTPSender) {
-	if snd == nil {
-		return
-	}
-	var red uint8
-	var opus uint8
-	for _, k := range snd.GetParameters().Codecs {
-		switch strings.ToLower(k.MimeType) {
-		case "audio/red":
-			if red == 0 {
-				red = uint8(k.PayloadType)
-			}
-		case "audio/opus":
-			if opus == 0 {
-				opus = uint8(k.PayloadType)
-			}
-		}
-	}
+	opus, red := yukTurleri(snd.GetParameters().Codecs)
 	s.mu.Lock()
-	s.redPT = red
-	if opus != 0 {
-		s.opusPT = opus
-	}
+	s.opusPT, s.redPT = cmp.Or(opus, s.opusPT), red
 	s.mu.Unlock()
 }
 
@@ -216,7 +214,7 @@ func (s *sesIzi) redAyarla(v bool) {
 func (s *sesIzi) gonder(cerceve []byte, sure int, basla bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.yaz == nil {
+	if s.hedef == nil {
 		return
 	}
 	simdi := time.Now()
@@ -224,7 +222,7 @@ func (s *sesIzi) gonder(cerceve []byte, sure int, basla bool) {
 		if basla || simdi.Sub(s.sonZaman) > 200*time.Millisecond {
 			adim := uint32(simdi.Sub(s.sonZaman).Seconds()*48000) / 960 * 960
 			s.ts += max(adim, uint32(s.sonSure))
-			s.oncekiVar = false
+			s.onceki = nil
 			basla = true
 		} else {
 			s.ts += uint32(s.sonSure)
@@ -235,17 +233,14 @@ func (s *sesIzi) gonder(cerceve []byte, sure int, basla bool) {
 	pt := s.opusPT
 	yuk := cerceve
 	if s.redIstek && s.redPT != 0 {
-		var onceki []byte
-		var geri uint32
-		if s.oncekiVar {
-			onceki, geri = s.onceki, s.ts-s.oncekiTs
-		}
-		yuk = ses.RedKur(s.opusPT, cerceve, onceki, geri)
+		yuk = ses.RedKur(s.opusPT, cerceve, s.onceki, s.ts-s.oncekiTs)
 		pt = s.redPT
 	}
-	s.onceki, s.oncekiTs, s.oncekiVar = cerceve, s.ts, true
+	s.onceki, s.oncekiTs = cerceve, s.ts
 	s.seq++
-	s.yaz.WriteRTP(&rtp.Header{Version: 2, Marker: basla, PayloadType: pt, SequenceNumber: s.seq, Timestamp: s.ts, SSRC: s.ssrc}, yuk)
+	if _, err := s.hedef.WriteRTP(&rtp.Header{Version: 2, Marker: basla, PayloadType: pt, SequenceNumber: s.seq, Timestamp: s.ts, SSRC: s.ssrc}, yuk); err == nil {
+		s.gonderilen.Add(1)
+	}
 }
 
 // ---------------------------------------------------------------- WebRTC kurulumu
@@ -357,21 +352,22 @@ func (u *Uygulama) pcKur(es *Es, oturum string) {
 		})
 	})
 	if es.teklifci {
-		ekle := func(iz webrtc.TrackLocal) *webrtc.RTPTransceiver {
+		var kanallar []*webrtc.RTPTransceiver
+		for _, iz := range es.izler() {
 			tr, err := pc.AddTransceiverFromTrack(iz, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendrecv})
 			if err != nil {
 				u.gunluk("kanal açılamadı: " + err.Error())
+				return
 			}
-			return tr
+			kanallar = append(kanallar, tr)
 		}
-		es.trMik = ekle(es.mikIz)
-		es.trPay = ekle(es.payIz)
-		es.trGoruntu = ekle(es.goruntuIz)
-		es.izlerEklendi = true
-		u.rtcpOkuyuculari(es)
-		u.izleriKaydet()
+		u.kanallarHazir(es, kanallar)
 		u.teklifVer(es, false)
 	}
+}
+
+func (es *Es) izler() []webrtc.TrackLocal {
+	return []webrtc.TrackLocal{es.mikIz, es.payIz, es.goruntuIz}
 }
 
 // izleriEkle (yanıtlayan): teklifin kanallarına izlerimizi bağla (sırasıyla mikrofon, paylaşım sesi,
@@ -380,85 +376,62 @@ func (u *Uygulama) izleriEkle(es *Es) error {
 	if es.izlerEklendi {
 		return nil
 	}
-	var sesler []*webrtc.RTPTransceiver
-	var goruntu *webrtc.RTPTransceiver
+	var sesler, goruntuler []*webrtc.RTPTransceiver
 	for _, t := range es.pc.GetTransceivers() {
 		if t.Kind() == webrtc.RTPCodecTypeAudio {
 			sesler = append(sesler, t)
-		} else if t.Kind() == webrtc.RTPCodecTypeVideo && goruntu == nil {
-			goruntu = t
+		} else {
+			goruntuler = append(goruntuler, t)
 		}
 	}
-	if len(sesler) < 2 || goruntu == nil {
-		return errTeklifEksik
+	if len(sesler) < 2 || len(goruntuler) == 0 {
+		return errors.New("teklifte mikrofon, yayın sesi ve görüntü kanalları yok")
 	}
-	if _, err := es.pc.AddTrack(es.mikIz); err != nil {
-		return err
+	for _, iz := range es.izler() {
+		if _, err := es.pc.AddTrack(iz); err != nil {
+			return err
+		}
 	}
-	if _, err := es.pc.AddTrack(es.payIz); err != nil {
-		return err
-	}
-	if _, err := es.pc.AddTrack(es.goruntuIz); err != nil {
-		return err
-	}
-	es.trMik, es.trPay, es.trGoruntu = sesler[0], sesler[1], goruntu
-	es.izlerEklendi = true
-	u.rtcpOkuyuculari(es)
-	u.izleriKaydet()
+	u.kanallarHazir(es, []*webrtc.RTPTransceiver{sesler[0], sesler[1], goruntuler[0]})
 	return nil
 }
 
-type hata string
+func (u *Uygulama) kanallarHazir(es *Es, tr []*webrtc.RTPTransceiver) {
+	es.trMik, es.trPay, es.trGoruntu = tr[0], tr[1], tr[2]
+	es.izlerEklendi = true
+	go u.rtcpOku(es, tr[0].Sender(), &es.mikIz.gidenSayac)
+	go u.rtcpOku(es, tr[1].Sender(), &es.payIz.gidenSayac)
+	go u.rtcpOku(es, tr[2].Sender(), &es.goruntuIz.gidenSayac)
+	u.izleriKaydet()
+}
 
-func (h hata) Error() string { return string(h) }
-
-const errTeklifEksik = hata("teklifte mikrofon, yayın sesi ve görüntü kanalları yok")
-
-// rtcpOkuyuculari: gönderenlerin RTCP'si (okunmazsa yeniden gönderim ve raporlar işlemez): görüntüde
-// anahtar kare istekleri ve alıcının bant tahmini (REMB), seste alıcının bildirdiği kayıp.
-func (u *Uygulama) rtcpOkuyuculari(es *Es) {
-	oku := func(s *webrtc.RTPSender, tur string) {
-		if s == nil {
+// rtcpOku: karşı tarafın bildirdikleri (okunmazsa yeniden gönderim de işlemez): paket kaybı; görüntüde
+// anahtar kare isteği ve bant tahmini (REMB). Kendi goroutine'inde çağrılır.
+func (u *Uygulama) rtcpOku(es *Es, s *webrtc.RTPSender, sayac *gidenSayac) {
+	ssrc := uint32(s.GetParameters().Encodings[0].SSRC)
+	for {
+		paketler, _, err := s.ReadRTCP()
+		if err != nil {
 			return
 		}
-		go func() {
-			for {
-				paketler, _, err := s.ReadRTCP()
-				if err != nil {
-					return
-				}
-				for _, p := range paketler {
-					switch p := p.(type) {
-					case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
-						if tur == "goruntu" {
-							u.anahtarKareIste()
-						}
-					case *rtcp.ReceiverEstimatedMaximumBitrate:
-						if tur == "goruntu" {
-							es.remb.Store(uint64(p.Bitrate))
-						}
-					case *rtcp.ReceiverReport:
-						for _, r := range p.Reports {
-							kayip := uint32(r.FractionLost) * 1000 / 256
-							if tur == "mik" {
-								es.mikKayip.Store(kayip)
-							} else if tur == "pay" {
-								es.payKayip.Store(kayip)
-							}
-						}
-					}
+		for _, p := range paketler {
+			var raporlar []rtcp.ReceptionReport
+			switch p := p.(type) {
+			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+				u.calistir(u.anahtarKareIste)
+			case *rtcp.ReceiverEstimatedMaximumBitrate:
+				es.remb.Store(uint64(p.Bitrate))
+			case *rtcp.ReceiverReport:
+				raporlar = p.Reports
+			case *rtcp.SenderReport:
+				raporlar = p.Reports
+			}
+			for _, r := range raporlar {
+				if r.SSRC == ssrc { // aynı pakette öbür kanalların raporları da olur
+					sayac.rapor(r)
 				}
 			}
-		}()
-	}
-	if es.trMik != nil {
-		oku(es.trMik.Sender(), "mik")
-	}
-	if es.trPay != nil {
-		oku(es.trPay.Sender(), "pay")
-	}
-	if es.trGoruntu != nil {
-		oku(es.trGoruntu.Sender(), "goruntu")
+		}
 	}
 }
 
@@ -476,51 +449,23 @@ func (u *Uygulama) izGeldi(es *Es, tr *webrtc.TrackRemote, r *webrtc.RTPReceiver
 		go izBosalt(tr)
 		return
 	}
-	yayin := false
-	if es.trPay != nil && es.trPay.Receiver() == r {
-		yayin = true
-	} else if es.trMik == nil || es.trMik.Receiver() != r {
-		// Kanalların sırasından bul.
-		var sesler []*webrtc.RTPTransceiver
-		for _, t := range es.pc.GetTransceivers() {
-			if t.Kind() == webrtc.RTPCodecTypeAudio {
-				sesler = append(sesler, t)
-			}
-		}
-		yayin = len(sesler) > 1 && sesler[1].Receiver() == r
-	}
 	uzak, err := ses.YeniUzakSes()
 	if err != nil {
 		go izBosalt(tr)
 		return
 	}
 	k := &ses.Kaynak{Ses: uzak}
-	if yayin {
-		if es.payKaynak != nil {
-			u.motor.KaynakCikar(es.payKaynak)
-		}
-		es.payKaynak = k
-	} else {
-		if es.mikKaynak != nil {
-			u.motor.KaynakCikar(es.mikKaynak)
-		}
-		es.mikKaynak = k
+	yer := &es.mikKaynak
+	if es.trPay != nil && es.trPay.Receiver() == r {
+		yer = &es.payKaynak
 	}
+	if *yer != nil {
+		u.motor.KaynakCikar(*yer)
+	}
+	*yer = k
 	u.esSesUygula(es)
 	u.motor.KaynakEkle(k)
-	var opusPT, redPT uint8
-	for _, c := range r.GetParameters().Codecs {
-		switch strings.ToLower(c.MimeType) {
-		case "audio/opus":
-			if opusPT == 0 {
-				opusPT = uint8(c.PayloadType)
-			}
-		case "audio/red":
-			if redPT == 0 {
-				redPT = uint8(c.PayloadType)
-			}
-		}
-	}
+	opusPT, redPT := yukTurleri(r.GetParameters().Codecs)
 	go func() {
 		for {
 			p, _, err := tr.ReadRTP()
@@ -532,50 +477,39 @@ func (u *Uygulama) izGeldi(es *Es, tr *webrtc.TrackRemote, r *webrtc.RTPReceiver
 		u.calistir(func() {
 			u.motor.KaynakCikar(k)
 			uzak.Kapat()
-			if es.mikKaynak == k {
-				es.mikKaynak = nil
-			}
-			if es.payKaynak == k {
-				es.payKaynak = nil
+			if *yer == k {
+				*yer = nil
 			}
 		})
 	}()
 }
 
-// esSesUygula: kişinin ses seviyesi ve susturması (yalnızca bende), sağırlık.
+// esSesUygula: kişinin ses seviyesi ve susturması (yalnızca bende).
 func (u *Uygulama) esSesUygula(es *Es) {
 	k := u.ayar.kisi(es.ad)
-	if es.mikKaynak != nil {
-		g := float64(k.Seviye) / 100
-		if k.Sustur {
-			g = 0
+	uygula := func(kaynak *ses.Kaynak, seviye int, sustur bool) {
+		if sustur {
+			seviye = 0
 		}
-		es.mikKaynak.Kazanc(g)
-	}
-	if es.payKaynak != nil {
-		g := float64(k.YayinSeviye) / 100
-		if k.YayinSustur {
-			g = 0
+		if kaynak != nil {
+			kaynak.Kazanc(float64(seviye) / 100)
 		}
-		es.payKaynak.Kazanc(g)
 	}
+	uygula(es.mikKaynak, k.Seviye, k.Sustur)
+	uygula(es.payKaynak, k.YayinSeviye, k.YayinSustur)
 }
 
 func (u *Uygulama) pcKapat(es *Es) {
 	if es.pc != nil {
-		pc := es.pc
+		go es.pc.Close()
 		es.pc = nil
-		go pc.Close()
 	}
-	if es.mikKaynak != nil {
-		u.motor.KaynakCikar(es.mikKaynak)
-		es.mikKaynak.Ses.Kapat()
-		es.mikKaynak = nil
-	}
-	if es.payKaynak != nil {
-		u.motor.KaynakCikar(es.payKaynak)
-		es.payKaynak.Ses.Kapat()
-		es.payKaynak = nil
+	for _, yer := range []**ses.Kaynak{&es.mikKaynak, &es.payKaynak} {
+		if *yer != nil {
+			u.motor.KaynakCikar(*yer)
+			(*yer).Ses.Kapat()
+			*yer = nil
+		}
 	}
 	es.trMik, es.trPay, es.trGoruntu = nil, nil, nil
 	es.mikIz, es.payIz, es.goruntuIz = nil, nil, nil
@@ -850,46 +784,43 @@ func (u *Uygulama) esDurumDegisti(es *Es) {
 
 // redleriAyarla: bu eşe RED gönderilsin mi (ayar, karşının desteği, RED'i bırakmış mı).
 func (u *Uygulama) redleriAyarla(es *Es) {
-	if es.mikIz != nil && es.trMik != nil {
+	if es.izlerEklendi {
 		es.mikIz.kodekleriGuncelle(es.trMik.Sender())
 		es.mikIz.redAyarla(u.ayar.Ses.MikRed && !es.redKapali)
-	}
-	if es.payIz != nil && es.trPay != nil {
 		es.payIz.kodekleriGuncelle(es.trPay.Sender())
 		es.payIz.redAyarla(u.ayar.Ses.YayinRed && u.ayar.Ses.YayinSes <= redSiganHiz && !es.redKapali)
 	}
 }
 
-// esIstatistik: bağlantı türü (P2P/TURN), gidiş-dönüş süresi ve gelen paketler (kendi goroutine'inde; es'e
+// esIstatistik: bağlantı türü (P2P/TURN), gidiş-dönüş süresi ve sayılan paketler (kendi goroutine'inde; es'e
 // yalnızca olay döngüsünde dokunulur).
 func (u *Uygulama) esIstatistik(es *Es, pc *webrtc.PeerConnection) {
 	rapor := pc.GetStats()
 	tip, rtt := "", 0.0
-	akislar := map[string]paketler{}
+	gelen := map[string]paketler{}
 	for _, s := range rapor {
-		if a, ok := s.(webrtc.InboundRTPStreamStats); ok {
-			akislar[a.ID] = paketler{Alinan: int64(a.PacketsReceived), Kayip: int64(a.PacketsLost)}
-		}
-		cift, ok := s.(webrtc.ICECandidatePairStats)
-		if !ok || !cift.Nominated || cift.State != webrtc.StatsICECandidatePairStateSucceeded {
-			continue
-		}
-		rtt = cift.CurrentRoundTripTime
-		tip = "P2P"
-		for _, id := range []string{cift.LocalCandidateID, cift.RemoteCandidateID} {
-			if a, ok := rapor[id].(webrtc.ICECandidateStats); ok && a.CandidateType == webrtc.ICECandidateTypeRelay {
-				tip = "TURN"
+		switch s := s.(type) {
+		case webrtc.InboundRTPStreamStats:
+			gelen[s.ID] = paketler{alinan: int64(s.PacketsReceived), kayip: int64(s.PacketsLost)}
+		case webrtc.ICECandidatePairStats:
+			if !s.Nominated || s.State != webrtc.StatsICECandidatePairStateSucceeded {
+				continue
+			}
+			tip, rtt = "P2P", s.CurrentRoundTripTime
+			for _, id := range []string{s.LocalCandidateID, s.RemoteCandidateID} {
+				if a, ok := rapor[id].(webrtc.ICECandidateStats); ok && a.CandidateType == webrtc.ICECandidateTypeRelay {
+					tip = "TURN"
+				}
 			}
 		}
 	}
 	u.calistir(func() {
-		if es.pc == pc {
-			if tip != "" {
-				es.sonTip = tip
-			}
-			es.rtt = rtt
-			es.toplam.ekle(akislar, rtt*1000)
+		if es.pc != pc {
+			return
 		}
+		es.sonTip, es.rtt = cmp.Or(tip, es.sonTip), rtt
+		giden := map[string]paketler{"mik": es.mikIz.paketler(), "pay": es.payIz.paketler(), "goruntu": es.goruntuIz.paketler()}
+		es.toplam.ekle(gelen, giden, rtt*1000)
 	})
 }
 

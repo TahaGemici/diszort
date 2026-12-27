@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,21 +11,6 @@ import (
 
 	"github.com/pion/webrtc/v4"
 )
-
-// sureli: f en çok sure kadar sürer (sonsuz döngü denemeyi kilitlemesin).
-func sureli(t *testing.T, sure time.Duration, ne string, f func()) {
-	t.Helper()
-	bitti := make(chan struct{})
-	go func() {
-		defer close(bitti)
-		f()
-	}()
-	select {
-	case <-bitti:
-	case <-time.After(sure):
-		t.Fatalf("%s: %v içinde bitmedi", ne, sure)
-	}
-}
 
 // İndirilen dosyanın adı: var olanın (ya da süren bir indirmenin) üstüne yazılmaz; dosya sistemine
 // sığmayan ad kısalır, uzantısı kalır; klasöre bakılamıyorsa hata döner.
@@ -83,8 +69,7 @@ func TestIndirilenUstuneYazmaz(t *testing.T) {
 	}
 	f.WriteString("inen")
 	os.WriteFile(hedef, []byte("kullanıcının"), 0o600)
-	akt := &gelenAktarim{id: "x", bilgi: &dosyaKaydi{DosyaBilgi: DosyaBilgi{Ad: "film.mkv", Boyut: 4}}, hedef: hedef, f: f, alinan: 4}
-	u.dosyalar.indirmeler["x"] = akt
+	akt := &gelenAktarim{dosyaKaydi: &dosyaKaydi{DosyaBilgi: DosyaBilgi{ID: "x", Ad: "film.mkv", Boyut: 4}}, hedef: hedef, f: f}
 	u.indirmeyiTamamla(akt)
 	if b, _ := os.ReadFile(hedef); string(b) != "kullanıcının" {
 		t.Fatalf("var olan dosyanın üstüne yazıldı: %q", b)
@@ -104,9 +89,9 @@ func TestCokDosyaSunan(t *testing.T) {
 	gidenler := gidenleriTut(u)
 	for i := 0; i < 2500; i++ {
 		id := fmt.Sprintf("%048x", i)
-		u.dosyalar.paylasimlarim[id] = &yerelDosya{PaylasilanDosya{ID: id, Ad: fmt.Sprintf("%d.txt", i%7), Zaman: int64(i)}}
+		u.dosyalar.paylasimlarim[id] = &PaylasilanDosya{ID: id, Ad: fmt.Sprintf("%d.txt", i%7), Zaman: int64(i)}
 	}
-	u.dosyalar.oturumHazir(u, nil)
+	u.paylasimlariBildir()
 	g := turleri(gidenler(), "dosya-sun")
 	if len(g) != 1 {
 		t.Fatalf("bildirimler: %v", g)
@@ -147,20 +132,212 @@ func TestKuyrukDoluykenIndirme(t *testing.T) {
 	for len(u.is) < cap(u.is) {
 		u.is <- func() {}
 	}
-	akt := &gelenAktarim{id: "x", bilgi: &dosyaKaydi{}, kisi: "bora", hedef: filepath.Join(t.TempDir(), "x")}
-	u.dosyalar.indirmeler["x"] = akt
-	defer u.dosyalar.hepsiniKapat(u)
+	akt := gelenIndirme(t, u, "bora")
+	defer u.dosyalariKapat()
 	sureli(t, 5*time.Second, "indirme başlatma", func() { u.indirmeKanaliAc(akt) })
 	donene(t, u, "teklif gönderildi", func() bool {
 		for _, m := range turleri(gidenler(), "dosya-sinyal") {
 			if v := m["veri"].(map[string]any); v["tur"] == "teklif" {
-				sdp := v["sdp"].(map[string]string)["sdp"]
-				return strings.Contains(sdp, "webrtc-datachannel") // veri kanalı teklifin içinde
+				return strings.Contains(v["sdp"].(*webrtc.SessionDescription).SDP, "webrtc-datachannel") // veri kanalı teklifin içinde
 			}
 		}
 		return false
 	})
 	if akt.bag == nil || akt.bag.pc.SignalingState() != webrtc.SignalingStateHaveLocalOffer {
 		t.Fatal("bağlantı kurulmuyor")
+	}
+}
+
+// dosya-sun yanıtı yoldayken paylaşılan dosya yanıtta yoktur; sunulmaya devam eder. Sunucunun geri
+// çevirdiği bırakılır; kopukluk yüzünden hiç ulaşmamış paylaşım yeniden gönderilir.
+func TestSunulanDosyalar(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenler := gidenleriTut(u)
+	klasor := t.TempDir()
+	paylas := func(ad string) string {
+		yol := filepath.Join(klasor, ad)
+		os.WriteFile(yol, []byte("içerik"), 0o600)
+		u.dosyalariPaylas([]string{yol})
+		return turleri(gidenler(), "dosya-paylas")[0]["id"].(string)
+	}
+	eski := paylas("eski.txt")
+	gelsin(t, u, `{"type":"yazi","kanal":"k1","mesaj":{"id":900,"ad":"taha","zaman":1,"dosya":{"id":%q,"ad":"eski.txt","boyut":7}}}`, eski)
+	yolda := paylas("yolda.txt")
+	gelsin(t, u, `{"type":"dosya-sun","idler":[%q],"red":[]}`, eski)
+	if u.dosyalar.paylasimlarim[yolda] == nil || u.dosyalar.paylasimlarim[eski] == nil {
+		t.Fatal("yanıt yoldayken paylaşılan dosya bırakıldı")
+	}
+	// Bağlantı koptu: "yolda.txt" sunucuya hiç ulaşmamış.
+	gelsin(t, u, `{"type":"dosya-sun","idler":[],"red":[%q,%q]}`, eski, yolda)
+	if u.dosyalar.paylasimlarim[eski] != nil || u.dosyalar.paylasimlarim[yolda] == nil {
+		t.Fatalf("eski %v, yolda %v", u.dosyalar.paylasimlarim[eski], u.dosyalar.paylasimlarim[yolda])
+	}
+	if g := turleri(gidenler(), "dosya-paylas"); len(g) != 1 || g[0]["id"] != yolda {
+		t.Fatalf("yeniden gönderilen: %v", g)
+	}
+	// Sunucu paylaşımı reddetti.
+	gelsin(t, u, `{"type":"hata","message":"Bilinmeyen kanal.","kod":"dosya-red","id":%q}`, yolda)
+	if u.dosyalar.paylasimlarim[yolda] != nil {
+		t.Fatal("reddedilen paylaşım sunuluyor sanılıyor")
+	}
+}
+
+// gelenIndirme: kisi'den süren bir indirme (bağlantısı daha kurulmamış).
+func gelenIndirme(t *testing.T, u *Uygulama, kisi string) *gelenAktarim {
+	t.Helper()
+	hedef := filepath.Join(t.TempDir(), "film.mkv")
+	f, err := os.Create(hedef + ".part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	akt := &gelenAktarim{dosyaKaydi: &dosyaKaydi{DosyaBilgi: DosyaBilgi{ID: "x", Ad: "film.mkv", Boyut: 1 << 30}, sahip: kisi}, hedef: hedef, f: f}
+	u.dosyalar.indirmeler["x"] = akt
+	return akt
+}
+
+// Uzun bir indirme, arada ilerledikçe kaç kez kopsa da bırakılmaz; hiç ilerlemezse 6 denemede bırakılır.
+func TestKopaKopaIndirme(t *testing.T) {
+	u := denemeUygulamasi(t)
+	akt := gelenIndirme(t, u, "bora")
+	for i := 0; i < 20; i++ {
+		akt.alinan.Add(1 << 20)
+		u.aktarimKoptu(akt, "koptu")
+	}
+	if akt.bitti {
+		t.Fatal("ilerleyen indirme bırakıldı")
+	}
+	for i := 0; i < 7; i++ {
+		u.aktarimKoptu(akt, "koptu")
+	}
+	if !akt.bitti {
+		t.Fatal("ilerlemeyen indirme bırakılmadı")
+	}
+}
+
+// uzakEs: dosya bağlantısının öbür ucu (başka birinin programı). tasi: uygulamanın yolladığı sinyalleri
+// ona iletir (teklifse yanıtlar).
+func uzakEs(t *testing.T, u *Uygulama, gidenler func() []map[string]any) (uzak *webrtc.PeerConnection, tasi func()) {
+	uzak, err := u.dosyaAPI().NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		uzak.Close()
+		u.dosyalariKapat()
+	})
+	return uzak, func() {
+		for _, m := range turleri(gidenler(), "dosya-sinyal") {
+			veri := m["veri"].(map[string]any)
+			switch veri["tur"] {
+			case "teklif", "yanit":
+				if err := uzak.SetRemoteDescription(*veri["sdp"].(*webrtc.SessionDescription)); err != nil {
+					t.Fatal(err)
+				}
+				if veri["tur"] == "teklif" {
+					yanit, err := uzak.CreateAnswer(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ham, _ := json.Marshal(map[string]any{"tur": "yanit", "bag": veri["bag"], "sdp": yerelTanim(t, uzak, yanit)})
+					u.dosyaSinyaliGeldi(m["to"].(string), ham)
+				}
+			case "aday":
+				uzak.AddICECandidate(veri["aday"].(webrtc.ICECandidateInit))
+			}
+		}
+	}
+}
+
+// yerelTanim: SDP, bütün adresler toplandıktan sonra.
+func yerelTanim(t *testing.T, pc *webrtc.PeerConnection, s webrtc.SessionDescription) *webrtc.SessionDescription {
+	t.Helper()
+	toplandi := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(s); err != nil {
+		t.Fatal(err)
+	}
+	<-toplandi
+	return pc.LocalDescription()
+}
+
+// Dosya isteyen, kanal açılır açılmaz ne istediğini yazar: olay döngüsü o sırada meşgulse istek
+// kaybolmaz (kaybolunca isteyen, ör. resim önizlemesi bekleyen tarayıcı, sonsuza dek bekliyordu).
+func TestDosyaIstegiKaybolmaz(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenler := gidenleriTut(u)
+	yol := filepath.Join(t.TempDir(), "a.txt")
+	os.WriteFile(yol, []byte("içerik"), 0o600)
+	u.dosyalariPaylas([]string{yol})
+	id := turleri(gidenler(), "dosya-paylas")[0]["id"].(string)
+	uzak, tasi := uzakEs(t, u, gidenler)
+	iste := func() chan string {
+		dc, err := uzak.CreateDataChannel("dosya", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gelen := make(chan string, 10)
+		dc.OnMessage(func(m webrtc.DataChannelMessage) { gelen <- string(m.Data) })
+		dc.OnOpen(func() { dc.SendText(fmt.Sprintf(`{"istek":%q,"baslangic":0}`, id)) })
+		return gelen
+	}
+	ilk := iste()
+	teklif, err := uzak.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.dosyaTeklifiGeldi("bora", "abcdefgh", *yerelTanim(t, uzak, teklif), nil)
+	donene(t, u, "ilk istek yanıtlandı", func() bool {
+		tasi()
+		return len(ilk) > 0
+	})
+	ikinci := iste()
+	time.Sleep(300 * time.Millisecond) // olay döngüsü meşgul
+	donene(t, u, "olay döngüsü meşgulken gelen istek yanıtlandı", func() bool { return len(ikinci) > 0 })
+	if s := <-ikinci; !strings.Contains(s, `"tamam":true`) {
+		t.Fatalf("yanıt: %s", s)
+	}
+}
+
+// Veri kanalı açıldı ama paylaşan yanıt vermiyor (programı donmuş): sonsuza dek beklenmez, yeniden istenir.
+func TestYanitVermeyenPaylasan(t *testing.T) {
+	defer func(s time.Duration) { yanitSuresi = s }(yanitSuresi)
+	yanitSuresi = 3 * time.Second // kanal bu sürede açılmalı
+	u := denemeUygulamasi(t)
+	u.bagli = true
+	gidenler := gidenleriTut(u)
+	uzak, tasi := uzakEs(t, u, gidenler)
+	uzak.OnDataChannel(func(*webrtc.DataChannel) {}) // kabul eder, yanıtlamaz (yoksa pion kapatır)
+	akt := gelenIndirme(t, u, "bora")
+	u.indirmeKanaliAc(akt)
+	dc := akt.kanal
+	donene(t, u, "kanal açıldı", func() bool {
+		tasi()
+		return dc.ReadyState() == webrtc.DataChannelStateOpen
+	})
+	donene(t, u, "yanıt gelmeyince yeniden denenir", func() bool { return akt.deneme == 1 && akt.durum == "bekliyor" })
+}
+
+// Kapanırken yarım kalan indirmenin dosyası İndirilenler'de bırakılmaz (kaldığı yerden sürmez).
+func TestYarimIndirmeSilinir(t *testing.T) {
+	u := denemeUygulamasi(t)
+	akt := gelenIndirme(t, u, "bora")
+	u.bitir(nil)
+	if _, err := os.Stat(akt.hedef + ".part"); err == nil {
+		t.Fatal(".part kaldı")
+	}
+}
+
+// Yankısı kopukken kaçan paylaşım: sohbet temizlenip yeniden bağlanınca kendiliğinden geri gelmez.
+func TestTemizlenenPaylasim(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenler := gidenleriTut(u)
+	yol := filepath.Join(t.TempDir(), "a.txt")
+	os.WriteFile(yol, []byte("x"), 0o600)
+	u.dosyalariPaylas([]string{yol})
+	id := gidenler()[0]["id"].(string)
+	gelsin(t, u, `{"type":"dosya-sun","idler":[%q],"red":[]}`, id) // yeniden bağlanıldı: sunucuda var
+	gelsin(t, u, `{"type":"dosya-sun","idler":[],"red":[%q]}`, id) // sohbet temizlendi, yine bağlanıldı
+	if g := turleri(gidenler(), "dosya-paylas"); len(g) != 0 || len(u.dosyalar.paylasimlarim) != 0 {
+		t.Fatalf("silinen dosya yeniden paylaşıldı: %v", g)
 	}
 }
