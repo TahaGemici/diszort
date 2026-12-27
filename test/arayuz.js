@@ -474,7 +474,8 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, ekranYo
 				insertedSamplesForDeceleration: 0,
 				concealmentEvents: 0,
 			});
-			m.set('giden', { type: 'outbound-rtp', kind: 'audio', bytesSent: s.giden });
+			m.set('giden', { type: 'outbound-rtp', kind: 'audio', bytesSent: s.giden, packetsSent: s.alinan, remoteId: 'karsi' });
+			m.set('karsi', { type: 'remote-inbound-rtp', kind: 'audio', packetsLost: 2 });
 			return m;
 		}
 		close() {
@@ -2191,42 +2192,43 @@ function ayriSayfalar() {
 		denetle('adresteki grup yoksa liste ve nedeni', !t.d.getElementById('grup-secimi').hidden && /artık yok/.test(t.d.getElementById('gruplar-durum').textContent) && !t.oc.ws);
 	});
 
-	// --- debug paneli: gelen/kaybolan paketler birikip bildirilir, bütün çiftler gösterilir
+	// --- debug paneli: kanaldaki her kişiyle aramızdaki bağlantının toplamı
 	yandan(async () => {
 		const s = await girisli();
 		const { d, w } = s;
-		await s.seseGir();
-		s.FakePC.hepsi.at(-1).connectionState = 'connected';
 		// Bağlantı yeniden kurulunca tarayıcının sayaçları sıfırlanır, toplam sürer; geç gelen paket kaybı azaltır.
 		const toplam = w.eval(`(() => {
 			const es = esYap('x');
-			const olc = (alinan, kayip, sn) => toplamBiriktir(es, new Map([['a', { type: 'inbound-rtp', packetsReceived: alinan, packetsLost: kayip }], ['r', { type: 'remote-inbound-rtp', roundTripTime: sn }]]));
-			olc(100, 5, 0.02);
-			olc(200, 3, 0.04);
+			const olc = (alinan, kayip, sn, uzak) => toplamBiriktir(es, new Map([
+				['a', { type: 'inbound-rtp', packetsReceived: alinan, packetsLost: kayip }],
+				['g', { type: 'outbound-rtp', packetsSent: alinan * 2, remoteId: 'r' }],
+				['r', { type: 'remote-inbound-rtp', roundTripTime: sn, packetsLost: uzak }],
+			]));
+			olc(100, 5, 0.02, 4);
+			olc(200, 3, 0.04, 10);
 			pcKapat(es);
 			olc(50, 1);
 			es.ses.remove();
 			return JSON.stringify(es.toplam);
 		})()`);
-		denetle('toplam, bağlantı yeniden kurulsa da sürer', toplam === '{"alinan":250,"kayip":4,"ping":60,"pingSayisi":2}', toplam);
-		await bekle(4300);
-		const o = s.son('olcum');
-		denetle('ölçüm sunucuya bildirilir', o && o.esler.bora.alinan > 50 && o.esler.bora.kayip === 3 && Math.round(o.esler.bora.ping) === 31, JSON.stringify(o));
+		denetle('iki yön ayrı sayılır; bağlantı yeniden kurulsa da toplam sürer', toplam === '{"gelen":{"alinan":250,"kayip":4},"giden":{"alinan":490,"kayip":10},"ping":60,"pingSayisi":2}', toplam);
+
+		const durum = () => d.getElementById('debug-durum').textContent;
+		const satirlar = () => [...d.querySelectorAll('#debug-kisiler tr')].map((x) => [...x.children].map((y) => y.textContent));
 		d.getElementById('kart-debug').click();
-		denetle('panel açılınca bütün çiftler istenir', !d.getElementById('debug').hidden && s.say('olcumler') === 1);
-		const satirlar = () => [...d.querySelectorAll('#debug-ciftler tr')].map((x) => [...x.children].map((y) => y.textContent));
-		s.gelsin({ type: 'olcumler', kanal: 'sesli-sohbet', ciftler: [
-			{ a: 'ali', b: 'bora', ab: null, ba: null, ping: null },
-			{ a: 'bora', b: 'taha', ab: { alinan: 9990, kayip: 10 }, ba: { alinan: 9900, kayip: 100 }, ping: 23.4 },
-		] });
-		const [benim, oteki] = satirlar();
-		denetle('çiftin toplam kaybı, yüzdesi, pingi ve yönleri (kendi çiftlerim önce)', benim[0] === 'bora ↔ tahabora → taha: 10 (%0,1)taha → bora: 100 (%1)' && benim[1] === '110/ 20.000' && benim[2] === '%0,55' && benim[3] === '23 ms', JSON.stringify(benim));
-		denetle('henüz ölçülmeyen çift', oteki.join('|') === 'ali ↔ bora|—|—|—', oteki.join('|'));
-		await bekle(2100);
-		denetle('panel açık durdukça tazelenir', s.say('olcumler') === 2);
+		denetle('kanalda değilken panel bunu söyler', durum() === 'Sesli kanalda değilsin.' && d.getElementById('debug-tablo').hidden, durum());
+		await s.seseGir(['bora', 'ali', 'zeynep']);
+		// Bora ile bağlantı kuruldu; ötekilerle henüz kurulmadı.
+		w.eval("esler.get('bora').pc").connectionState = 'connected';
+		await bekle(4300);
+		const l = satirlar();
+		denetle('dört kişilik kanalda üç satır: her kişiyle benim aramdaki bağlantı', l.length === 3 && l.map((x) => /^(ali|bora|zeynep)/.exec(x[0])[1]).join() === 'ali,bora,zeynep', JSON.stringify(l));
+		denetle('açıkken yenilenir; henüz ölçülmeyende çizgi', l[0].join('|') === 'ali|—|—|—', l[0].join('|'));
+		const [kisi, kayip, oran, ping] = l[1];
+		const s1 = /^boragelen: 3 \/ (\d+) \((%[\d,]+)\)giden: 2 \/ (\d+) \((%[\d,]+)\)$/.exec(kisi);
+		denetle('kişinin iki yönü, toplam kaybı, oranı ve pingi', !!s1 && Number(s1[1]) > 50 && kayip === `5/ ${Number(s1[1]) + Number(s1[3])}` && /^%\d/.test(oran) && ping === '31 ms', JSON.stringify(l[1]));
 		w.eval('sesKapat()');
-		await bekle(2100);
-		denetle('kanaldan çıkınca son tablo kalır', satirlar().length === 2 && /değilsin; son ölçümler/.test(d.getElementById('debug-durum').textContent) && s.say('olcumler') === 2, d.getElementById('debug-durum').textContent);
+		denetle('kanaldan çıkınca son tablo kalır', satirlar().length === 3 && /değilsin; son ölçümler/.test(durum()), durum());
 		d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 		denetle('Escape paneli kapatır', d.getElementById('debug').hidden);
 	});

@@ -1221,7 +1221,7 @@ audio.onizleme { width: min(400px, 100%); }
 .ayar-dugmeler { margin: 0; padding: 4px 20px 18px; }
 .pencere-dugmeler button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
-/* Debug paneli: her kişi çifti bir satır. */
+/* Debug paneli: her kişi bir satır. */
 .debug-kart { width: min(600px, 100%); }
 .debug-tablo { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .debug-tablo th { padding: 6px 0 6px 12px; font-size: 12px; font-weight: 600; text-align: right; color: var(--soluk); }

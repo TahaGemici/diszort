@@ -136,9 +136,9 @@ Dosyalar da sunucuya yüklenmez, paylaşandan doğrudan alınır. Sunucu tek bir
     (masaüstü tarayıcılar; iPhone'da yok, Android'de tarayıcıya göre).
 - **Bağlantı göstergesi:** yalnızca ses gerçekten bozulunca (alıcının uydurmak zorunda kaldığı ses) uyarır;
   tek kişinin bağlantısı kötüyse yalnızca onun kutusunda görünür.
-- **Debug paneli** (sesli kanal kartındaki ölçüm düğmesi; terminalde `debug`): sesli kanalda kaldığın süre
-  boyunca kanaldaki her kişi çifti için, iki yönde kaybolan toplam paket, kayıp yüzdesi ve ortalama ping.
-  Herkes kendi aldığını sunucuya bildirir, panel hepsininkini gösterir. Sayım kanala her girişte baştan başlar.
+- **Debug paneli** (sesli kanal kartındaki ölçüm düğmesi; terminalde `debug`): kanaldaki her kişiyle **senin** aranda, iki
+  yön ayrı ayrı: kaybolan paketler, kayıp oranı ve ortalama ping. Sayılar o kişiyle kanalda birlikte olduğunuz sürenin
+  toplamıdır.
 - **Sunucu penceresi** (sol üstteki veritabanı simgesi): grubun veritabanının boyutu ve mesaj sayısı;
   *Sohbeti temizle* tüm kanallarda ya da tek kanalda, bir haftayı beklemeden hepsini ya da bir günden
   eskileri siler. Yalnızca yazılı mesajlar silinir; beyaz liste, kanallar ve ayarlar kalır.
@@ -299,7 +299,7 @@ Windows'ta aynı pencerede programın kendisi çizer.
 | Kapıyı çalan, beyaz liste | `kabul ad` · `reddet ad` · `kişiler` · `at ad` · `limit 12` |
 | Kanal ve sunucu | `kanal ekle ses Oyun` · `kanal sil Oyun` · `sunucu` · `temizle #genel` |
 | Ayarlar | `ayar` · `ayar mik 2` · `ayar eşik 15` · `ayar yankı açık` · `ayar güncelleme kapalı` · `aygıtlar` · `dene` |
-| Durum, güncelleme | `durum` (eşler: P2P/TURN, gecikme, kayıp; paylaşım; aktarımlar) · `debug` (her kişi çifti: toplam kayıp, ortalama ping) · `güncelle` |
+| Durum, güncelleme | `durum` (eşler: P2P/TURN, gecikme, kayıp; paylaşım; aktarımlar) · `debug` (kanaldaki her kişiyle bağlantın: toplam kayıp, ortalama ping) · `güncelle` |
 
 Tmux'un iki bölmesi Linux'un yerel soketiyle konuşur (soyut ad alanında: dosya oluşmaz), Windows'taki
 ayrı komut penceresi bir adlı boruyla; yalnızca aynı kullanıcının süreçleri bağlanabilir.

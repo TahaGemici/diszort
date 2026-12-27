@@ -139,7 +139,7 @@ var girissizIletiler = map[string]bool{"giris": true, "giris-iptal": true, "ping
 // durum bildirimleri). Yeniden bağlanan istemci bunları 'hazir' gelmeden yollayabilir; hata görmesin.
 var sessizceAtlananlar = map[string]bool{
 	"sdp": true, "ice": true, "yenile": true, "izle": true, "yayin": true, "sessiz": true, "yaziyor": true, "ses-cik": true,
-	"dosya-sun": true, "dosya-sinyal": true, "ice-iste": true, "tani": true, "olcum": true, "olcumler": true,
+	"dosya-sun": true, "dosya-sinyal": true, "ice-iste": true, "tani": true,
 }
 
 func (b *baglanti) isle(m ileti) {

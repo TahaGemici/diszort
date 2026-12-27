@@ -13,7 +13,7 @@
 //   - yalnızca TURN (relay) ile bağlantı; sunucu yeniden başlayınca taze şifreyle kurtarma
 //   - aynı anahtarla ikinci sekme: oturum devri
 //   - sorunsuz bağlantıda yanlış "Bağlantı zayıf" uyarısı çıkmaması
-//   - debug paneli: her çiftin paketleri, kaybı ve pingi herkeste aynı görünür
+//   - debug paneli: kanaldaki her kişiyle kendi bağlantımız: iki yönün paketleri, kaybı ve ping
 //   - P2P dosya: resim önizlemesi doğrudan paylaşandan; 24 MB dosya ortada bağlantısı koparılsa da
 //     kaldığı yerden eksiksiz gelir (içerik özeti aynı), iki kişi aynı anda indirir
 //   - ekransız paylaşım (bilgisayarın sesi): yakalama sürer ama yalnızca ses gider (stereo, yüksek bit
@@ -367,35 +367,29 @@ async function sidebarKisileri(k, kanal = 'Sesli Sohbet') {
 		assert.equal(await taha.sayfa.evaluate(() => document.querySelectorAll('#ses-kisiler .ses-istatistik.turn').length), 0, 'P2P bağlantı turuncu görünmemeli');
 	});
 
-	await dene('debug paneli: her çiftin paketleri, kaybı ve pingi herkeste aynı görünür', async () => {
+	await dene('debug paneli: herkes yalnızca kendi bağlantılarını görür: iki yönün paketleri, kaybı ve ping', async () => {
+		// { zeynep: { gelen: [kayıp, paket], giden: [kayıp, paket], ping } }
 		const oku = (k) =>
-			k.sayfa.evaluate(() =>
-				Object.fromEntries(
-					[...document.querySelectorAll('#debug-ciftler tr')].map((tr) => {
-						const [, kayip, yuzde, ping] = [...tr.children].map((x) => x.textContent);
-						return [tr.querySelector('b').textContent.split(' ↔ ').sort().join('-'), { kayip, yuzde, ping }];
+			k.sayfa.evaluate(() => {
+				const sayi = (s) => Number(s.replace(/\./g, ''));
+				return Object.fromEntries(
+					[...document.querySelectorAll('#debug-kisiler tr')].map((tr) => {
+						const yonler = [...tr.querySelectorAll('td:first-child small')].map((x) => /^(\S+): ([\d.]+) \/ ([\d.]+)/.exec(x.textContent));
+						return [tr.querySelector('b').textContent, { ...Object.fromEntries(yonler.map(([, yon, kayip, paket]) => [yon, [sayi(kayip), sayi(paket)]])), ping: tr.lastChild.textContent }];
 					}),
-				),
-			);
-		for (const k of [taha, mert]) await k.sayfa.click('#kart-debug');
-		const CIFTLER = ['mert-taha', 'mert-zeynep', 'taha-zeynep'];
-		const olculdu = async (k) => {
+				);
+			});
+		for (const k of [taha, zeynep]) await k.sayfa.click('#kart-debug');
+		const olculdu = async (k, otekiler) => {
 			const o = await oku(k);
-			return Object.keys(o).sort().join() === CIFTLER.join() && Object.values(o).every((c) => /^\d+ ms$/.test(c.ping) && /\d/.test(c.kayip)) && o;
+			return Object.keys(o).join() === otekiler.join() && Object.values(o).every((x) => /^\d+ ms$/.test(x.ping) && x.gelen && x.giden && x.gelen[1] > 100 && x.giden[1] > 100) && o;
 		};
-		const [t, m] = await Promise.all([taha, mert].map((k) => bekleKosul(`${k.ad} üç çiftin ölçümünü gördü`, () => olculdu(k))));
-		console.log('     ' + Object.entries(t).map(([cift, c]) => `${cift}: ${c.kayip}, ${c.yuzde}, ${c.ping}`).join(' | '));
-		// Aynı makinede kayıp ve gecikme yok denecek kadar az olmalı; paketler sayfanın saydığıyla uyuşmalı.
-		for (const o of [t, m]) for (const c of Object.values(o)) assert.ok(parseInt(c.ping, 10) < 100 && parseFloat(c.yuzde.slice(1).replace(',', '.')) < 2, JSON.stringify(c));
-		const sayilan = await taha.sayfa.evaluate(() => esler.get('zeynep').toplam.alinan);
-		const { ciftler } = await taha.sayfa.evaluate(() => new Promise((r) => {
-			const asil = olcumlerGeldi;
-			olcumlerGeldi = (m) => (asil(m), r(m));
-		}));
-		const c = ciftler.find((x) => [x.a, x.b].sort().join() === 'taha,zeynep');
-		const zeyneptenTahaya = (c.a === 'zeynep' ? c.ab : c.ba).alinan;
-		assert.ok(sayilan > 100 && Math.abs(zeyneptenTahaya - sayilan) < 400, `sunucudaki ${zeyneptenTahaya}, sayfadaki ${sayilan}`);
-		for (const k of [taha, mert]) await k.sayfa.keyboard.press('Escape');
+		const [t, z] = await Promise.all([[taha, ['mert', 'zeynep']], [zeynep, ['mert', 'taha']]].map(([k, otekiler]) => bekleKosul(`${k.ad} iki kişiyle bağlantısını gördü`, () => olculdu(k, otekiler))));
+		console.log('     taha: ' + Object.entries(t).map(([ad, x]) => `${ad}: gelen ${x.gelen.join(' / ')}, giden ${x.giden.join(' / ')}, ${x.ping}`).join(' | '));
+		// Aynı makinede kayıp ve gecikme yok denecek kadar az olmalı; birinin gideni ötekinin gelenidir.
+		for (const x of [...Object.values(t), ...Object.values(z)]) assert.ok(parseInt(x.ping, 10) < 100 && [x.gelen, x.giden].every(([kayip, paket]) => kayip / paket < 0.02), JSON.stringify(x));
+		for (const [a, b] of [[t.zeynep.giden, z.taha.gelen], [z.taha.giden, t.zeynep.gelen]]) assert.ok(Math.abs(a[1] - b[1]) < 400, `gönderilen ${a[1]}, alınan ${b[1]}`);
+		for (const k of [taha, zeynep]) await k.sayfa.keyboard.press('Escape');
 		assert.equal(await taha.sayfa.isVisible('#debug'), false);
 	});
 

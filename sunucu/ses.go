@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"time"
@@ -19,8 +18,6 @@ type koltuk struct {
 	b         *baglanti
 	aski      *time.Timer // doluysa askıda
 	yayin     *yayin
-	// olcum: bu kişinin, kanaldaki her kişiden aldıklarına dair kendi ölçümü (debug paneli).
-	olcum map[string]olcum
 }
 
 // yayin: ekran paylaşımı, ekranlı ya da ekransız (yalnızca ses). Sunucu yalnızca kimin paylaştığını ve
@@ -109,9 +106,6 @@ func (g *grup) koltukBirak(k *koltuk) {
 		k.b.koltuk = nil
 	}
 	g.koltuklar = slices.DeleteFunc(g.koltuklar, func(x *koltuk) bool { return x == k })
-	for _, x := range g.kanaldakiler(k.kanal) {
-		delete(x.olcum, k.ad)
-	}
 	g.kanalHerkes(k.kanal, o{"type": "ses-kisi-cikti", "kanal": k.kanal, "ad": k.ad}, nil)
 	g.s.sesteDegisti()
 }
@@ -279,95 +273,6 @@ func eseIlet(b *baglanti, m ileti) {
 
 func iceIste(b *baglanti, _ ileti) {
 	b.gonder(o{"type": "ice-sunuculari", "ice": b.g.s.turn.iceSunuculari()})
-}
-
-// ---------------------------------------------------------------- ölçüm (debug paneli)
-//
-// Ses P2P aktığı için kaybı ve gecikmeyi yalnızca iki uç görür: her istemci, kanaldaki her kişiden aldığını
-// (ikisi de kanaldayken toplam) birkaç saniyede bir bildirir. Sunucu son bildirilenleri tutar ve isteyene
-// kanaldaki bütün çiftleri birleştirip verir.
-
-type olcum struct {
-	Alinan int64 // paket
-	Kayip  int64
-	Ping   *float64 // ortalama, ms (nil: henüz ölçülmedi)
-}
-
-func olcumBildir(b *baglanti, m ileti) {
-	var esler map[string]ileti
-	if b.koltuk == nil || json.Unmarshal(m["esler"], &esler) != nil {
-		return
-	}
-	b.koltuk.olcum = map[string]olcum{}
-	for _, k := range b.g.kanaldakiler(b.koltuk.kanal) {
-		es := esler[k.ad]
-		if k == b.koltuk || es == nil {
-			continue
-		}
-		var x olcum
-		x.Alinan, _ = es.tamSayi("alinan")
-		x.Kayip, _ = es.tamSayi("kayip")
-		if p, olur := es.sayi("ping"); olur && p >= 0 && p < 60000 {
-			p = math.Round(p*10) / 10
-			x.Ping = &p
-		}
-		b.koltuk.olcum[k.ad] = x
-	}
-}
-
-// yon: bir kişiden ötekine giden paketler (alanın sayımı).
-type yon struct {
-	Alinan int64 `json:"alinan"`
-	Kayip  int64 `json:"kayip"`
-}
-
-type cift struct {
-	A    string   `json:"a"`
-	B    string   `json:"b"`
-	AB   *yon     `json:"ab"` // a'dan b'ye; null: b henüz bildirmedi
-	BA   *yon     `json:"ba"`
-	Ping *float64 `json:"ping"` // gidiş dönüş, iki tarafın ortalaması
-}
-
-func olcumler(b *baglanti, _ ileti) {
-	ciftler := []cift{}
-	kanal := ""
-	if b.koltuk != nil {
-		kanal = b.koltuk.kanal
-		kisiler := b.g.kanaldakiler(kanal)
-		turkceSirala(kisiler, func(k *koltuk) string { return k.ad })
-		for i, x := range kisiler {
-			for _, y := range kisiler[i+1:] {
-				ciftler = append(ciftler, ciftYap(x, y))
-			}
-		}
-	}
-	b.gonder(o{"type": "olcumler", "kanal": kanal, "ciftler": ciftler})
-}
-
-func ciftYap(x, y *koltuk) cift {
-	c := cift{A: x.ad, B: y.ad}
-	var toplam, adet float64
-	for _, t := range []struct {
-		alan *koltuk
-		kim  string
-		yer  **yon
-	}{{y, x.ad, &c.AB}, {x, y.ad, &c.BA}} {
-		m, bildirdi := t.alan.olcum[t.kim]
-		if !bildirdi {
-			continue
-		}
-		*t.yer = &yon{m.Alinan, m.Kayip}
-		if m.Ping != nil {
-			toplam += *m.Ping
-			adet++
-		}
-	}
-	if adet > 0 {
-		ort := math.Round(toplam/adet*10) / 10
-		c.Ping = &ort
-	}
-	return c
 }
 
 // ---------------------------------------------------------------- ses teşhisi

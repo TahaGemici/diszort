@@ -2,7 +2,7 @@
 // web sayfası, sağlık, TURN şifresi (yalnızca oturumla), yazılı sohbet (gönderme, geçmiş, hız sınırı), P2P
 // dosya paylaşımı (kayıt, kimin sunduğu, sahiplik, tanışma mesajları; dosya sunucuya gelmez), sesli kanal
 // signaling'i (mesh mesajları, oturum/yenile iletimi, doluluk, aynı ad, kopunca askıda kalma ve geri dönme),
-// ölçüm (debug paneli), yayın (ekranlı/ekransız paylaşım durumu, izle), veritabanı boyutu ve sohbet temizliği,
+// yayın (ekranlı/ekransız paylaşım durumu, izle), veritabanı boyutu ve sohbet temizliği,
 // STUN ve TURN (geçici şifreyle aktarım; yanlış şifreyle alamama). Dosya sistemi ve süreçle ilgili olanlar:
 // test/sunucu.js.
 //
@@ -296,12 +296,10 @@ async function turnAl(port, kullanici, sifre) {
 			{ type: 'sessiz', sessiz: true },
 			{ type: 'yayin', yayin: { goruntu: true } },
 			{ type: 'sdp', to: yonetici.hazir.ad, sdp: {} },
-			{ type: 'olcum', esler: {} },
-			{ type: 'olcumler' },
 		];
 		// Arka planda akanlar (yeniden bağlanırken 'hazir'den önce gidebilir) yanıtsız atlanır; kullanıcının
 		// isteklerine "önce giriş yap" denir.
-		const sessizce = ['yaziyor', 'ice-iste', 'tani', 'dosya-sun', 'dosya-sinyal', 'ses-cik', 'sessiz', 'yayin', 'sdp', 'olcum', 'olcumler'];
+		const sessizce = ['yaziyor', 'ice-iste', 'tani', 'dosya-sun', 'dosya-sinyal', 'ses-cik', 'sessiz', 'yayin', 'sdp'];
 		const ws = await istemci();
 		for (const m of iletiler) ws.yolla(m);
 		ws.yolla({ type: 'ping' }); // iletiler sırayla işlenir: pong geldiyse hepsine yanıt verilmiştir
@@ -755,40 +753,6 @@ async function turnAl(port, kullanici, sifre) {
 		b.close(); // ses-cik + kapanış: hemen çıkar
 		assert.equal((await a.bekle((m) => m.type === 'ses-kisi-cikti' && m.ad === 'bora-' + kimlik, 1500)).kanal, SES_KANAL);
 		a.close();
-	});
-
-	await dene('ölçüm: herkes kendi aldığını bildirir, sunucu bütün çiftleri birleştirir', async () => {
-		const [ayse, bora, candan] = ['ayse', 'bora', 'candan'].map((x) => `${x}-${kimlik}`);
-		const a = await gir(ayse, 'a1');
-		const b = await gir(bora, 'b1');
-		const c = await gir(candan, 'c1');
-		for (const w of [a, b, c]) {
-			w.yolla({ type: 'ses-gir', kanal: SES_KANAL });
-			await w.bekle('ses-girdi');
-		}
-		const oku = async (w) => {
-			w.yolla({ type: 'olcumler' });
-			return w.bekle('olcumler');
-		};
-		const bos = { ab: null, ba: null, ping: null };
-		assert.deepEqual(await oku(a), { type: 'olcumler', kanal: SES_KANAL, ciftler: [{ a: ayse, b: bora, ...bos }, { a: ayse, b: candan, ...bos }, { a: bora, b: candan, ...bos }] });
-		a.yolla({ type: 'olcum', esler: { [bora]: { alinan: 990, kayip: 10, ping: 20 }, [candan]: { alinan: 5, kayip: 0, ping: null }, yabanci: { alinan: 1, kayip: 1, ping: 1 } } });
-		b.yolla({ type: 'olcum', esler: { [ayse]: { alinan: 500, kayip: 3, ping: 30.26 }, [candan]: { alinan: -4, kayip: 'x', ping: 1e9 } } });
-		await a.islendi();
-		await b.islendi();
-		// ab: a'dan b'ye giden paketler, yani b'nin saydığı.
-		assert.deepEqual((await oku(c)).ciftler, [
-			{ a: ayse, b: bora, ab: { alinan: 500, kayip: 3 }, ba: { alinan: 990, kayip: 10 }, ping: 25.2 },
-			{ a: ayse, b: candan, ab: null, ba: { alinan: 5, kayip: 0 }, ping: null },
-			{ a: bora, b: candan, ab: null, ba: { alinan: 0, kayip: 0 }, ping: null },
-		]);
-		// Kanalda olmayan göremez; çıkıp yeniden girenin sayıları baştan başlar.
-		assert.deepEqual(await oku(yonetici), { type: 'olcumler', kanal: '', ciftler: [] });
-		b.yolla({ type: 'ses-cik' });
-		b.yolla({ type: 'ses-gir', kanal: SES_KANAL });
-		await b.bekle('ses-girdi');
-		assert.deepEqual((await oku(a)).ciftler[0], { a: ayse, b: bora, ...bos });
-		for (const w of [a, b, c]) w.close();
 	});
 
 	await dene('sesli kanal: bağlantısı kopan askıda kalır, geri dönünce ses kesilmeden devam eder', async () => {

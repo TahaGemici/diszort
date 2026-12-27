@@ -34,10 +34,6 @@ package main
 //	                                           ya da sekmenin sesi). Akışlar P2P gider.
 //	{type:'izle', to, izle}                    paylaşılan ekranı izle / kapat (aynı sesli kanaldaki
 //	                                           yayıncıya; kapatana görüntü gönderilmez, ses gider)
-//	{type:'olcum', esler:{ad:{alinan, kayip, ping}}}
-//	                                           sesli kanaldaki her kişiden, ikisi de kanaldayken alınan ve
-//	                                           kaybolan toplam paket, ortalama ping (ms; yoksa null)
-//	{type:'olcumler'}                          kanaldaki bütün çiftlerin ölçümü (debug paneli)
 //	{type:'dosya-paylas', kanal, id, ad, boyut, tur}
 //	                                           P2P dosya: sohbete kaydı yazılır, dosya gönderende kalır.
 //	                                           id: istemcinin ürettiği 24 hex
@@ -84,9 +80,6 @@ package main
 //	{type:'ses-kisi-cikti', kanal, ad} / {type:'ses-kapatildi', kanal}
 //	{type:'sdp', from, sdp, oturum} / {type:'ice', from, ice, oturum} / {type:'yenile', from, oturum, tam, teklif}
 //	{type:'izle', from, izle}
-//	{type:'olcumler', kanal, ciftler:[{a, b, ab:{alinan, kayip}, ba:{alinan, kayip}, ping}]}
-//	                                           ab: a'dan b'ye giden paketler, b'nin saydığı (null: henüz
-//	                                           bildirmedi). ping: iki tarafın ortalaması, ms (null: yok)
 //	{type:'dosya-durum', sunulan}              şu an çevrimiçi biri tarafından sunulan dosya id'leri
 //	{type:'dosya-sun', idler, red}             dosya-sun yanıtı: geçerli sayılanlar ve sayılmayanlar
 //	                                           (mesajı silinmiş ya da başkasının: istemci bırakır)
@@ -125,8 +118,6 @@ func init() {
 		"ice":            eseIlet,
 		"yenile":         eseIlet,
 		"izle":           eseIlet,
-		"olcum":          olcumBildir,
-		"olcumler":       olcumler,
 		"kanal-ekle":     kanalEkle,
 		"kanal-sil":      kanalSil,
 		"dosya-paylas":   dosyaPaylas,

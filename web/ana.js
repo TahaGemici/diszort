@@ -587,8 +587,6 @@ function mesaj(m) {
 		case 'sohbet-temizlendi':
 			sohbetTemizlendi(m);
 			break;
-		case 'olcumler':
-			olcumlerGeldi(m);
 			break;
 		case 'ice-sunuculari':
 			iceAyarla(m.ice);
@@ -3353,6 +3351,7 @@ function sesKapat(bildir = true) {
 	istatistikDurdur();
 	kurtarmaDurdur();
 	sesDevamKaydet();
+	debugCiz();
 	if (vardi && bildir) durum('Sesli kanaldan ayrıldın.');
 }
 
@@ -3434,9 +3433,9 @@ function esYap(ad) {
 		sonKurtarma: 0,
 		sonYenile: 0,
 		bekleniyor: 0, // listede yok ama geri dönmesi bekleniyor (zaman)
-		// Debug paneli: ikimiz de kanaldayken ondan gelen ve kaybolan paketler, ping örnekleri. sayaclar:
-		// tarayıcının bu bağlantıdaki son sayaçları (bağlantı yeniden kurulunca sıfırdan başlar).
-		toplam: { alinan: 0, kayip: 0, ping: 0, pingSayisi: 0 },
+		// Debug paneli: ikimiz de kanaldayken aramızda gidip gelen ve kaybolan paketler, ping örnekleri.
+		// sayaclar: tarayıcının bu bağlantıdaki son sayaçları (bağlantı yeniden kurulunca sıfırdan başlar).
+		toplam: { gelen: { alinan: 0, kayip: 0 }, giden: { alinan: 0, kayip: 0 }, ping: 0, pingSayisi: 0 },
 		sayaclar: new Map(),
 		seviye: kayitliSeviye('ses-seviye-' + ad),
 		susturuldu: depoOku('ses-sustur-' + ad) === '1',
@@ -6203,27 +6202,31 @@ async function istatistikTuru() {
 	}
 	if (enIyiRtt !== null) ozet.metin = (turnVar ? 'TURN' : 'P2P') + ' · ' + enIyiRtt + ' ms';
 	sesPaneliCiz(ozet);
-	olcumBildir();
+	debugCiz();
 }
 
 // ---------------------------------------------------------------- debug paneli
 //
-// Sesli kanaldaki her kişi çifti için, ikisinin birlikte kanalda olduğu sürede toplam paket kaybı, oranı ve
-// ortalama ping. Paketler kişiler arasında doğrudan aktığı için sunucu bunları göremez: herkes kendine gelenleri
-// sayıp bildirir (olcum), sunucu birleştirip bütün çiftleri verir (olcumler).
+// Kanaldaki her kişiyle aramızdaki bağlantı (N kişide N − 1 satır): birlikte kanalda olduğumuz sürede toplam
+// paket kaybı, oranı ve ortalama ping. Gelenleri kendimiz sayarız; gönderdiklerimizin kaybını karşı taraf
+// bildirir (RTCP).
 
-// Eşten gelen bütün kanallar (konuşması, paylaştığı ses ve ekran). Kayıp sayacı azalabilir: geç gelen paket
-// önce kayıp sayılmıştır.
+// Aramızda akan her şey (konuşma, paylaşılan ses ve ekran). Kayıp sayacı azalabilir: geç gelen paket önce
+// kayıp sayılmıştır.
 function toplamBiriktir(es, rapor) {
 	const t = es.toplam;
+	const topla = (yon, id, alinan, kayip) => {
+		const onceki = es.sayaclar.get(id) || { alinan: 0, kayip: 0 };
+		t[yon].alinan += alinan - onceki.alinan;
+		t[yon].kayip += kayip - onceki.kayip;
+		es.sayaclar.set(id, { alinan, kayip });
+	};
 	let gecikme = seciliCift(rapor)?.cift.currentRoundTripTime;
 	rapor.forEach((r, id) => {
-		if (r.type === 'inbound-rtp') {
-			const onceki = es.sayaclar.get(id) || { alinan: 0, kayip: 0 };
-			const simdiki = { alinan: r.packetsReceived, kayip: r.packetsLost };
-			t.alinan += simdiki.alinan - onceki.alinan;
-			t.kayip += simdiki.kayip - onceki.kayip;
-			es.sayaclar.set(id, simdiki);
+		if (r.type === 'inbound-rtp') topla('gelen', id, r.packetsReceived, r.packetsLost);
+		else if (r.type === 'outbound-rtp') {
+			const kayip = rapor.get(r.remoteId)?.packetsLost ?? es.sayaclar.get(id)?.kayip ?? 0;
+			topla('giden', id, r.packetsSent - kayip, kayip);
 		} else if (r.type === 'remote-inbound-rtp') gecikme ??= r.roundTripTime; // Safari adres çiftinde vermiyor
 	});
 	if (gecikme != null) {
@@ -6231,62 +6234,53 @@ function toplamBiriktir(es, rapor) {
 		t.pingSayisi++;
 	}
 }
-function olcumBildir() {
-	const liste = {};
-	for (const { ad, toplam: t } of esler.values()) {
-		if (t.alinan > 0) liste[ad] = { alinan: t.alinan, kayip: Math.max(0, t.kayip), ping: t.pingSayisi ? t.ping / t.pingSayisi : null };
-	}
-	if (bagliyim && Object.keys(liste).length) gonder({ type: 'olcum', esler: liste });
-}
 
 let debugOncekiOdak = null;
-let debugZamanlayici = null;
 function debugAc() {
 	cekmeceleriKapat();
 	debugOncekiOdak = document.activeElement;
 	$('debug-tablo').hidden = true;
 	$('debug').hidden = false;
 	$('debug-kapat').focus();
-	debugSor();
-	debugZamanlayici = setInterval(debugSor, 2000);
+	debugCiz();
 }
 function debugKapat() {
 	if ($('debug').hidden) return;
-	clearInterval(debugZamanlayici);
 	$('debug').hidden = true;
 	if (debugOncekiOdak && debugOncekiOdak.focus) debugOncekiOdak.focus();
 }
-// Kanaldan çıkınca (ya da sunucu koparsa) son tablo ekranda kalır.
-function debugSor() {
-	if (sesKanal && bagliyim) return gonder({ type: 'olcumler' });
-	$('debug-durum').textContent = (sesKanal ? 'Sunucu bağlantısı koptu' : 'Sesli kanalda değilsin') + ($('debug-tablo').hidden ? '.' : '; son ölçümler:');
-}
-function olcumlerGeldi(m) {
-	if (!sesKanal || m.kanal !== sesKanal) return;
-	const { ciftler } = m;
-	const benimki = (c) => c.a === benimAdim || c.b === benimAdim;
-	$('debug-durum').textContent = `${kanalAdi(sesKanal)} · ${sureYaz((Date.now() - sesGirisZamani) / 1000)}` + (ciftler.length ? '' : ' · kanalda yalnızsın');
-	$('debug-tablo').hidden = !ciftler.length;
-	$('debug-ciftler').replaceChildren(...ciftler.filter(benimki).concat(ciftler.filter((c) => !benimki(c))).map(debugSatiri));
-}
-const kayipOrani = (y) => (y.alinan + y.kayip > 0 ? y.kayip / (y.alinan + y.kayip) : 0);
-const kayipYaz = (y) => '%' + (kayipOrani(y) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
-const sayiYaz = (n) => n.toLocaleString('tr-TR');
-function debugSatiri(c) {
-	const satir = el('tr');
-	const kim = el('td');
-	kim.append(el('b', null, `${c.a} ↔ ${c.b}`));
-	const yonler = [c.ab && [c.a, c.b, c.ab], c.ba && [c.b, c.a, c.ba]].filter(Boolean);
-	for (const [gonderen, alan, y] of yonler) kim.append(el('small', null, `${gonderen} → ${alan}: ${sayiYaz(y.kayip)} (${kayipYaz(y)})`));
-	const toplam = { alinan: 0, kayip: 0 };
-	for (const [, , y] of yonler) {
-		toplam.alinan += y.alinan;
-		toplam.kayip += y.kayip;
+// Açıkken her ölçümde (istatistikTuru) yenilenir; kanaldan çıkınca son tablo ekranda kalır.
+function debugCiz() {
+	if ($('debug').hidden) return;
+	if (!sesKanal) {
+		$('debug-durum').textContent = 'Sesli kanalda değilsin' + ($('debug-tablo').hidden ? '.' : '; son ölçümler:');
+		return;
 	}
-	const kayip = el('td', null, yonler.length ? sayiYaz(toplam.kayip) : '—');
-	if (yonler.length) kayip.append(el('small', null, `/ ${sayiYaz(toplam.alinan + toplam.kayip)}`));
-	const oran = kayipOrani(toplam);
-	satir.append(kim, kayip, el('td', oran >= 0.05 ? 'kotu' : oran >= 0.01 ? 'orta' : null, yonler.length ? kayipYaz(toplam) : '—'), el('td', null, c.ping == null ? '—' : `${Math.round(c.ping)} ms`));
+	const liste = [...esler.values()].sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
+	$('debug-durum').textContent = `${kanalAdi(sesKanal)} · ${sureYaz((Date.now() - sesGirisZamani) / 1000)}` + (liste.length ? '' : ' · kanalda yalnızsın');
+	$('debug-tablo').hidden = !liste.length;
+	$('debug-kisiler').replaceChildren(...liste.map(debugSatiri));
+}
+const paketSayisi = (y) => y.alinan + y.kayip;
+const kayipSayisi = (y) => Math.max(0, y.kayip);
+const kayipOrani = (y) => kayipSayisi(y) / Math.max(1, paketSayisi(y));
+const oranYaz = (y) => '%' + (kayipOrani(y) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+const sayiYaz = (n) => n.toLocaleString('tr-TR');
+function debugSatiri({ ad, toplam: { gelen, giden, ping, pingSayisi } }) {
+	const toplam = { alinan: gelen.alinan + giden.alinan, kayip: gelen.kayip + giden.kayip };
+	const kisi = el('td');
+	const kayip = el('td', null, '—');
+	const oran = el('td', null, '—');
+	kisi.append(el('b', null, ad));
+	if (paketSayisi(toplam)) {
+		for (const [yon, y] of Object.entries({ gelen, giden })) kisi.append(el('small', null, `${yon}: ${sayiYaz(kayipSayisi(y))} / ${sayiYaz(paketSayisi(y))} (${oranYaz(y)})`));
+		kayip.textContent = sayiYaz(kayipSayisi(toplam));
+		kayip.append(el('small', null, `/ ${sayiYaz(paketSayisi(toplam))}`));
+		oran.textContent = oranYaz(toplam);
+		oran.className = kayipOrani(toplam) >= 0.05 ? 'kotu' : kayipOrani(toplam) >= 0.01 ? 'orta' : '';
+	}
+	const satir = el('tr');
+	satir.append(kisi, kayip, oran, el('td', null, pingSayisi ? `${Math.round(ping / pingSayisi)} ms` : '—'));
 	return satir;
 }
 $('kart-debug').addEventListener('click', debugAc);
