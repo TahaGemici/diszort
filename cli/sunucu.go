@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pion/webrtc/v4"
 )
 
 // Sunucuyla bağlantı (/rtc WebSocket'i; tek bir gruba açılır). Koparsa ses bağlantıları kapatılmaz (ses P2P
@@ -227,4 +229,136 @@ func (u *Uygulama) yokla() {
 			u.baglantiKoptu()
 		}
 	})
+}
+
+// ---------------------------------------------------------------- oturum
+
+func (u *Uygulama) oturumHazir(m Gelen) {
+	if u.sunucuSurumu != "" && m.Surum != u.sunucuSurumu {
+		u.durum("Sunucu güncellendi ("+m.Surum+").", false)
+		if u.ekran != nil {
+			go u.guncellemeyeBak()
+		}
+	}
+	u.sunucuSurumu = m.Surum
+	ilk := !u.oturumVardi
+	turnYenilendi := u.turnNesli != "" && m.TurnNesli != u.turnNesli
+	u.turnNesli = m.TurnNesli
+	u.girisAraligi = m.GirisAralikMs
+	u.asama = ""
+	u.bagli = true
+	u.oturumVardi = true
+	u.durduruldu = false
+	u.bekleyenIstek = false
+	u.yenidenDene = 0
+	u.frenDenemesi = 0
+	u.iceAyarla(m.Ice)
+	u.grup = m.Grup
+	u.ben, u.girisAdi = m.Ad, m.Ad
+	u.ayar.Grup, u.ayar.Ad = m.Grup.ID, m.Ad // sonraki açılışta doğrudan bu gruba
+	u.grupAyari().Anahtar = m.Anahtar
+	u.ayarKaydet()
+	u.kimler, u.beyazListeAdlari, u.maxKullanici = m.Kimler, m.BeyazListeAdlari, m.MaxKullanici
+	u.sunucuMax = m.Max
+	u.sunulanlarGeldi(m.SunulanDosyalar)
+	u.istekler = nil
+	for i := range u.gidenYazilar {
+		u.gidenYazilar[i].kopuk = true // önceki bağlantıda gönderildi, yankısı gelmedi
+	}
+	u.kanallarGeldi(m.Kanallar)
+	if ilk {
+		u.ui.Yaz(u.ui.Yesil("Girdin: ") + u.ui.Kalin(u.grup.Ad) + " · " + u.ui.Ad(u.ben) + u.ui.Soluk(fmt.Sprintf(" · %d kişi çevrimiçi · /kanallar · /kişiler", len(u.kimler))))
+		if u.ekran != nil {
+			u.ekran.bildir(u.ui.Yesil("Girdin: ")+u.ui.Kalin(u.grup.Ad)+" · "+u.ui.Ad(u.ben), false)
+		}
+		u.kanalSec(u.ilkKanal())
+		u.gidenleriSor()
+		// Girmeden önce yazılanlar (betikte hemen gelir).
+		bekleyen := u.bekleyenler
+		u.bekleyenler = nil
+		for _, f := range bekleyen {
+			f()
+		}
+	} else {
+		u.durum("Yeniden bağlandın.", false)
+		if u.aktifKanal != "" {
+			u.gecmisIste(0)
+		}
+		u.gidenleriSor()
+		if u.sesKanal != "" {
+			// TURN yeniden başladıysa üzerinden akan bağlantılar birazdan ölür: karşı taraf kanalda görününce yenilenir.
+			for _, es := range u.esler {
+				es.turnYenile = turnYenilendi && es.yol == "TURN"
+			}
+			u.gonder(map[string]any{"type": "ses-gir", "kanal": u.sesKanal, "devam": true, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
+		} else {
+			u.gonder(map[string]any{"type": "ses-cik"}) // kopukken ayrıldıysam sunucu yerimi hâlâ tutuyordur
+		}
+	}
+}
+
+func (u *Uygulama) girisReddi(m Gelen) {
+	u.bagli = false
+	if u.ws != nil {
+		u.ws.kapat()
+		u.ws = nil
+	}
+	if m.Kod == "fren" {
+		u.frenDenemesi++
+		if u.frenDenemesi <= 30 {
+			u.yenidenBaglanmayiPlanla(time.Duration(m.Bekle+150+rand.Float64()*1200) * time.Millisecond)
+			return
+		}
+	}
+	u.durduruldu = true
+	u.bekleyenIstek = false
+	switch {
+	case m.Kod == "grup-yok":
+		u.grupSor(m.Message)
+	case u.oturumVardi:
+		u.oturumuBitir(m.Message + " (yeniden denemek: /bağlan · başka grup: /gruplar)")
+	default:
+		if m.Kod == "anahtar" {
+			u.grupAyari().Anahtar = ""
+			u.ayarKaydet()
+		}
+		u.adSor(m.Message)
+	}
+}
+
+// oturumuBitir: atıldın, başka yerde girildi, reddedildi: ses kapanır, bağlantı durur, bekleyen soru düşer.
+func (u *Uygulama) oturumuBitir(metin string) {
+	u.durduruldu, u.bagli, u.oturumVardi = true, false, false
+	u.ui.soruyuAl()
+	if u.ws != nil {
+		u.ws.kapat()
+		u.ws = nil
+	}
+	u.sesKapat(false)
+	u.istekler = nil
+	u.durum(metin, true)
+}
+
+// iceAyarla: sunucunun verdiği STUN/TURN.
+func (u *Uygulama) iceAyarla(ham json.RawMessage) {
+	var a webrtc.Configuration
+	if json.Unmarshal(ham, &a) != nil {
+		return
+	}
+	u.ice = a.ICEServers
+	u.iceZamani = time.Now()
+	// Açık bağlantılar da alsın: ICE yenilenirken iki taraf da yeniden aday toplar.
+	for _, es := range u.esler {
+		if es.pc != nil {
+			es.pc.SetConfiguration(u.pcAyari())
+		}
+	}
+}
+
+// iceTazele: TURN şifresi bir günlüktür: uzun süre açık kalan program tazesini ister.
+func (u *Uygulama) iceTazele() {
+	if u.bagli && time.Since(u.iceZamani) > 6*time.Hour {
+		u.iceZamani = time.Now()
+		u.gonder(map[string]any{"type": "ice-iste"})
+	}
 }

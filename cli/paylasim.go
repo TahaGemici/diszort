@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -271,4 +272,79 @@ func (u *Uygulama) goruntuHiziAyarla() {
 		}
 	}
 	u.yayin.ekran.BitHizi(max(300, hiz))
+}
+
+// ---------------------------------------------------------------- komutlar
+
+func (u *Uygulama) kPaylas(arg string) {
+	alt, kalan, _ := strings.Cut(arg, " ")
+	kalan = strings.TrimSpace(kalan)
+	switch sadelestir(alt) {
+	case "":
+		if u.yayin.ses && u.yayin.ekran != nil && !u.yayin.ekransiz {
+			u.durum("Zaten ekranını ve sesini paylaşıyorsun. ("+u.yayinOzeti()+"; bitirmek: /paylaş dur)", false)
+			return
+		}
+		if !u.yayin.ses {
+			u.paylasSes(u.ayar.Ses.YayinAygit)
+		}
+		if u.yayin.ekran == nil {
+			u.paylasEkran(0)
+		} else if u.yayin.ekransiz {
+			u.ekranGizle(false)
+		}
+	case "ekran":
+		no, _ := strconv.Atoi(kalan) // yazılmadıysa 0: birincil monitör
+		if strings.HasPrefix(sadelestir(kalan), "tum") {
+			no = -1
+		}
+		u.paylasEkran(no)
+	case "ses":
+		aygit := u.ayar.Ses.YayinAygit
+		if kalan != "" {
+			var err error
+			if aygit, err = u.aygitSec(kalan, false); err != nil {
+				u.durum(err.Error(), true)
+				return
+			}
+		}
+		if u.yayin.ses {
+			if u.yayin.sesAygit == aygit {
+				u.durum("Ses zaten paylaşılıyor.", false)
+				return
+			}
+			u.motor.Paylasim(false, "")
+		}
+		u.ayar.Ses.YayinAygit = aygit
+		u.ayarKaydet()
+		u.paylasSes(aygit)
+	case "gizle":
+		u.ekranGizle(true)
+	case "goster":
+		u.ekranGizle(false)
+	case "dur", "bitir", "kapat":
+		ne := sadelestir(kalan)
+		u.paylasimiBitir(ne != "ses", ne != "ekran")
+	default:
+		u.durum("Kullanım: /paylaş · /paylaş ekran [no|tümü] · /paylaş ses [aygıt|uygulamalar] · /paylaş gizle|göster · /paylaş dur [ekran|ses]", true)
+	}
+}
+
+func (u *Uygulama) kEkranlar(string) {
+	switch ekran.Oturum() {
+	case "wayland":
+		u.ui.Yaz("Wayland: paylaşılacak ekranı (ya da pencereyi) masaüstünün seçim penceresi sorar; seçim hatırlanır." + u.ui.Soluk(" (başka bir ekran seçmek için: /ayar ekran-seçimi sıfırla)"))
+	case "x11", "windows":
+		ml, err := ekran.Monitorler()
+		if err != nil {
+			u.durum("Monitörler okunamadı: "+err.Error(), true)
+			return
+		}
+		for _, m := range ml {
+			u.ui.Yaz("  " + m.String())
+		}
+		u.ui.Yaz(u.ui.Soluk("  /paylaş ekran <no> (ya da tümü); numarasız: birincil monitör"))
+	default:
+		u.durum("Masaüstü oturumu bulunamadı.", true)
+	}
 }

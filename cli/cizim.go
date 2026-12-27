@@ -107,9 +107,3 @@ func kareFarki(onceki, k *ekranKaresi) string {
 	}
 	return b.String()
 }
-
-// kisalt: en çok n karakter.
-func kisalt(s string, n int) string {
-	r := []rune(s)
-	return string(r[:min(n, len(r))])
-}

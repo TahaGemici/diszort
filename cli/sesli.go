@@ -36,6 +36,19 @@ func (u *Uygulama) sesAc(kanal string) {
 	u.yokla() // yanıt gelmezse bağlantı ölüdür: yenilenir, girişten vazgeçilir (bkz. baglantiKoptu)
 }
 
+func (u *Uygulama) kSes(arg string) {
+	if sesliler := u.kanalAdlari("ses"); arg == "" && len(sesliler) == 1 {
+		arg = sesliler[0]
+	}
+	if k := u.kanalBul(arg, "ses"); k != nil {
+		u.sesAc(k.ID)
+	} else if arg == "" {
+		u.durum("Hangi kanal? /ses <kanal> (/kanallar)", true)
+	} else {
+		u.durum("Böyle bir sesli kanal yok: "+arg+" (/kanallar)", true)
+	}
+}
+
 // sesGirisiBasarisiz: kanal dolu ya da silinmiş, yanıt gelmedi. Başka bir kanaldayken yenisine girilemediyse
 // eskisinde kalınır; yeniden bağlanınca yerim dolmuşsa çıkılır.
 func (u *Uygulama) sesGirisiBasarisiz() {
@@ -164,6 +177,26 @@ func (u *Uygulama) sessizBildir() {
 }
 
 // ---------------------------------------------------------------- kanaldakiler
+
+func (u *Uygulama) kisiGirdi(m Gelen) {
+	if m.Kanal != u.sesKanal {
+		return
+	}
+	u.esGirdi(m.Ad, m.Devam)
+	if !m.Devam {
+		u.ui.Yaz(u.ui.Soluk("· ") + u.ui.Ad(m.Ad) + u.ui.Soluk(" sesli kanala girdi"))
+		u.ton("kisi-girdi")
+	}
+}
+
+func (u *Uygulama) kisiCikti(m Gelen) {
+	if m.Kanal != u.sesKanal || u.esler[m.Ad] == nil {
+		return
+	}
+	u.esKapat(m.Ad)
+	u.ui.Yaz(u.ui.Soluk("· ") + u.ui.Ad(m.Ad) + u.ui.Soluk(" sesli kanaldan çıktı"))
+	u.ton("kisi-cikti")
+}
 
 // esGirdi: kişi kanalda. devam: o (ya da ben) yeniden bağlandı, aramızdaki bağlantı sürüyor olabilir.
 func (u *Uygulama) esGirdi(ad string, devam bool) {

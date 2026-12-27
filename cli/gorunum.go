@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -57,6 +58,63 @@ func (e *TamEkran) baslik(g int, kanalDa bool) string {
 	return u.ui.cubuk(sol, sag, g, !e.bolmeOdak)
 }
 
+// durumParcalari: sohbetin durum çubuğunda: bağlantı, sesli kanal, kapıdakiler, aktarımlar, mikrofon
+// denemesi, yeni sürüm.
+func (u *Uygulama) durumParcalari() []string {
+	var ses, aktarim, yeniSurum string
+	if u.sesKanal != "" {
+		durum := "mik açık"
+		switch {
+		case u.ayar.Ses.Sagir:
+			durum = "sağır"
+		case u.ayar.Ses.MikKapali:
+			durum = "mik kapalı"
+		case !u.mikVar:
+			durum = "yalnızca dinliyor"
+		}
+		ses = fmt.Sprintf("[♪ %s · %s · %d kişi", u.kanalAdi(u.sesKanal), durum, u.esSayisi()+1)
+		if u.yayinVar() {
+			ses += " · " + u.yayinOzeti()
+		}
+		ses = u.ui.Yesil(ses + "]")
+	} else if u.sesGirisi != "" {
+		ses = u.ui.Soluk("[sesli kanala giriliyor…]")
+	}
+	if a := u.aktarimOzeti(); a != "" {
+		aktarim = u.ui.Mavi("[" + a + "]")
+	}
+	if u.guncelleme != nil {
+		yeniSurum = u.ui.Mavi("[yeni sürüm " + u.guncelleme.Surum + ": güncelle]")
+	}
+	return dolular(u.baglantiParcasi(), ses, u.kapidakiler(), aktarim, u.denemeParcasi(), yeniSurum)
+}
+
+func dolular(p ...string) []string {
+	return slices.DeleteFunc(p, func(s string) bool { return s == "" })
+}
+
+// baglantiParcasi: bağlantıda bir sorun varsa ya da henüz girilmediyse.
+func (u *Uygulama) baglantiParcasi() string {
+	switch {
+	case u.bekleyenIstek:
+		return u.ui.Sari("[izin bekleniyor · iptal]")
+	case u.bagli:
+		return ""
+	case u.oturumVardi:
+		return u.ui.Sari("[bağlantı koptu]")
+	case u.asama != "" || u.durduruldu:
+		return u.ui.Soluk("[bağlı değil]")
+	}
+	return u.ui.Soluk("[bağlanıyor…]")
+}
+
+func (u *Uygulama) kapidakiler() string {
+	if len(u.istekler) == 0 {
+		return ""
+	}
+	return u.ui.Sari(fmt.Sprintf("[kapıda %d]", len(u.istekler)))
+}
+
 func sunucuAdi(adres string) string {
 	if v, err := url.Parse(adres); err == nil && v.Host != "" {
 		return v.Host
@@ -82,10 +140,7 @@ func (e *TamEkran) kenarCubugu(w, h int) []string {
 		s = append(s, " "+ui.Soluk("komut: kabul <ad>"), "")
 	}
 	baslik("YAZILI")
-	for _, k := range u.kanallar {
-		if k.Tur != "yazi" {
-			continue
-		}
+	for _, k := range u.turdeki("yazi") {
 		sag := ""
 		if u.bahsedilen[k.ID] {
 			sag = ui.Vurgu("@")
@@ -104,14 +159,11 @@ func (e *TamEkran) kenarCubugu(w, h int) []string {
 	}
 	s = append(s, "")
 	baslik("SESLİ")
-	for _, k := range u.kanallar {
-		if k.Tur != "ses" {
-			continue
-		}
+	for _, k := range u.turdeki("ses") {
 		ad := "♪ " + k.Ad
 		sag := ""
 		if len(k.Kisiler) > 0 {
-			sag = ui.Soluk(fmt.Sprintf("%d", len(k.Kisiler)))
+			sag = ui.Soluk(fmt.Sprint(len(k.Kisiler)))
 		}
 		if k.ID == u.sesKanal {
 			ad = ui.Yesil(ui.Kalin(ad))
@@ -123,9 +175,7 @@ func (e *TamEkran) kenarCubugu(w, h int) []string {
 	}
 	s = append(s, "")
 	baslik(fmt.Sprintf("ÇEVRİMİÇİ · %d", len(u.kimler)))
-	adlar := slices.Clone(u.kimler)
-	slices.SortFunc(adlar, func(a, b string) int { return cmp.Compare(trKucuk(a), trKucuk(b)) })
-	for _, ad := range adlar {
+	for _, ad := range slices.SortedFunc(slices.Values(u.kimler), func(a, b string) int { return cmp.Compare(trKucuk(a), trKucuk(b)) }) {
 		s = append(s, "  "+ui.Ad(ad))
 	}
 	s = sigdir(s, h, " "+ui.Soluk("…"))
@@ -226,7 +276,7 @@ func (e *TamEkran) sohbet(w, h int) []string {
 		return orta(ui.Soluk("bağlanıyor…"))
 	case u.aktifKanal == "":
 		return orta(ui.Soluk("Yazılı kanal yok (komut: kanal ekle yazı <ad>)"))
-	case len(u.mesajlar) == 0 && u.gecmisIstegi.kanal != "":
+	case len(u.mesajlar) == 0 && u.istenenSayfa == 0:
 		return orta(ui.Soluk("yükleniyor…"))
 	case len(u.mesajlar) == 0:
 		return orta(ui.Soluk("Henüz mesaj yok. İlk mesajı sen yaz."))
@@ -247,8 +297,8 @@ func (e *TamEkran) sohbet(w, h int) []string {
 			ters = append(ters, ui.Soluk(kes("── #"+u.kanalAdi(u.aktifKanal)+" kanalının başı ──", w)))
 		} else {
 			ters = append(ters, ui.Soluk("daha eski mesajlar yükleniyor…"))
-			if e.kaydirma+h >= len(ters) && u.gecmisIstegi.kanal == "" && u.bagli {
-				u.gecmisIste(ms[0].ID, 0)
+			if e.kaydirma+h >= len(ters) && u.istenenSayfa != ms[0].ID && u.bagli {
+				u.gecmisIste(ms[0].ID)
 			}
 		}
 		e.kaydirma = min(e.kaydirma, max(0, len(ters)-h))
@@ -298,6 +348,18 @@ func (e *TamEkran) bilgiSatiri() string {
 		return " " + ui.Soluk(y)
 	}
 	return " " + ui.Soluk("Alt+→ komutlar · Alt+↑↓ kanal · PgUp/PgDn kaydır · Alt+M mik · Alt+D sağır · Ctrl+C kapat")
+}
+
+func (u *Uygulama) yazanlar() string {
+	maps.DeleteFunc(u.yaziyorlar, func(_ string, z time.Time) bool { return time.Since(z) > 5*time.Second })
+	adlar := slices.Sorted(maps.Keys(u.yaziyorlar))
+	switch {
+	case len(adlar) == 0:
+		return ""
+	case len(adlar) > 3:
+		return strings.Join(adlar[:3], ", ") + " ve diğerleri yazıyor…"
+	}
+	return strings.Join(adlar, ", ") + " yazıyor…"
 }
 
 // istem: yazma satırının başı.

@@ -2,6 +2,8 @@ package main
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/mattn/go-runewidth"
@@ -11,193 +13,135 @@ import (
 // (grapheme) göre ölçülür: Türkçe harfler 1, Çince/Japonca ve emojiler 2 sütun. Renk (SGR) dışındaki
 // kaçış dizileri (ör. bağlantılar) ve denetim karakterleri atılır: ekranın düzeni bozulmasın.
 
-// kume: SGR kaçışı (g < 0), satır sonu ("\n", g = 0) ya da bir harf kümesi (g = genişliği).
+const renkBitti = "\x1b[0m"
+
+// kume: bir harf kümesi, satır sonu ("\n") ya da renk kaçışı (g < 0); g: genişliği.
 type kume struct {
 	s string
 	g int
 }
 
-func parcala(s string) []kume {
-	var ps []kume
+func parcala(s string) (ps []kume) {
 	for len(s) > 0 {
 		if s[0] == 0x1b {
-			n, sgr := kacisBoyu(s)
-			if sgr {
+			n, renk := kacisBoyu(s)
+			if renk {
 				ps = append(ps, kume{s[:n], -1})
 			}
 			s = s[n:]
 			continue
 		}
-		i := strings.IndexByte(s, 0x1b)
-		if i < 0 {
-			i = len(s)
-		}
-		k := graphemes.FromString(s[:i])
-		for k.Next() {
-			h := k.Value()
-			switch {
+		yazi, _, _ := strings.Cut(s, "\x1b")
+		for k := graphemes.FromString(yazi); k.Next(); {
+			switch h := k.Value(); {
 			case h == "\n" || h == "\r\n":
-				ps = append(ps, kume{"\n", 0})
+				ps = append(ps, kume{"\n", 1})
 			case h == "\t":
 				ps = append(ps, kume{"    ", 4})
-			case denetimMi(h):
-			default:
+			case !denetimMi(h):
 				ps = append(ps, kume{h, runewidth.StringWidth(h)})
 			}
 		}
-		s = s[i:]
+		s = s[len(yazi):]
 	}
 	return ps
 }
 
-// denetimMi: ekrana yazılmayacak tek karakter (C0, DEL, C1).
 func denetimMi(h string) bool {
-	r := []rune(h)
-	if len(r) != 1 {
-		return false
-	}
-	return r[0] < 0x20 || (r[0] >= 0x7f && r[0] < 0xa0)
+	r, n := utf8.DecodeRuneInString(h)
+	return n == len(h) && unicode.IsControl(r)
 }
 
-// kacisBoyu: s[0] == ESC. Dönüş: dizinin bayt boyu ve renk (SGR) olup olmadığı.
+// kacisBoyu: s'nin başındaki kaçış dizisinin boyu ve renk (SGR) olup olmadığı.
 func kacisBoyu(s string) (int, bool) {
-	if len(s) < 2 {
-		return len(s), false
-	}
-	switch s[1] {
-	case '[':
+	switch {
+	case strings.HasPrefix(s, "\x1b["):
 		for i := 2; i < len(s); i++ {
-			if s[i] >= 0x40 && s[i] <= 0x7e {
+			if s[i] >= '@' && s[i] <= '~' {
 				return i + 1, s[i] == 'm'
 			}
 		}
-		return len(s), false
-	case ']':
+	case strings.HasPrefix(s, "\x1b]"): // BEL ya da ESC \ ile biter
 		for i := 2; i < len(s); i++ {
 			if s[i] == 0x07 {
 				return i + 1, false
 			}
-			if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+			if strings.HasPrefix(s[i:], "\x1b\\") {
 				return i + 2, false
 			}
 		}
-		return len(s), false
+	default:
+		return min(2, len(s)), false
 	}
-	return 2, false
+	return len(s), false
 }
 
-// sgrDurumu: bas'tan sonra ps'deki renk kaçışları işlenince geçerli olan renk (sıfırlamada boşalır).
-func sgrDurumu(bas string, ps []kume) string {
-	d := bas
+func genislik(ps []kume) (g int) {
 	for _, p := range ps {
-		if p.g < 0 {
-			if p.s == "\x1b[0m" || p.s == "\x1b[m" {
-				d = ""
-			} else {
-				d += p.s
-			}
-		}
-	}
-	return d
-}
-
-func genislik(ps []kume) int {
-	g := 0
-	for _, p := range ps {
-		if p.g > 0 {
-			g += p.g
-		}
+		g += max(0, p.g)
 	}
 	return g
 }
 
+// gorunur: renkli metnin ekrandaki genişliği.
+func gorunur(s string) int { return genislik(parcala(s)) }
+
 // sar: renkli metni en çok w sütunluk satırlara böl (sözcük arasından; sözcük sığmıyorsa harften).
 // İlk satırdan sonrakiler girinti kadar boşlukla başlar; renk satırdan satıra taşınır.
 func sar(s string, w, girinti int) []string {
-	if w < 2 {
-		w = 2
-	}
+	w = max(2, w)
 	if girinti > w/2 {
 		girinti = 0
 	}
 	var satirlar []string
-	durum := ""
-	ilk := true
-	var cur []kume
-	curW := 0
-	limit := func() int {
-		if ilk {
-			return w
-		}
-		return w - girinti
-	}
+	renk, sinir := "", w // satırın başında geçerli olan renk; satırın sütunları
 	yaz := func(ps []kume) {
 		var b strings.Builder
-		if !ilk {
-			b.WriteString(strings.Repeat(" ", girinti))
-		}
-		b.WriteString(durum)
-		renkli := durum != ""
+		b.WriteString(strings.Repeat(" ", w-sinir) + renk)
+		renkli := renk != ""
 		for _, p := range ps {
 			b.WriteString(p.s)
 			if p.g < 0 {
 				renkli = true
+				if renk += p.s; p.s == renkBitti || p.s == "\x1b[m" {
+					renk = ""
+				}
 			}
 		}
 		if renkli {
-			b.WriteString("\x1b[0m")
+			b.WriteString(renkBitti)
 		}
 		satirlar = append(satirlar, strings.TrimRight(b.String(), " "))
-		durum = sgrDurumu(durum, ps)
-		ilk = false
+		sinir = w - girinti
 	}
-	// tasir: satır sığmıyorsa böl (sözcük arasından ya da harften), sığana kadar.
-	tasir := func() {
-		for curW > limit() {
-			// Sığan en uzun baş ve onun içindeki son boşluk.
-			g, kes, bosluk := 0, 0, -1
-			for i, p := range cur {
-				if p.g > 0 && g+p.g > limit() {
-					break
-				}
-				if p.g > 0 {
-					g += p.g
-				}
-				kes = i + 1
-				if p.s == " " && i > 0 {
-					bosluk = i
-				}
-			}
-			if bosluk > 0 {
-				yaz(cur[:bosluk])
-				durum = sgrDurumu(durum, cur[bosluk:bosluk+1])
-				cur = append([]kume(nil), cur[bosluk+1:]...)
-			} else {
-				if kes == 0 {
-					kes = 1 // tek harf bile sığmıyor (çok dar): yine de ilerle
-				}
-				yaz(cur[:kes])
-				cur = append([]kume(nil), cur[kes:]...)
-			}
-			curW = genislik(cur)
-		}
-	}
+	var satir []kume
+	g := 0
 	for _, p := range parcala(s) {
 		if p.s == "\n" {
-			yaz(cur)
-			cur, curW = nil, 0
+			yaz(satir)
+			satir, g = nil, 0
 			continue
 		}
-		cur = append(cur, p)
-		if p.g > 0 {
-			curW += p.g
-			if curW > limit() {
-				tasir()
+		satir = append(satir, p)
+		for g += max(0, p.g); g > sinir; g = genislik(satir) {
+			sigan := len(satir)
+			for g > sinir {
+				sigan--
+				g -= max(0, satir[sigan].g)
 			}
+			son, kalan := max(1, sigan), max(1, sigan) // çok dar: tek harf bile sığmasa da ilerlenir
+			for i := sigan; i > 0; i-- {
+				if satir[i].s == " " {
+					son, kalan = i, i+1
+					break
+				}
+			}
+			yaz(satir[:son])
+			satir = satir[kalan:]
 		}
 	}
-	if len(cur) > 0 || len(satirlar) == 0 {
-		yaz(cur)
+	if len(satir) > 0 || len(satirlar) == 0 {
+		yaz(satir)
 	}
 	return satirlar
 }
@@ -207,67 +151,28 @@ func kes(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	ps := parcala(s)
-	toplam := 0
-	for _, p := range ps {
-		if p.g > 0 {
-			toplam += p.g
-		} else if p.s == "\n" {
-			toplam++
-		}
-	}
-	sinir := w
-	if toplam > w {
-		sinir = w - 1
+	ps, sinir, devam := parcala(s), w, ""
+	if genislik(ps) > w {
+		sinir, devam = w-1, "…"
 	}
 	var b strings.Builder
 	g := 0
-	renkli := false
 	for _, p := range ps {
-		if p.g < 0 {
-			b.WriteString(p.s)
-			renkli = true
-			continue
-		}
-		h, hg := p.s, p.g
-		if h == "\n" {
-			h, hg = " ", 1
-		}
-		if g+hg > sinir {
+		if g += max(0, p.g); g > sinir {
 			break
 		}
-		b.WriteString(h)
-		g += hg
-	}
-	if toplam > w {
-		b.WriteString("…")
-	}
-	if renkli {
-		b.WriteString("\x1b[0m")
-	}
-	return b.String()
-}
-
-// gorunur: renkli metnin ekrandaki genişliği.
-func gorunur(s string) int {
-	g := 0
-	for _, p := range parcala(s) {
-		if p.g > 0 {
-			g += p.g
-		} else if p.s == "\n" {
-			g++
+		if p.g < 0 {
+			devam = strings.TrimSuffix(devam, renkBitti) + renkBitti
 		}
+		b.WriteString(strings.ReplaceAll(p.s, "\n", " "))
 	}
-	return g
+	return b.String() + devam
 }
 
 // doldur: tam w sütun (kırp ya da sağına boşluk).
 func doldur(s string, w int) string {
 	s = kes(s, w)
-	if n := w - gorunur(s); n > 0 {
-		s += strings.Repeat(" ", n)
-	}
-	return s
+	return s + strings.Repeat(" ", max(0, w-gorunur(s)))
 }
 
 // iki: sol ve sağ parça tam w sütunda (sağdaki sağa yaslı; sığmazsa sol kırpılır).
@@ -276,6 +181,11 @@ func iki(sol, sag string, w int) string {
 	if sg >= w {
 		return doldur(sag, w)
 	}
-	sol = kes(sol, w-sg-1)
-	return sol + strings.Repeat(" ", max(1, w-gorunur(sol)-sg)) + sag
+	return doldur(sol, w-sg-1) + " " + sag
+}
+
+// kisalt: en çok n karakter.
+func kisalt(s string, n int) string {
+	r := []rune(s)
+	return string(r[:min(n, len(r))])
 }

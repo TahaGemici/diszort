@@ -171,37 +171,33 @@ func (e *TamEkran) grupDegisti(eski, yeni string) {
 	e.kanalDegisti()
 }
 
-// yeriTut: geçmişe bakılırken mesajlar değişecek (yenisi, eskisi eklenir; silineni gider). Dönen işlev,
-// değişiklikten sonra görünen yeri geri bulur: alttaki satırın mesajı yine altta kalır.
-func (e *TamEkran) yeriTut() func() {
-	ms, w := e.u.mesajlar, max(10, e.sohbetG)
-	if e.kaydirma == 0 || len(ms) == 0 {
-		return func() {}
+// yeriKoru: geçmişe bakılırken mesajlar değişiyor (yenisi, eskisi eklenir; silineni gider): alttaki satırın
+// mesajı yine altta kalır.
+func (e *TamEkran) yeriKoru(eski, yeni []Mesaj) {
+	if e.kaydirma == 0 || len(eski) == 0 {
+		return
 	}
-	i, kalan := len(ms)-1, e.kaydirma
+	w := max(10, e.sohbetG)
+	i, kalan := len(eski)-1, e.kaydirma
 	for ; i > 0; i-- {
-		n := len(e.blok(ms, i, w))
+		n := len(e.blok(eski, i, w))
 		if kalan < n {
 			break
 		}
 		kalan -= n
 	}
-	id := ms[i].ID
-	return func() {
-		ms, alt := e.u.mesajlar, 0
-		for i := len(ms) - 1; i >= 0 && ms[i].ID >= id; i-- {
-			if ms[i].ID == id {
-				alt += kalan
-			} else {
-				alt += len(e.blok(ms, i, w))
-			}
+	e.kaydirma = 0
+	for j := len(yeni) - 1; j >= 0 && yeni[j].ID >= eski[i].ID; j-- {
+		if yeni[j].ID == eski[i].ID {
+			e.kaydirma += kalan
+		} else {
+			e.kaydirma += len(e.blok(yeni, j, w))
 		}
-		e.kaydirma = alt
 	}
 }
 
 // altaEklendi: geçmişe bakılırken alta gelen mesajlar bilgi satırında sayılır.
-func (e *TamEkran) altaEklendi(liste []Mesaj) {
+func (e *TamEkran) altaEklendi(liste ...Mesaj) {
 	for _, m := range liste {
 		if e.kaydirma > 0 && m.Ad != e.u.ben {
 			e.yeniAltta++

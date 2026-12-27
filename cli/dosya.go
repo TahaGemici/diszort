@@ -113,6 +113,29 @@ func (u *Uygulama) dosyaBul(ara string) (*dosyaKaydi, error) {
 	return u.dosyalar.gorulenler[i], nil
 }
 
+// dosyayla: numarası ya da adı yazılan dosyayla yapılan iş.
+func dosyayla(f func(*Uygulama, *dosyaKaydi)) func(*Uygulama, string) {
+	return func(u *Uygulama, arg string) {
+		if k, err := u.dosyaBul(arg); err != nil {
+			u.durum(err.Error(), true)
+		} else {
+			f(u, k)
+		}
+	}
+}
+
+func boyutYaz(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%d KB", (n+512)/1024)
+	case n < 1<<30:
+		return strings.Replace(fmt.Sprintf("%.1f MB", float64(n)/(1<<20)), ".", ",", 1)
+	}
+	return strings.Replace(fmt.Sprintf("%.1f GB", float64(n)/(1<<30)), ".", ",", 1)
+}
+
 func (u *Uygulama) sunulanlarGeldi(idler []string) {
 	u.dosyalar.sunulanlar = map[string]bool{}
 	for _, id := range idler {
@@ -121,6 +144,15 @@ func (u *Uygulama) sunulanlarGeldi(idler []string) {
 }
 
 // ---------------------------------------------------------------- paylaşma
+
+func (u *Uygulama) kDosya(arg string) {
+	yollar := yollariAyir(arg)
+	if len(yollar) == 0 {
+		u.durum("Kullanım: /dosya <yol> [yol…] (Tab tamamlar; dosyayı terminale sürükleyebilirsin)", true)
+		return
+	}
+	u.dosyalariPaylas(yollar)
+}
 
 func (u *Uygulama) dosyalariPaylas(yollar []string) {
 	if u.aktifKanal == "" || !u.bagli {

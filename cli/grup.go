@@ -344,3 +344,16 @@ func (u *Uygulama) grubaGec(g Grup) {
 	}
 	u.onayla(fmt.Sprintf("%s grubuna geçince %s. Geçilsin mi?", g.Ad, strings.Join(olacaklar, " ve ")), gec)
 }
+
+func (u *Uygulama) sunucuBilgisiGeldi(m Gelen) {
+	var mesajSayisi, dosyaSayisi float64
+	json.Unmarshal(m.Mesaj, &mesajSayisi)
+	json.Unmarshal(m.Dosya, &dosyaSayisi)
+	bos := "bilinmiyor"
+	if m.BosAlan != nil {
+		bos = boyutYaz(int64(*m.BosAlan))
+	}
+	u.ui.Yaz(u.ui.Kalin(u.grup.Ad) + u.ui.Soluk(" · "+u.ayar.Sunucu))
+	u.ui.Yaz(fmt.Sprintf("  veritabanı %s · %d mesaj · %d dosya kaydı · boş alan %s · sürüm %s", boyutYaz(int64(m.Veritabani)), int64(mesajSayisi), int64(dosyaSayisi), bos, m.Surum))
+	u.ui.Yaz(u.ui.Soluk("  mesajlar yalnızca sunucuda, 1 hafta durur"))
+}
