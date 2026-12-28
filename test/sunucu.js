@@ -136,7 +136,7 @@ const DENEMELER = {
 		assert.equal(b.giris.type, 'bekleniyor');
 		a.yolla({ type: 'giris-karari', id: (await a.bekle('giris-istegi')).id, kabul: true });
 		await b.bekle('hazir');
-		assert.match(s.gunluk, /bora girmek istiyor[\s\S]*bora kabul edildi \(ayşe\)/);
+		await kosul('günlüğe yazıldı', () => /bora girmek istiyor[\s\S]*bora kabul edildi \(ayşe\)/.test(s.gunluk));
 		a.close();
 		b.close();
 		await kosul('ikisi de çıktı', async () => (await s.grup()).cevrimici === 0);
