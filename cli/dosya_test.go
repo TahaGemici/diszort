@@ -213,6 +213,21 @@ func TestKopaKopaIndirme(t *testing.T) {
 	if !akt.bitti {
 		t.Fatal("ilerlemeyen indirme bırakılmadı")
 	}
+
+	// Paylaşanın dönmesi iki dakika beklenir; bu arada benim bağlantım koptuysa o sayılmaz.
+	akt = gelenIndirme(t, u, "bora")
+	bekle := func(bagli bool) {
+		u.bagli = bagli
+		for range 41 {
+			u.yenidenIste(akt)
+		}
+	}
+	if bekle(false); akt.bitti {
+		t.Fatal("kendi kopukluğum paylaşana sayıldı")
+	}
+	if bekle(true); !akt.bitti {
+		t.Fatal("dönmeyen paylaşan beklenmeye devam edildi")
+	}
 }
 
 // uzakEs: dosya bağlantısının öbür ucu (başka birinin programı). tasi: uygulamanın yolladığı sinyalleri
@@ -298,7 +313,8 @@ func TestDosyaIstegiKaybolmaz(t *testing.T) {
 	}
 }
 
-// Veri kanalı açıldı ama paylaşan yanıt vermiyor (programı donmuş): sonsuza dek beklenmez, yeniden istenir.
+// Veri kanalı açıldı ama paylaşan yanıt vermiyor (programı donmuş): sonsuza dek beklenmez, yeniden istenir. Sunucu
+// "çevrimdışı" derse beklenmez; kurulmuş bağlantı ise onsuz da sürer.
 func TestYanitVermeyenPaylasan(t *testing.T) {
 	defer func(s time.Duration) { yanitSuresi = s }(yanitSuresi)
 	yanitSuresi = 3 * time.Second // kanal bu sürede açılmalı
@@ -308,12 +324,25 @@ func TestYanitVermeyenPaylasan(t *testing.T) {
 	uzak, tasi := uzakEs(t, u, gidenler)
 	uzak.OnDataChannel(func(*webrtc.DataChannel) {}) // kabul eder, yanıtlamaz (yoksa pion kapatır)
 	akt := gelenIndirme(t, u, "bora")
+	ulasilamadi := func() {
+		u.dosyaSinyaliGeldi("bora", json.RawMessage(fmt.Sprintf(`{"tur":"ulasilamadi","bag":%q}`, akt.bag.id)))
+	}
+	u.indirmeKanaliAc(akt)
+	if ulasilamadi(); akt.bag != nil || akt.durum != "bekliyor" {
+		t.Fatal("çevrimdışı paylaşan beklendi")
+	}
+	akt.zaman.Stop()
+	akt.deneme = 0
+	gidenler()
 	u.indirmeKanaliAc(akt)
 	dc := akt.kanal
 	donene(t, u, "kanal açıldı", func() bool {
 		tasi()
 		return dc.ReadyState() == webrtc.DataChannelStateOpen
 	})
+	if ulasilamadi(); akt.bag == nil {
+		t.Fatal("kurulmuş bağlantı kapatıldı")
+	}
 	donene(t, u, "yanıt gelmeyince yeniden denenir", func() bool { return akt.deneme == 1 && akt.durum == "bekliyor" })
 }
 

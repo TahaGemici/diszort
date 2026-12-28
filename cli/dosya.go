@@ -372,14 +372,6 @@ func (u *Uygulama) dosyaSinyaliGeldi(ad string, ham json.RawMessage) {
 	if ad == "" || json.Unmarshal(ham, &v) != nil {
 		return
 	}
-	if v.Tur == "ulasilamadi" {
-		for _, b := range u.dosyalar.baglar {
-			if b.ad == ad {
-				u.bagKapat(b, ad+" çevrimdışı", true)
-			}
-		}
-		return
-	}
 	bag := u.dosyalar.baglar[v.Bag]
 	if v.Tur == "teklif" && v.Sdp != nil && bagKalibi.MatchString(v.Bag) && (bag == nil || bag.ad == ad && !bag.alici) {
 		u.dosyaTeklifiGeldi(ad, v.Bag, *v.Sdp, bag)
@@ -401,6 +393,8 @@ func (u *Uygulama) dosyaSinyaliGeldi(ad string, ham json.RawMessage) {
 		}
 	case v.Tur == "kapat":
 		u.bagKapat(bag, "Karşı taraf bağlantıyı kapattı", true)
+	case v.Tur == "ulasilamadi" && bag.pc.ConnectionState() != webrtc.PeerConnectionStateConnected:
+		u.bagKapat(bag, ad+" çevrimdışı", true)
 	}
 }
 

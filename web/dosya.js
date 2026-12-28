@@ -157,7 +157,7 @@ function dosyaSinyaliGeldi({ from: ad, veri }) {
 	if (veri.tur === 'yanit') bag?.pc.setRemoteDescription(veri.sdp).catch(() => bagKapat(bag, 'Bağlantı kurulamadı'));
 	if (veri.tur === 'aday') bag?.pc.addIceCandidate(veri.aday).catch(() => {});
 	if (veri.tur === 'kapat' && bag) bagKapat(bag, 'Karşı taraf bağlantıyı kapattı', false);
-	if (veri.tur === 'ulasilamadi') for (const b of dosyaBaglari.values()) if (b.ad === ad) bagKapat(b, `${ad} çevrimdışı`, false);
+	if (veri.tur === 'ulasilamadi' && bag && bag.pc.connectionState !== 'connected') bagKapat(bag, `${ad} çevrimdışı`, false);
 }
 
 function kanalaYaz(kanal, nesne) {
@@ -389,7 +389,7 @@ function aktarimKoptu(akt, neden) {
 }
 function yenidenIste(akt) {
 	if (bagliyim && sunulanlar.has(akt.id)) return kanalAc(akt);
-	if (++akt.bekleme > 40) return indirmeBitti(akt, `${akt.kisi} geri gelmedi; aktarım durdu.`);
+	if (bagliyim && ++akt.bekleme > 40) return indirmeBitti(akt, `${akt.kisi} geri gelmedi; aktarım durdu.`);
 	akt.zaman = setTimeout(() => yenidenIste(akt), 3000);
 }
 

@@ -616,7 +616,7 @@ function yardimcilar(w, d, oc) {
 		async kopsun() {
 			const once = oc.wsler.length;
 			oc.ws.close();
-			for (let i = 0; i < 100 && oc.wsler.length === once; i++) await bekle(50);
+			for (let i = 0; i < 1000 && oc.wsler.length === once; i++) await bekle(50);
 			await bekle(20);
 		},
 

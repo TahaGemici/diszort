@@ -418,7 +418,9 @@ func (u *Uygulama) yenidenIste(akt *gelenAktarim) {
 	case akt.bekleme == 40:
 		u.indirmeBitti(akt, akt.sahip+" geri gelmedi; aktarım durdu.")
 	default:
-		akt.bekleme++
+		if u.bagli {
+			akt.bekleme++ // benim bağlantım koptuysa paylaşan bekletmiş sayılmaz
+		}
 		akt.zaman = u.sonra(3*time.Second, func() { u.yenidenIste(akt) })
 	}
 }

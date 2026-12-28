@@ -131,6 +131,40 @@ module.exports = {
 		denetle('ilerlemeyen indirme bırakılır', !ilerlemeyen);
 	},
 
+	'kopukluk: kurulmuş aktarım sürer; kendi bağlantımız koptuysa paylaşandan vazgeçilmez': async () => {
+		const s = await girisli();
+		s.w.localStorage.setItem('dosya-yazici', 'bellek');
+		const id = '4'.repeat(24);
+		const ulasilamadi = () => {
+			const teklif = s.gidenler('dosya-sinyal').findLast((m) => m.veri.tur === 'teklif');
+			s.gelsin({ type: 'dosya-sinyal', from: 'bora', veri: { tur: 'ulasilamadi', bag: teklif.veri.bag } });
+		};
+		s.gelsin({ type: 'dosya-durum', sunulan: [id] });
+		s.yazi(1, '', { dosya: { id, ad: 'film.mkv', boyut: 100 } });
+		s.dugme('İndir', kartBul(s, id)).click();
+		await bekle(20);
+		ulasilamadi();
+		await bekle(1100);
+		const [ilk, pc] = s.oc.pcler;
+		denetle('paylaşan çevrimdışıysa beklenmeden yeniden denenir', ilk.kapandi && !!pc);
+		const [kanal] = pc.veri;
+		pc.connectionState = 'connected';
+		kanal.ac();
+		kanal.gelsin({ tamam: true, boyut: 100 });
+		kanal.gelsin(new ArrayBuffer(60));
+		ulasilamadi();
+		denetle('kurulmuş bağlantı sunucusuz da sürer', !pc.kapandi && kanal.readyState === 'open');
+		kanal.close();
+		await s.kopsun();
+		await bekle(300000);
+		await s.kopsun();
+		await s.hazir({ sunulanDosyalar: [id] });
+		await bekle(3100);
+		const son = s.oc.pcler.at(-1).veri.at(-1);
+		son.ac();
+		denetle('uzun kopukluktan sonra kaldığı yerden istenir', JSON.parse(son.gonderilen[0]).baslangic === 60, son.gonderilen[0]);
+	},
+
 	'paylaşan yanıt vermezse (sayfası donmuş) sonsuza dek beklenmez': async () => {
 		const s = await girisli();
 		const { w } = s;
