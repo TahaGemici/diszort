@@ -46,7 +46,7 @@ function sesKatil(m) {
 	for (const ad of m.kisiler) esGirdi(ad, devam);
 	if (!sesIsleri.length) sesIsleri = [setInterval(kurtarmaTuru, 1000), setInterval(calmaTuru, 1000), setInterval(istatistikTuru, 2000), setInterval(() => taniGonder(taniVeri()), 10000)];
 	if (yeni) {
-		sesGirisi = null;
+		sesGirisi = donulecek = null;
 		sesGirisZamani = Date.now();
 		durum(`${kanalAdi(sesKanal)} kanalına girdin.` + (mikHatasi ? ` (${mikHatasi}; yalnızca dinliyorsun)` : ''));
 		sesCal('giris');
@@ -63,6 +63,7 @@ function sesKapat(bildir = true) {
 	if (bildir && bagliyim && (vardi || sesGirisi)) gonder({ type: 'ses-cik' });
 	sesKanal = '';
 	sesGirisi = null;
+	if (bagliyim) donulecek = null; // bağlantı koptuysa dönünce yeniden denenir
 	for (const ad of esler.keys()) esKapat(ad);
 	sesIsleri.splice(0).forEach(clearInterval);
 	if (vardi) sesCal('cikis');

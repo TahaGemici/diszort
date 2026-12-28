@@ -308,6 +308,45 @@ module.exports = {
 		denetle('arka plandayken girilen kanal da not edilir', /sesli-sohbet/.test(s.w.sessionStorage.getItem('ses-devam')), s.w.sessionStorage.getItem('ses-devam'));
 	},
 
+	'önceki sayfanın kanalına dönerken bağlantı koparsa yeniden bağlanınca girilir; vazgeçilirse girilmez': async () => {
+		const donen = async () => {
+			const s = await girisli({ oturumDepo: { 'ses-devam': JSON.stringify({ grup: 'g1', kanal: 'sesli-sohbet', zaman: saat.simdi }) } });
+			await bekle(600);
+			return s;
+		};
+		const yenidenBaglan = async (s) => {
+			await s.kopsun();
+			await s.hazir();
+			await bekle(600);
+			return s.say('ses-gir');
+		};
+		const s = await donen();
+		denetle('yanıtı gelmeyen giriş yeniden bağlanınca yinelenir', s.say('ses-gir') === 1 && (await yenidenBaglan(s)) === 2);
+		s.sesGirdi([]);
+		s.oc.ws.close();
+		s.tikla('ben-kapat');
+		await bekle(5000);
+		await s.hazir();
+		await bekle(600);
+		denetle('kopukken kanaldan ayrılan geri sokulmaz', s.say('ses-gir') === 2);
+
+		const vazgecen = await donen();
+		vazgecen.tikla('ben-kapat');
+		denetle('girerken vazgeçen de', vazgecen.son('ses-cik') && (await yenidenBaglan(vazgecen)) === 1);
+
+		const devreden = await donen();
+		devreden.gelsin({ type: 'oturum-devralindi', message: 'Bu hesapla başka bir sekmede ya da cihazda girildi.' });
+		devreden.tikla('burada-devam');
+		await bekle(40);
+		await devreden.hazir();
+		await bekle(600);
+		denetle('oturumu başka sekmeye geçen de', devreden.say('ses-gir') === 1);
+
+		const dolu = await donen();
+		dolu.gelsin({ type: 'hata', kod: 'ses-dolu', message: 'Bu sesli kanal dolu.' });
+		denetle('kanalda yer kalmamışsa bir daha denenmez', (await yenidenBaglan(dolu)) === 1);
+	},
+
 	'yanıt uygulanırken bağlantı baştan kurulursa yenisi kurulur': async () => {
 		const s = await girisli();
 		await s.seseGir(['bora']);

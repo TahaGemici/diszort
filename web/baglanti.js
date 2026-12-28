@@ -173,10 +173,8 @@ function oturumHazir(m) {
 	kanallarGeldi(m);
 	uyeleriCiz();
 	mikCiz();
-	if (ilk) {
-		kanalSec(ilkKanal(), false);
-		seseGeriDon();
-	} else {
+	if (ilk) kanalSec(ilkKanal(), false);
+	else {
 		durum('Yeniden bağlandın.');
 		gecmisIste(0);
 		gidenleriSor();
@@ -188,6 +186,7 @@ function oturumHazir(m) {
 			gonder({ type: 'ses-gir', kanal: sesKanal, devam: true, sessiz: mikSessizMi(), sagir: ayar.sagir, yayin: yayinBilgisi() });
 		} else gonder({ type: 'ses-cik' }); // kopukken ayrıldıysam sunucu yerimi hâlâ tutuyordur
 	}
+	seseGeriDon();
 	if (paylasimlarim.size) sunduklarimiBildir();
 	sunulanlarGeldi({ sunulan: m.sunulanDosyalar });
 	sesPaneliCiz();
@@ -216,6 +215,7 @@ function anahtarSil() {
 function oturumuBitir(metin = '', hata = true) {
 	durduruldu = true;
 	bagliyim = oturumVardi = bekleyenIstek = false;
+	donulecek = null;
 	soketBirak();
 	sesKapat(false);
 	istekleriTemizle();
@@ -287,17 +287,17 @@ function sayfayiYenile() {
 }
 
 // Sesli kanaldayken sayfa yenilenirse ya da arka planda tarayıcı tarafından kapatılırsa (bazı telefonlarda sık
-// olur) dönünce kanala kendiliğinden girilir. Öne gelince ve kanaldan çıkınca not silinir. Gruba girilene dek
-// (güncellemeden sonra herkes sırayla girer) önceki sayfanın notuna dokunulmaz.
+// olur) dönünce kanala kendiliğinden girilir. Öne gelince ve kanaldan çıkınca not silinir.
+let donulecek = oturumAl('ses-devam'); // önceki sayfanın notu: { grup, kanal, zaman }; kanala girilene ya da vazgeçilene dek
 function sesiNotEt(kapanacak = document.visibilityState === 'hidden') {
-	if (!oturumVardi || (yenilenecek && durduruldu)) return;
-	oturumYaz('ses-devam', kapanacak && sesKanal ? { grup: grup.id, kanal: sesKanal, zaman: Date.now() } : null);
+	if (yenilenecek && durduruldu) return;
+	const not = sesKanal ? { grup: grup.id, kanal: sesKanal, zaman: Date.now() } : donulecek;
+	oturumYaz('ses-devam', kapanacak ? not : null);
 }
 function seseGeriDon() {
-	const not = oturumAl('ses-devam');
-	if (not?.grup !== grup.id || Date.now() - not.zaman > 10 * 60000 || !kanalBilgi(not.kanal)) return;
+	if (donulecek?.grup !== grup.id || Date.now() - donulecek.zaman > 10 * 60000 || !kanalBilgi(donulecek.kanal)) return;
 	durum('Sesli kanala geri dönülüyor…');
-	setTimeout(() => sesAc(not.kanal), 300);
+	setTimeout(() => bagliyim && donulecek && sesAc(donulecek.kanal), 300);
 }
 
 // ---------------------------------------------------------------- gruplar
