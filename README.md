@@ -103,7 +103,7 @@ Sürümlerin adı çıktıkları dakikadır (`v26.12.25_18_30`).
 | `TURN_PORT` | 3478 | STUN/TURN (UDP ve TCP) |
 | `RELAY_MIN_PORT`, `RELAY_MAX_PORT` | 49152, 61000 | TURN aktarımının UDP portları |
 | `GIRIS_ARALIK_MS` | 10000 | giriş freni: bir gruba iki giriş denemesinin arası |
-| `SES_ASKI_MS` | 60000 | bağlantısı kopanın sesli kanaldaki yeri bu kadar korunur |
+| `SES_ASKI_MS` | 60000 | bağlantısı kopanın sesli kanaldaki yeri en az bu kadar korunur |
 | `OTOMATIK_GUNCELLEME` | 1 | 0: kendini güncellemez |
 | `GUNCELLEME_ARALIGI_MS` | 3600000 | yeni sürüme bakma aralığı |
 | `TANI` | 1 | 0: ses teşhisi yazılmaz |

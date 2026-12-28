@@ -159,7 +159,6 @@ function yayiniBirak() {
 }
 function yayinDurdur() {
 	yayiniBirak();
-	for (const es of esler.values()) es.izliyor = true; // bir sonraki paylaşım herkese yine kendiliğinden gider
 	yayinMenuKapat();
 	yayinDegisti();
 }
@@ -172,11 +171,8 @@ function izlemeAyarla(es, izle) {
 	izleBildir(es);
 	yayinlarCiz();
 }
-// Paylaşana söylenir; bağlantı yokken seçildiyse dönünce (bkz. esGirdi).
-function izleBildir(es) {
-	es.izleGitmedi = !bagliyim;
-	gonder({ type: 'izle', to: es.ad, izle: es.izliyorum });
-}
+// Paylaşana söylenir. İkimizden biri kopuksa ulaşmaz: kanalda her (yeniden) görüşünce yinelenir (esGirdi).
+const izleBildir = (es) => gonder({ type: 'izle', to: es.ad, izle: es.izliyorum });
 function izleGeldi({ from, izle }) {
 	const es = esler.get(from);
 	if (!es) return;
@@ -191,7 +187,7 @@ function yayinDurumlariDegisti(onceki) {
 		const eski = onceki.get(es.ad)?.yayin;
 		const yeni = sesDurumlari.get(es.ad)?.yayin;
 		if (eski && !yeni) {
-			es.izliyorum = true; // bir sonraki paylaşımı yine kendiliğinden izlenir
+			if (!es.izliyorum) izlemeAyarla(es, true); // bir sonraki paylaşımı yine kendiliğinden izlenir
 			sesCal('kisi-cikti');
 		} else if (!eski && yeni) {
 			durum(yeni.goruntu ? `${es.ad} ekranını paylaşıyor.` : `${es.ad} ekransız paylaşıyor (yalnızca ses).`);

@@ -84,7 +84,7 @@ module.exports = {
 		denetle('sesi geldikçe kartı ışır', kart().classList.contains('ses-var'));
 		susturDugmesi().click();
 		await bekle(150);
-		denetle('yalnızca bende susar, hatırlanır; kartı ışımaz', yayin.oge.muted && s.w.localStorage.getItem('yayin-sustur-zeynep') === '1' && kart().classList.contains('susturuldu') && !kart().classList.contains('ses-var') && !s.say('izle'));
+		denetle('yalnızca bende susar, hatırlanır; kartı ışımaz', yayin.oge.muted && s.w.localStorage.getItem('yayin-sustur-zeynep') === '1' && kart().classList.contains('susturuldu') && !kart().classList.contains('ses-var') && s.gidenler('izle').every((m) => m.izle));
 		susturDugmesi().click();
 		denetle('susturma kalkar', !yayin.oge.muted && !s.w.localStorage.getItem('yayin-sustur-zeynep'));
 		s.kaydir(kart().querySelector('.yayin-ses input.ses-seviye'), 40);
@@ -93,8 +93,11 @@ module.exports = {
 		denetle('ekranını gösterince görüntü alanı açılır', !gizliMi('.yayin-sahne') && /ekranını gösteriyor/.test(s.durum()), s.durum());
 		s.dugme('Görüntüyü kapat', kart()).click();
 		denetle('görüntüyü kapatınca paylaşana söylenir, sesi sürer', s.son('izle').to === 'zeynep' && s.son('izle').izle === false && gizliMi('.yayin-sahne') && !gizliMi('.yayin-ses') && s.dugme('Görüntüyü aç', kart()));
+		const kez = s.say('izle', 'zeynep');
+		s.gelsin({ type: 'ses-kisi-girdi', kanal: 'sesli-sohbet', ad: 'zeynep', devam: true });
+		denetle('paylaşan kopup dönünce yinelenir (o yokken söylenen ulaşmaz)', s.say('izle', 'zeynep') === kez + 1 && s.son('izle').izle === false);
 		s.seslidekiler({ taha: {}, bora: {}, zeynep: {} });
-		denetle('bitince kartı kalkar; sonraki paylaşımı yine izlenir', !kart() && s.es('zeynep').izliyorum && !yayin.olcer);
+		denetle('bitince kartı kalkar; sonraki paylaşımı yine izlenir', !kart() && s.es('zeynep').izliyorum && s.son('izle').izle === true && !yayin.olcer);
 	},
 
 	'ekran paylaşımı: tarayıcıdan durdurulur; ses ya da izin gelmezse': async () => {

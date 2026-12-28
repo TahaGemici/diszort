@@ -1,7 +1,7 @@
 // Sesli kanal: girme ve çıkma, eşler arası bağlantı, kalitesi ve onarımı, RED, debug paneli.
 'use strict';
 
-const { KANALLAR, RED_ONDE, UC_KANALLI, bekle, denetle, girisli, saat } = require('./sahte');
+const { GIRILMIS, KANALLAR, RED_ONDE, UC_KANALLI, bekle, denetle, girisli, kur, saat } = require('./sahte');
 
 const bolumler = (sdp) => sdp.split('m=').slice(1); // konuşma, paylaşılan ses, görüntü
 const icerir = (metin, ...parcalar) => parcalar.every((x) => metin.includes(x));
@@ -119,6 +119,33 @@ module.exports = {
 		const once = onarim();
 		await bekle(60000);
 		denetle('sunucuya bağlı değilken denenmez', onarim() === once && s.w.eval('esler.size') === 2, onarim());
+	},
+
+	'sunucu yeniden başlayınca henüz dönmeyen beklenir; süren ses erken kesilmez': async () => {
+		const s = await girisli();
+		await s.seseGir(['bora']);
+		await s.yanitla('bora');
+		await s.oc.baglansin();
+		const { pc } = s.es('bora');
+		const don = async (...kisiler) => {
+			await s.hazir();
+			await bekle(3000);
+			s.sesGirdi(kisiler, 'sesli-sohbet', true);
+		};
+		await s.kopsun();
+		await don();
+		await bekle(20000);
+		s.oc.sunucuSustu = true; // şimdi bizim bağlantımız sessizce öldü: bora'nın döndüğü duyulmaz
+		const baglanti = s.oc.wsler.length;
+		for (let i = 0; i < 60 && s.oc.wsler.length === baglanti; i++) await bekle(1000);
+		s.oc.sunucuSustu = false;
+		await don('bora');
+		await bekle(60000);
+		denetle('sunucunun duyulmadığı süre sayılmaz', !pc.kapandi && s.es('bora').pc === pc && s.oc.pcler.length === 1);
+		await s.kopsun();
+		await don();
+		await bekle(70000);
+		denetle('dönmeyenin bağlantısı kapatılır', pc.kapandi && !s.es('bora'));
 	},
 
 	'ICE adayları: açıklamadan önce gelen onu, yeni oturumunki yeni teklifi bekler': async () => {
@@ -267,6 +294,31 @@ module.exports = {
 		const [yeni, eski] = [await donen(1), await donen(20)];
 		denetle('arka planda kapatılan sayfa açılınca sesli kanala geri girer', yeni.son('ses-gir')?.kanal === 'sesli-sohbet' && !yeni.w.sessionStorage.getItem('ses-devam'));
 		denetle('10 dakikadan eski not yok sayılır', !eski.say('ses-gir'));
+
+		// Güncellemeden sonra herkes sırayla girer; beklerken başka sekmeye bakılabilir.
+		const s = kur({ depo: GIRILMIS, oturumDepo: { 'ses-devam': JSON.stringify({ grup: 'g1', kanal: 'sesli-sohbet', zaman: saat.simdi }) } });
+		await bekle(40);
+		s.gorunurluk('hidden');
+		s.gorunurluk('visible');
+		await s.hazir();
+		await bekle(600);
+		denetle('girişi beklerken sekme değişse de kanala döner', s.son('ses-gir')?.kanal === 'sesli-sohbet');
+		s.gorunurluk('hidden');
+		s.sesGirdi(['bora']);
+		denetle('arka plandayken girilen kanal da not edilir', /sesli-sohbet/.test(s.w.sessionStorage.getItem('ses-devam')), s.w.sessionStorage.getItem('ses-devam'));
+	},
+
+	'yanıt uygulanırken bağlantı baştan kurulursa yenisi kurulur': async () => {
+		const s = await girisli();
+		await s.seseGir(['bora']);
+		const eski = s.es('bora').pc;
+		eski.setRemoteDescription = () => new Promise(() => {}); // kapanan bağlantının sözü sonuçlanmaz
+		await s.yanitla('bora');
+		s.gelsin({ type: 'yenile', from: 'bora', oturum: s.es('bora').oturum, tam: true });
+		await bekle(40);
+		await s.yanitla('bora');
+		const { pc } = s.es('bora');
+		denetle('yeni bağlantının yanıtı uygulanır', eski.kapandi && pc !== eski && pc.signalingState === 'stable', pc.signalingState);
 	},
 
 	'RED iki ses kanalında önde; çözülemeyen RED o kişiyle bırakılır': async () => {

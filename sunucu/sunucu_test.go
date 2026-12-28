@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -320,6 +321,38 @@ func TestMetin(t *testing.T) {
 			t.Errorf("%q, beklenen %q", d[0], d[1])
 		}
 	}
+}
+
+// Herkes birden kopunca (ör. vekil yeniden başladı) giriş freni dönenleri sırayla alır: sonuncunun da sesli kanaldaki yeri
+// durur (yeri düşenin ötekilerle süren sesi kesilirdi).
+func TestHerkesKopunca(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, g := denemeSunucusu(t)
+		s.a.girisAralik = 10 * time.Second
+		s.kilit.Lock()
+		defer s.kilit.Unlock()
+		kanal := g.kanallar[slices.IndexFunc(g.kanallar, func(k kanal) bool { return k.Tur == "ses" })].ID
+		for i := range 10 {
+			sesGir(kisiEkle(g, fmt.Sprintf("kişi%d", i)), gonderilen(o{"kanal": kanal}))
+		}
+		onceki := slices.Clone(g.koltuklar)
+		for b := range g.baglantilar {
+			g.baglantiKoptu(b)
+		}
+		for _, k := range onceki {
+			for bekle := g.girisFreni(); bekle > 0; bekle = g.girisFreni() {
+				s.kilit.Unlock()
+				time.Sleep(bekle + time.Second)
+				s.kilit.Lock()
+			}
+			b := baglantiEkle(g)
+			g.oturumAc(b, k.ad, "", kanal)
+			sesGir(b, gonderilen(o{"kanal": kanal, "devam": true}))
+		}
+		if !slices.Equal(onceki, g.koltuklar) {
+			t.Fatalf("yerini koruyan: %d, olmalı: %d", len(slices.DeleteFunc(slices.Clone(onceki), func(k *koltuk) bool { return !slices.Contains(g.koltuklar, k) })), len(onceki))
+		}
+	})
 }
 
 // Telefon arka planda ağı bir süre bekletince (yoklamalara yanıt yok) bağlantı hemen düşmemeli.

@@ -289,6 +289,9 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 			// TURN yeniden başladıysa üzerinden akan bağlantılar birazdan ölür: karşı taraf kanalda görününce yenilenir.
 			for _, es := range u.esler {
 				es.turnYenile = turnYenilendi && es.yol == "TURN"
+				if !es.bekleniyor.IsZero() {
+					es.bekleniyor = time.Now() // ben yokken dönmüş olabilir: birazdan söylenir
+				}
 			}
 			u.gonder(map[string]any{"type": "ses-gir", "kanal": u.sesKanal, "devam": true, "sessiz": u.mikSessizMi(), "sagir": u.ayar.Ses.Sagir, "yayin": u.yayinBilgisi()})
 		} else {

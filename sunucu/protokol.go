@@ -31,7 +31,8 @@ package main
 //	                                           bağlantısının kimliği (eskisine ait yanıt/aday ayıklanır)
 //	{type:'yenile', to, oturum, tam, teklif}   yanıtlayandan teklif edene: bağlantımız bozuk, ICE'yi yenile
 //	                                           (tam: baştan kur; teklif: yalnızca yeni teklif ver)
-//	{type:'izle', to, izle}                    paylaşılan ekranı izle / kapat (kapatana görüntü gönderilmez)
+//	{type:'izle', to, izle}                    paylaşılan ekranı izle / kapat (kapatana görüntü gönderilmez);
+//	                                           değişince ve kanalda her (yeniden) görüşünce
 //
 //	{type:'dosya-paylas', kanal, id, ad, boyut, tur}
 //	                                           sohbete kaydı yazılır, dosya gönderende kalır. id: 24 hex

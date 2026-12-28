@@ -207,11 +207,6 @@ func (u *Uygulama) yayinBirak(ekran, ses bool) {
 		y.ekran.Durdur()
 		y.ekran, y.ekransiz = nil, false
 	}
-	if !u.yayinVar() {
-		for _, es := range u.esler {
-			es.izliyor = true // bir sonraki paylaşım herkese yine kendiliğinden gider
-		}
-	}
 	u.yayinDegisti()
 }
 
@@ -225,19 +220,13 @@ func (u *Uygulama) izleGeldi(ad string, izle bool) {
 	}
 }
 
-// izlemiyorum: terminal görüntü göstermez: paylaşan boşuna göndermesin (sesi yine gelir).
-func (u *Uygulama) izlemiyorum(es *Es) {
-	u.gonder(map[string]any{"type": "izle", "to": es.ad, "izle": false})
-}
-
 // yayinDurumlariDegisti: kanaldakilerin paylaşımı değişti (onceki: eski durumlar).
 func (u *Uygulama) yayinDurumlariDegisti(onceki map[string]SesKisi) {
 	yaz := func(ad, ne string) { u.ui.Yaz(u.ui.Soluk("· ") + u.ui.Ad(ad) + u.ui.Soluk(" "+ne)) }
-	for ad, es := range u.esler {
+	for ad := range u.esler {
 		eski, yeni := onceki[ad].Yayin, u.sesDurumlari[ad].Yayin
 		switch {
 		case eski != nil && yeni == nil:
-			u.izlemiyorum(es) // bir sonrakini herkese yeniden gönderir
 			yaz(ad, "paylaşımı bitirdi")
 			u.ton("kisi-cikti")
 		case eski == nil && yeni != nil:

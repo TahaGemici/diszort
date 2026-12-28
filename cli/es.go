@@ -221,7 +221,7 @@ func (u *Uygulama) rtcpOku(es *Es, s *webrtc.RTPSender, sayac *gidenSayac) {
 	}
 }
 
-// izGeldi: eşten gelen iz. Ses çalınır; görüntü burada gösterilmez, okunup atılır (bkz. izlemiyorum).
+// izGeldi: eşten gelen iz. Ses çalınır; görüntü burada gösterilmez, okunup atılır.
 func (u *Uygulama) izGeldi(es *Es, tr *webrtc.TrackRemote, r *webrtc.RTPReceiver) {
 	if tr.Kind() == webrtc.RTPCodecTypeVideo {
 		go func() {
@@ -447,7 +447,6 @@ func (u *Uygulama) esDurumDegisti(es *Es) {
 	u.taniGonder(map[string]any{"olay": "durum", "es": es.ad, "durum": es.durum.String()})
 	if es.bagli() {
 		es.sorunBasi, es.kurtarma = time.Time{}, 0
-		u.izlemiyorum(es)
 		go u.esiOlc(es, es.pc)
 	} else if es.sorunBasi.IsZero() {
 		es.sorunBasi = time.Now()
@@ -461,20 +460,21 @@ func (u *Uygulama) esDurumDegisti(es *Es) {
 // kurtarmaTuru: saniyede bir: bozulan ya da kurulamayan bağlantılar onarılır; denemeler gittikçe seyrekleşir.
 // Sunucuya bağlı değilken yapılacak bir şey yoktur.
 func (u *Uygulama) kurtarmaTuru() {
+	if !u.bagli {
+		return
+	}
 	for _, es := range u.esler {
 		koptu := es.pc == nil || es.durum == webrtc.PeerConnectionStateFailed || es.durum == webrtc.PeerConnectionStateClosed
 		if !es.bekleniyor.IsZero() {
-			// Bağlantısı sağlamsa ses sürer; giriş freni herkesi sırayla aldığı için dönmesi uzun sürebilir.
+			// Bağlantısı sağlamsa ses sürer; giriş freni herkesi sırayla aldığı için dönmesi uzun sürebilir. Sunucuyu
+			// duymadığımız süre sayılmaz: bu arada dönmüş olabilir.
 			sure := 25 * time.Second
 			if !koptu {
 				sure = max(sure, time.Duration(u.girisAraligi*float64(len(u.esler)+1)+15000)*time.Millisecond)
 			}
-			if time.Since(es.bekleniyor) > sure {
+			if u.sonSunucu.Sub(es.bekleniyor) > sure {
 				u.esKapat(es.ad)
 			}
-			continue
-		}
-		if !u.bagli {
 			continue
 		}
 		if es.pc == nil {

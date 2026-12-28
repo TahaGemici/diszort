@@ -42,7 +42,7 @@ function sesKatil(m) {
 	if (!devam) for (const ad of esler.keys()) esKapat(ad);
 	sesKanal = m.kanal;
 	// Listede olmayan birazdan dönebilir (sunucu yeniden başladı): bağlantısı hemen kapatılmaz.
-	for (const es of esler.values()) if (!m.kisiler.includes(es.ad)) es.bekleniyor ||= Date.now();
+	for (const es of esler.values()) if (!m.kisiler.includes(es.ad)) es.bekleniyor = Date.now();
 	for (const ad of m.kisiler) esGirdi(ad, devam);
 	if (!sesIsleri.length) sesIsleri = [setInterval(kurtarmaTuru, 1000), setInterval(calmaTuru, 1000), setInterval(istatistikTuru, 2000), setInterval(() => taniGonder(taniVeri()), 10000)];
 	if (yeni) {
@@ -51,6 +51,7 @@ function sesKatil(m) {
 		durum(`${kanalAdi(sesKanal)} kanalına girdin.` + (mikHatasi ? ` (${mikHatasi}; yalnızca dinliyorsun)` : ''));
 		sesCal('giris');
 		mikrofonuUydur(); // yanıt yoldayken susturulmuş ya da susturma kalkmış olabilir
+		sesiNotEt(); // ya da sayfa arka plana alınmış
 	}
 	ekraniAcikTut();
 	arkaPlandaTut(yeni);
@@ -153,7 +154,7 @@ function esGirdi(ad, devam) {
 	if (!devam) esKapat(ad);
 	const es = esler.get(ad) || esOlustur(ad);
 	es.bekleniyor = 0;
-	if (es.izleGitmedi) izleBildir(es);
+	izleBildir(es);
 	if (!es.pc) {
 		if (es.teklifci) pcKur(es);
 		else if (devam) yenileIste(es); // onda eski bir bağlantı kalmış olabilir; yenisini kursun
@@ -210,6 +211,8 @@ function pcKur(es, oturum = rastgele(12)) {
 	const pc = (es.pc = new RTCPeerConnection(pcAyari()));
 	es.oturum = oturum;
 	es.sonTeklif = '';
+	// Kapanan bağlantının bekleyen işi hiç sonuçlanmaz (W3C): uygulanmakta olan yanıt, yenisinin yanıtını bekletmesin.
+	if (es.teklifci) es.kuyruk = Promise.resolve();
 	es.olusturma = es.sorunBasi = Date.now();
 	pc.onicecandidate = ({ candidate }) => candidate && gonder({ type: 'ice', to: es.ad, ice: candidate, oturum });
 	pc.onicecandidateerror = (e) => taniGonder({ olay: 'ice-hata', es: es.ad, kod: e.errorCode, metin: e.errorText, url: e.url });
@@ -346,7 +349,6 @@ function esDurumDegisti(es) {
 	if (d === 'connected') {
 		es.baglandiZaman = Date.now();
 		bitHiziAyarla(es);
-		if (!es.izliyorum) izleBildir(es);
 	}
 	es.sorunBasi = d === 'connected' ? 0 : es.sorunBasi || Date.now();
 	esDurumuYaz(es);
@@ -357,16 +359,17 @@ function esDurumDegisti(es) {
 // Saniyede bir: bozulan ya da kurulamayan bağlantılar onarılır; denemeler gittikçe seyrekleşir. Sunucuya bağlı değilken
 // yapılacak bir şey yoktur.
 function kurtarmaTuru() {
+	if (!bagliyim) return;
 	const simdi = Date.now();
 	for (const es of esler.values()) {
 		const d = es.pc?.connectionState;
 		if (es.bekleniyor) {
-			// Bağlantısı sağlamsa ses sürer; giriş freni herkesi sırayla aldığı için dönmesi uzun sürebilir.
+			// Bağlantısı sağlamsa ses sürer; giriş freni herkesi sırayla aldığı için dönmesi uzun sürebilir. Sunucuyu
+			// duymadığımız süre sayılmaz: bu arada dönmüş olabilir.
 			const sirasi = sunucu.girisAralikMs * (esler.size + 1) + 15000;
-			if (simdi - es.bekleniyor > (!d || d === 'failed' ? 25000 : Math.max(25000, sirasi))) esKapat(es.ad);
+			if (sonIleti - es.bekleniyor > (!d || d === 'failed' ? 25000 : Math.max(25000, sirasi))) esKapat(es.ad);
 			continue;
 		}
-		if (!bagliyim) continue;
 		if (!d) {
 			// Yanıtlayan teklifi bekler; gelmezse ister.
 			if (es.teklifci) pcKur(es);

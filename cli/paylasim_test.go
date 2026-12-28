@@ -66,8 +66,7 @@ func TestAcilanEkrandanVazgecilir(t *testing.T) {
 	}
 }
 
-// Ekranımı izlemeyi kapatan, ses paylaşımı sürerken ekran kapatılıp açılınca da izlemez (görüntü ona da
-// gidiyordu); paylaşım tümüyle bitince bir sonraki yine herkese gider.
+// Ekranımı izlemeyi kapatana, ekran kapatılıp açılınca da görüntü gitmez; paylaşım bitince izleyen yeniden söyler.
 func TestIzlemeyenIzlemezKalir(t *testing.T) {
 	deneme.Ekran(t)
 	u, _ := seslide(t, "zeynep")
@@ -89,6 +88,7 @@ func TestIzlemeyenIzlemezKalir(t *testing.T) {
 		t.Fatal("ekran yeniden açılınca izlemeyene de gidiyor")
 	}
 	u.satirGeldi("/paylaş dur")
+	gelsin(t, u, `{"type":"izle","from":"zeynep","izle":true}`)
 	if s := komutlarda(u); !es.izliyor || u.yayinVar() || !strings.Contains(s, "Paylaşım bitti.") {
 		t.Fatalf("paylaşım bitince: izliyor %v, %q", es.izliyor, s)
 	}

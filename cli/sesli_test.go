@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ func TestGirerkenSusturma(t *testing.T) {
 
 // Sunucu yeniden başlayınca kanaldakiler sırayla döner: henüz dönmeyenin süren paylaşımı bitmiş sayılmaz.
 func TestSunucuBaslarkenPaylasim(t *testing.T) {
-	u, gidenler := seslide(t, "zeynep", "ali") // ali paylaşıyor
+	u, _ := seslide(t, "zeynep", "ali") // ali paylaşıyor
 	kanal := func(kisiler string) {
 		gelsin(t, u, `{"type":"kanallar","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli Sohbet","tur":"ses","kisiler":[%s]}]}`, kisiler)
 	}
@@ -127,16 +128,60 @@ func TestSunucuBaslarkenPaylasim(t *testing.T) {
 	komutlarda(u)
 	kanal(`{"ad":"zeynep"}`)
 	kanal(`{"ad":"ali","yayin":{"goruntu":true}},{"ad":"zeynep"}`)
-	if s := komutlarda(u); s != "" || len(turleri(gidenler(), "izle")) != 0 {
+	if s := komutlarda(u); s != "" {
 		t.Fatalf("paylaşım bitip başlamış sayıldı: %q", s)
 	}
 	kanal(`{"ad":"ali"},{"ad":"zeynep"}`)
 	if s := komutlarda(u); !strings.Contains(s, "ali paylaşımı bitirdi") {
 		t.Fatalf("biten paylaşım yazılmadı: %q", s)
 	}
-	if g := turleri(gidenler(), "izle"); len(g) != 1 || g[0]["to"] != "ali" || g[0]["izle"] != false {
-		t.Fatalf("terminal izlemediğini yeniden söylemeli: %v", g)
+}
+
+// Sunucu yeniden başlayınca henüz dönmeyen beklenir. Sunucunun duyulmadığı süre sayılmaz: o sırada dönmüş olabilir.
+func TestDonmeyenBeklenir(t *testing.T) {
+	u, _ := seslide(t, "ali")
+	gelsin(t, u, hazirIletisi)
+	eskiden := time.Now().Add(-time.Minute)
+	u.esler["ali"].bekleniyor, u.sonSunucu = eskiden, eskiden.Add(20*time.Second)
+	u.kurtarmaTuru()
+	if u.esler["ali"] == nil {
+		t.Fatal("sunucunun duyulmadığı süre sayıldı")
 	}
+	u.sonSunucu = time.Now()
+	gelsin(t, u, hazirIletisi)
+	u.kurtarmaTuru()
+	if u.esler["ali"] == nil {
+		t.Fatal("yeniden bağlanınca kanaldakiler söylenmeden kapatıldı")
+	}
+	u.esler["ali"].bekleniyor = eskiden
+	u.kurtarmaTuru()
+	if u.esler["ali"] != nil {
+		t.Fatal("dönmeyen kişi kaldı")
+	}
+}
+
+// Terminal görüntü göstermez. Bunu kanaldakilere hem girince hem biri dönünce söyler: arada söylenen ulaşmamış, karşı
+// taraf da bizi baştan eklemiş olabilir.
+func TestIzlemedigiSoylenir(t *testing.T) {
+	u, gidenler := seslide(t)
+	soylenen := func(kime ...string) {
+		t.Helper()
+		var adlar []string
+		for _, g := range turleri(gidenler(), "izle") {
+			if g["izle"] != false {
+				t.Fatalf("izliyor dendi: %v", g)
+			}
+			adlar = append(adlar, g["to"].(string))
+		}
+		if !slices.Equal(adlar, kime) {
+			t.Fatalf("söylenen: %v, olmalı: %v", adlar, kime)
+		}
+	}
+	gelsin(t, u, `{"type":"ses-girdi","kanal":"s1","kisiler":["zeynep","ali"],"devam":true}`)
+	soylenen("zeynep", "ali")
+	gelsin(t, u, `{"type":"ses-kisi-girdi","kanal":"s1","ad":"ali","devam":true}`)
+	soylenen("ali")
+	u.sesKapat(true)
 }
 
 // İki uygulama: teklif, yanıt ve adaylar birbirine taşınır.

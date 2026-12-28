@@ -125,6 +125,8 @@ func (g *grup) askiyaAl(b *baglanti) {
 		g.sesCikar(b)
 		return
 	}
+	// Giriş freni dönenleri sırayla alır: herkes birden koptuysa (ör. vekil yeniden başladı) sonuncuya da yetsin.
+	sure = max(sure, time.Duration(len(g.koltuklar)+1)*g.s.a.girisAralik)
 	k := b.koltuk
 	b.koltuk = nil
 	k.aski = time.AfterFunc(sure, func() {

@@ -75,7 +75,7 @@ func (u *Uygulama) sesKatil(m Gelen) {
 	u.sesKanal = m.Kanal
 	// Listede olmayan birazdan dönebilir (sunucu yeniden başladı): bağlantısı hemen kapatılmaz.
 	for ad, es := range u.esler {
-		if es.bekleniyor.IsZero() && !slices.Contains(m.Kisiler, ad) {
+		if !slices.Contains(m.Kisiler, ad) {
 			es.bekleniyor = time.Now()
 		}
 	}
@@ -204,6 +204,8 @@ func (u *Uygulama) esGirdi(ad string, devam bool) {
 		u.esKapat(ad)
 	}
 	es := u.esAl(ad)
+	// Terminal görüntü göstermez: paylaşan boşuna göndermesin (sesi yine gelir).
+	u.gonder(map[string]any{"type": "izle", "to": ad, "izle": false})
 	switch {
 	case es.pc == nil:
 		if es.teklifci {

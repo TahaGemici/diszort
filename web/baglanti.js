@@ -184,6 +184,7 @@ function oturumHazir(m) {
 			// TURN yeniden başladıysa üzerinden akan bağlantılar birazdan ölür: işaretlenir, karşı taraf kanalda
 			// görünür görünmez yenilenir (o daha dönmeden gönderilen teklif sunucuda düşerdi).
 			if (m.turnNesli !== onceki.turnNesli) for (const es of esler.values()) es.turnYenile = !!es.yol?.turn;
+			for (const es of esler.values()) if (es.bekleniyor) es.bekleniyor = Date.now(); // ben yokken dönmüş olabilir: birazdan söylenir
 			gonder({ type: 'ses-gir', kanal: sesKanal, devam: true, sessiz: mikSessizMi(), sagir: ayar.sagir, yayin: yayinBilgisi() });
 		} else gonder({ type: 'ses-cik' }); // kopukken ayrıldıysam sunucu yerimi hâlâ tutuyordur
 	}
@@ -286,9 +287,10 @@ function sayfayiYenile() {
 }
 
 // Sesli kanaldayken sayfa yenilenirse ya da arka planda tarayıcı tarafından kapatılırsa (bazı telefonlarda sık
-// olur) dönünce kanala kendiliğinden girilir. Öne gelince ve kanaldan çıkınca not silinir.
+// olur) dönünce kanala kendiliğinden girilir. Öne gelince ve kanaldan çıkınca not silinir. Gruba girilene dek
+// (güncellemeden sonra herkes sırayla girer) önceki sayfanın notuna dokunulmaz.
 function sesiNotEt(kapanacak = document.visibilityState === 'hidden') {
-	if (yenilenecek && durduruldu) return;
+	if (!oturumVardi || (yenilenecek && durduruldu)) return;
 	oturumYaz('ses-devam', kapanacak && sesKanal ? { grup: grup.id, kanal: sesKanal, zaman: Date.now() } : null);
 }
 function seseGeriDon() {
