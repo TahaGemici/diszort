@@ -346,6 +346,33 @@ func TestYanitVermeyenPaylasan(t *testing.T) {
 	donene(t, u, "yanıt gelmeyince yeniden denenir", func() bool { return akt.deneme == 1 && akt.durum == "bekliyor" })
 }
 
+// Paylaşan, aktarım sürerken adını değiştirirse kesilmez: sinyaller yeni adıyla gidip gelir. Değiştirdiği sırada bağlantım
+// kopuksa mesajı yeniden gelince öğrenilir.
+func TestPaylasaninAdiDegisir(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenler := gidenleriTut(u)
+	akt := gelenIndirme(t, u, "bora")
+	u.dosyalar.gorulenler = append(u.dosyalar.gorulenler, akt.dosyaKaydi)
+	defer u.dosyalariKapat()
+	u.indirmeKanaliAc(akt)
+	gidenler()
+	gelsin(t, u, `{"type":"ad-degisti","eski":"bora","yeni":"boran"}`)
+	donene(t, u, "aday gönderildi", func() bool {
+		g := turleri(gidenler(), "dosya-sinyal")
+		if len(g) > 0 && g[0]["to"] != "boran" {
+			t.Fatalf("eski adına gitti: %v", g[0])
+		}
+		return len(g) > 0
+	})
+	u.dosyaSinyaliGeldi("boran", json.RawMessage(fmt.Sprintf(`{"tur":"kapat","bag":%q}`, akt.bag.id)))
+	if akt.bag != nil || akt.sahip != "boran" {
+		t.Fatalf("yeni adıyla gelen sinyal işlenmedi (%s)", akt.sahip)
+	}
+	if k := u.dosyaGoruldu(akt.DosyaBilgi, "bora k."); k.sahip != "bora k." || len(u.dosyalar.gorulenler) != 1 {
+		t.Fatalf("%+v", k)
+	}
+}
+
 // Kapanırken yarım kalan indirmenin dosyası İndirilenler'de bırakılmaz (kaldığı yerden sürmez).
 func TestYarimIndirmeSilinir(t *testing.T) {
 	u := denemeUygulamasi(t)

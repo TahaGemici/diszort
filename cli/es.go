@@ -310,9 +310,12 @@ func (u *Uygulama) sdpGeldi(ad string, sdp *webrtc.SessionDescription, oturum st
 		return
 	}
 	es := u.esAl(ad)
-	uygula := u.teklifiYanitla
+	uygula, tur := u.teklifiYanitla, webrtc.SDPTypeOffer
 	if es.teklifci {
-		uygula = u.yanitiUygula
+		uygula, tur = u.yanitiUygula, webrtc.SDPTypeAnswer
+	}
+	if sdp.Type != tur {
+		return // yön değişmeden önce yola çıkmış (bkz. seslideAdDegisti)
 	}
 	if err := uygula(es, sdp.SDP, oturum); err != nil {
 		u.taniGonder(map[string]any{"olay": "sdp-hata", "es": ad, "tur": sdp.Type.String(), "metin": kisalt(err.Error(), 200)})

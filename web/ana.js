@@ -17,6 +17,7 @@ const ILETILER = {
 
 	kanallar: kanallarGeldi,
 	kimler: kimlerGeldi,
+	'ad-degisti': adDegisti,
 	'giris-istegi': istekGeldi,
 	'istek-kapandi': istekKapandi,
 	'sunucu-bilgi': grupBilgisiGeldi,

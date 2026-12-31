@@ -73,6 +73,13 @@ function sureYaz(sn) {
 	return saat ? `${saat}:${iki(dk)}:${iki(sn % 60)}` : `${dk}:${iki(sn % 60)}`;
 }
 
+// Map'teki kaydı yeni anahtarına taşır (kişi adını değiştirince; bkz. adDegisti).
+function anahtariDegis(harita, eski, yeni) {
+	if (!harita.has(eski)) return;
+	harita.set(yeni, harita.get(eski));
+	harita.delete(eski);
+}
+
 // ---------------------------------------------------------------- simgeler (satır içi SVG)
 
 const SIMGE_HOPARLOR = '<path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z"/>';
@@ -121,6 +128,7 @@ const SIMGELER = {
 	yukari: '<path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/>',
 	geri: '<path d="M20 12H5M11 5.5 4.5 12l6.5 6.5"/>',
 	olcum: '<path d="M4 4v16h16"/><path d="m7.5 14 3.5-4.5 3 3 5-6.5"/>',
+	kalem: '<path d="M4 20l1-4.5L16.5 4a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L8.5 19z"/><path d="m14 6.5 3.5 3.5"/>',
 };
 function ikon(ad) {
 	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -182,23 +190,28 @@ document.addEventListener('click', (e) => {
 	if (pencere && (e.target === pencere || e.target.closest('[data-kapat]'))) pencereKapat(pencere.id);
 });
 
-// Onay (ya da girdi: true ise kanal adı) sorar; boş ad kabul edilmez.
-function sor({ baslik, metin, girdi = false, tamam, tehlike = false, onay }) {
+// Onay ya da bir ad sorar; boş ad kabul edilmez. girdi: { etiket, enUzun, deger: kutuda hazır duran }.
+function sor({ baslik, metin, girdi, tamam, tehlike = false, onay }) {
+	const kutu = $('pencere-girdi');
 	$('pencere-baslik').textContent = baslik;
 	$('pencere-metin').textContent = metin;
-	$('pencere-girdi').hidden = !girdi;
-	$('pencere-girdi').value = '';
+	kutu.hidden = !girdi;
+	kutu.value = girdi?.deger || '';
+	kutu.maxLength = girdi?.enUzun ?? 0;
+	kutu.setAttribute('aria-label', girdi?.etiket || '');
 	$('pencere-tamam').textContent = tamam;
 	$('pencere-tamam').classList.toggle('tehlike', tehlike);
 	$('pencere-form').onsubmit = (e) => {
 		e.preventDefault();
-		const yazilan = $('pencere-girdi').value.trim();
-		if (girdi && !yazilan) return $('pencere-girdi').focus();
+		const yazilan = kutu.value.trim();
+		if (girdi && !yazilan) return kutu.focus();
 		pencereKapat('pencere');
 		onay(yazilan);
 	};
 	pencereAc('pencere');
-	$(girdi ? 'pencere-girdi' : 'pencere-tamam').focus();
+	if (!girdi) return $('pencere-tamam').focus();
+	kutu.focus();
+	kutu.select();
 }
 
 // ---------------------------------------------------------------- ayarlar

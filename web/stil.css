@@ -276,14 +276,18 @@ input[type="range"] { margin: 0; accent-color: var(--vurgu); }
 /* Sesli kanaldayken bağlantının durumu (dokununca debug paneli) ve ayrılma. */
 .ses-baglanti, .ben-kart { display: flex; align-items: center; gap: 4px; flex: none; margin: 0 8px; padding: 8px; background: var(--kart); }
 .ses-baglanti { border-bottom: 1px solid var(--cizgi); border-radius: 10px 10px 0 0; }
-.ses-baglanti-ac { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0 2px; border: 0; background: none; text-align: left; }
+:is(.ses-baglanti-ac, .ad-degistir) { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0 2px; border: 0; background: none; text-align: left; }
 .ses-baglanti .sinyal, .ses-baglanti b { color: var(--yesil-acik); }
 .ses-baglanti.orta :is(.sinyal, b) { color: var(--sari); }
 .ses-baglanti.kotu :is(.sinyal, b) { color: var(--tehlike); }
 .ses-baglanti.bekliyor .sinyal { animation: nabiz 1.2s ease-in-out infinite; }
 .ben-kart { margin-bottom: calc(8px + var(--alt-bosluk)); border-radius: 10px; }
 .ses-baglanti:not([hidden]) + .ben-kart { border-radius: 0 0 10px 10px; }
-.ben-kart .avatar { margin-right: 4px; }
+/* Kendi kartında ada dokununca ad değiştirilir. */
+.ad-degistir { position: relative; border-radius: 6px; }
+.ad-degistir .kalem { position: absolute; left: 22px; bottom: -4px; padding: 3px; border-radius: 50%; background: var(--kart); color: var(--soluk); transition: color var(--gecis); }
+.ad-degistir .ikon { width: 11px; height: 11px; }
+.ad-degistir:hover .kalem { color: var(--parlak); }
 
 /* ---------------------------------------------------------------- sohbet */
 

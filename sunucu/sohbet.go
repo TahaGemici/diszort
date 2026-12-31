@@ -217,10 +217,9 @@ func dosyaSinyal(b *baglanti, m ileti) {
 	if json.Unmarshal(m["veri"], &veri) != nil || veri == nil || !b.hiz("sinyal", 10*time.Second, 600) {
 		return
 	}
-	hedefAd := m.metin("to")
-	hedef := b.g.icerde[hedefAd]
+	hedef := b.g.alici(m)
 	if hedef == nil || hedef == b {
-		b.gonder(o{"type": "dosya-sinyal", "from": kes(hedefAd, enUzunAd), "veri": o{"tur": "ulasilamadi", "bag": kes(veri.metin("bag"), 40)}})
+		b.gonder(o{"type": "dosya-sinyal", "from": kes(m.metin("to"), enUzunAd), "veri": o{"tur": "ulasilamadi", "bag": kes(veri.metin("bag"), 40)}})
 		return
 	}
 	hedef.gonder(o{"type": "dosya-sinyal", "from": b.ad, "veri": m["veri"]})

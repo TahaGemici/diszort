@@ -159,18 +159,33 @@ function mesajiEkle(m, onceki) {
 	const gruplu = !yeniGun && onceki.ad === m.ad && m.zaman - onceki.zaman < 5 * 60000;
 	const saat = el('span', gruplu ? 'yan-saat' : 'saat', saatYaz(m.zaman));
 	saat.title = new Date(m.zaman).toLocaleString('tr-TR', { dateStyle: 'long', timeStyle: 'short' });
-	const ad = el('b', 'ad', m.ad);
-	ad.style.setProperty('--renk', renkBul(m.ad));
 	const metin = metniBol(m.metin);
 	const e = el(
 		'div',
 		'mesaj' + (gruplu ? ' gruplu' : '') + (metin.some((p) => p.className === 'bahsetme') ? ' bahsediliyor' : ''),
 		gruplu ? saat : avatarYap(m.ad),
-		el('div', 'govde', !gruplu && el('div', 'mesaj-ust', ad, saat), m.metin && el('div', 'metin', ...metin), m.dosya && dosyaKarti(m.dosya, m.ad)),
+		el('div', 'govde', !gruplu && el('div', 'mesaj-ust', yazanYap(m.ad), saat), m.metin && el('div', 'metin', ...metin), m.dosya && dosyaKarti(m.dosya, m.ad)),
 	);
 	e.dataset.id = m.id;
 	kap.append(e);
 	return e;
+}
+function yazanYap(ad) {
+	const e = el('b', 'ad', ad);
+	e.style.setProperty('--renk', renkBul(ad));
+	return e;
+}
+// Mesajlar baştan çizilmez: çalan video kesilmesin.
+function mesajlardaAdDegisti(eski, yeni) {
+	for (const m of mesajVerisi) {
+		if (m.ad !== eski) continue;
+		m.ad = yeni;
+		const e = $('mesajlar').querySelector(`.mesaj[data-id="${m.id}"]`);
+		e.querySelector('.avatar')?.replaceWith(avatarYap(yeni));
+		e.querySelector('.mesaj-ust .ad')?.replaceWith(yazanYap(yeni));
+	}
+	anahtariDegis(yaziyorlar, eski, yeni);
+	yaziyorCiz();
 }
 
 // dibe: en alta in. Değilse okunan yer korunur: görünen ilk mesaj, üstüne eski sayfa eklense de altına

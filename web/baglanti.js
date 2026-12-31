@@ -158,15 +158,12 @@ function oturumHazir(m) {
 	iceAyarla(m);
 	grup = m.grup;
 	anahtar = m.anahtar;
-	benimAdim = girisAdi = $('ad').value = m.ad;
 	depoYaz('grup', grup.id); // sonraki açılışta doğrudan bu gruba
 	depoYaz('anahtar-' + grup.id, anahtar);
-	depoYaz('ad', m.ad);
+	if (ilk) adimiYaz(m.ad);
+	else if (m.ad !== benimAdim) adDegisti({ eski: benimAdim, yeni: m.ad }); // değiştirmiştim; haberi gelmeden bağlantı kopmuş
 
 	$('grup-ad').textContent = grup.ad;
-	$('ben-ad').textContent = m.ad;
-	$('ben-avatar').textContent = basHarf(m.ad);
-	$('ben-avatar').style.setProperty('--renk', renkBul(m.ad));
 	baglantiRozeti('');
 	if (acikEkran !== 'gruplar') ekran('uygulama'); // liste, grubun içindeyken açılmış olabilir
 	istekleriTemizle(); // sunucu bekleyen istekleri hemen yeniden gönderir
@@ -176,12 +173,15 @@ function oturumHazir(m) {
 	if (ilk) kanalSec(ilkKanal(), false);
 	else {
 		durum('Yeniden bağlandın.');
+		// Ben yokken adını değiştiren olduysa eldeki mesajlarda eskisiyle kalırdı: yukarı kaydırınca yeniden gelirler.
+		if (onceki.beyazListeAdlari.some((ad) => !m.beyazListeAdlari.includes(ad))) mesajVerisi = mesajVerisi.slice(-1);
 		gecmisIste(0);
 		gidenleriSor();
 		if (sesKanal) {
 			// TURN yeniden başladıysa üzerinden akan bağlantılar birazdan ölür: işaretlenir, karşı taraf kanalda
 			// görünür görünmez yenilenir (o daha dönmeden gönderilen teklif sunucuda düşerdi).
 			if (m.turnNesli !== onceki.turnNesli) for (const es of esler.values()) es.turnYenile = !!es.yol?.turn;
+			for (const ad of esler.keys()) if (!m.beyazListeAdlari.includes(ad)) esKapat(ad); // ben yokken adını değiştirmiş ya da atılmış: dönmez
 			for (const es of esler.values()) if (es.bekleniyor) es.bekleniyor = Date.now(); // ben yokken dönmüş olabilir: birazdan söylenir
 			gonder({ type: 'ses-gir', kanal: sesKanal, devam: true, sessiz: mikSessizMi(), sagir: ayar.sagir, yayin: yayinBilgisi() });
 		} else gonder({ type: 'ses-cik' }); // kopukken ayrıldıysam sunucu yerimi hâlâ tutuyordur
@@ -191,6 +191,14 @@ function oturumHazir(m) {
 	sunulanlarGeldi({ sunulan: m.sunulanDosyalar });
 	sesPaneliCiz();
 	grupBilgisiIste();
+}
+
+function adimiYaz(ad) {
+	benimAdim = girisAdi = $('ad').value = ad;
+	depoYaz('ad', ad);
+	$('ben-ad').textContent = ad;
+	$('ben-avatar').textContent = basHarf(ad);
+	$('ben-avatar').style.setProperty('--renk', renkBul(ad));
 }
 
 function girisReddi(m) {

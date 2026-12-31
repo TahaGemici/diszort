@@ -323,6 +323,42 @@ func TestMetin(t *testing.T) {
 	}
 }
 
+// Adını değiştirenin eski adlarına yola çıkmış iletiler de ona gider; biraz sonra o adlar artık kimsenin değildir.
+func TestEskiAdaGelen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, g := denemeSunucusu(t)
+		b, c := kisiEkle(g, "ayşe"), kisiEkle(g, "can")
+		degistir := func(b *baglanti, ad string) { adDegistir(b, gonderilen(o{"ad": ad})) }
+		alan := func(adlar ...string) (alanlar []*baglanti) {
+			for _, ad := range adlar {
+				alanlar = append(alanlar, g.alici(gonderilen(o{"to": ad})))
+			}
+			return
+		}
+		degistir(b, "derya")
+		degistir(b, "deniz")
+		if a := alan("ayşe", "derya", "deniz", "can", ""); !slices.Equal(a, []*baglanti{b, b, b, c, nil}) {
+			t.Fatal("eski adlarına gelen ulaşmadı")
+		}
+		degistir(c, "ayşe")
+		if a := alan("ayşe", "derya", "can"); !slices.Equal(a, []*baglanti{c, b, c}) {
+			t.Fatal("ad başkasına geçti; gelen eski sahibine gitti")
+		}
+		degistir(c, "can")
+		if a := alan("ayşe", "can"); !slices.Equal(a, []*baglanti{c, c}) {
+			t.Fatal("adı son bırakana gitmedi")
+		}
+		time.Sleep(time.Minute)
+		if a := alan("ayşe", "derya", "deniz"); !slices.Equal(a, []*baglanti{nil, nil, b}) {
+			t.Fatal("eski adlar sahipsiz kalmadı")
+		}
+		degistir(b, "ece")
+		if len(g.eskiAdlar) != 1 {
+			t.Fatalf("bayatlar silinmedi: %d", len(g.eskiAdlar))
+		}
+	})
+}
+
 // Herkes birden kopunca (ör. vekil yeniden başladı) giriş freni dönenleri sırayla alır: sonuncunun da sesli kanaldaki yeri
 // durur (yeri düşenin ötekilerle süren sesi kesilirdi).
 func TestHerkesKopunca(t *testing.T) {

@@ -138,9 +138,13 @@ func TestSunucuBaslarkenPaylasim(t *testing.T) {
 }
 
 // Sunucu yeniden başlayınca henüz dönmeyen beklenir. Sunucunun duyulmadığı süre sayılmaz: o sırada dönmüş olabilir.
+// Beyaz listede artık olmayan (kopukken adını değiştirmiş ya da atılmış) beklenmez.
 func TestDonmeyenBeklenir(t *testing.T) {
-	u, _ := seslide(t, "ali")
+	u, _ := seslide(t, "ali", "bora")
 	gelsin(t, u, hazirIletisi)
+	if u.esler["bora"] != nil {
+		t.Fatal("dönemeyecek kişi bekleniyor")
+	}
 	eskiden := time.Now().Add(-time.Minute)
 	u.esler["ali"].bekleniyor, u.sonSunucu = eskiden, eskiden.Add(20*time.Second)
 	u.kurtarmaTuru()
@@ -272,6 +276,84 @@ func TestYanitBekleyenTeklif(t *testing.T) {
 		if n := len(turleri(gidenler(), "sdp")); n != d.teklif || (es.oturum != ilk) != d.yeni {
 			t.Fatalf("%s: %d teklif, oturum %s → %s", d.ileti, n, ilk, es.oturum)
 		}
+	}
+	u.sesKapat(false)
+}
+
+// Ad değişince: teklifi yine aynı kişi veriyorsa bağlantıya dokunulmaz; değişiyorsa iki taraf da bırakır, yenisi kurar.
+func TestSesteAdDegisikligi(t *testing.T) {
+	a, b, kurulsun := ikiKisi(t)
+	ea, eb := a.esler["ali"], b.esler["zeynep"]
+	degistir := func(eski, yeni string) {
+		for _, u := range []*Uygulama{a, b} {
+			gelsin(t, u, `{"type":"ad-degisti","eski":%q,"yeni":%q}`, eski, yeni)
+		}
+		if a.esler[b.ben] != ea || b.esler[a.ben] != eb || len(a.esler)+len(b.esler) != 2 {
+			t.Fatalf("%s → %s: %v %v", eski, yeni, a.esler, b.esler)
+		}
+	}
+	pc := ea.pc
+	degistir("ali", "Ali V.")
+	if ea.pc != pc || !ea.bagli() || !eb.bagli() {
+		t.Fatal("teklif eden değişmediği halde bağlantı bırakıldı")
+	}
+	for _, d := range []struct {
+		eski, yeni  string
+		veren, alan *Uygulama // teklifi
+	}{{"Ali V.", "şule", b, a}, {"zeynep", "şule b", a, b}} {
+		oturum := ea.oturum
+		degistir(d.eski, d.yeni)
+		es := d.alan.esler[d.veren.ben]
+		if es.teklifci || !d.veren.esler[d.alan.ben].teklifci {
+			t.Fatalf("%s: teklifi yanlış kişi veriyor", d.yeni)
+		}
+		// Yön değişmeden önce yola çıkmış yanıt teklif sanılmaz.
+		gelsin(t, d.alan, `{"type":"sdp","from":%q,"oturum":"eski","sdp":{"type":"answer","sdp":"v=0"}}`, d.veren.ben)
+		if es.oturum == "eski" {
+			t.Fatal("eski yönden kalan yanıt teklif sayıldı")
+		}
+		kurulsun(d.yeni+" ile yeniden", func() bool { return ea.oturum != oturum && eb.oturum == ea.oturum })
+	}
+	a.sesKapat(false)
+	b.sesKapat(false)
+}
+
+// Yön değişince yanıtlayacak olan yeni teklifi bekler, hemen istemez. Süren paylaşımı yeni başlamış sayılmaz.
+func TestAdDegisenBeklenir(t *testing.T) {
+	u, gidenler := seslide(t, "ali")
+	es := u.esler["ali"]
+	u.bastanKur(es)
+	es.olusturma = time.Now().Add(-time.Minute)
+	paylasan := func(ad string) {
+		gelsin(t, u, `{"type":"kanallar","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses","kisiler":[{"ad":%q,"yayin":{"goruntu":true}}]}]}`, ad)
+	}
+	paylasan("ali")
+	gidenler()
+	gelsin(t, u, `{"type":"ad-degisti","eski":"ali","yeni":"şule"}`)
+	komutlarda(u)
+	paylasan("şule")
+	if s := komutlarda(u); s != "" {
+		t.Fatalf("paylaşım yeniden başlamış sayıldı: %s", s)
+	}
+	if u.esler["şule"] != es || es.teklifci || es.pc != nil {
+		t.Fatalf("%v: %+v", u.esler, es)
+	}
+	u.kurtarmaTuru()
+	if g := turleri(gidenler(), "yenile"); len(g) != 0 {
+		t.Fatalf("teklif beklenmeden istendi: %v", g)
+	}
+	u.sesKapat(false)
+}
+
+// Adımı değiştirdiğimin haberi gelmeden bağlantım koparsa dönünce öğrenirim: seste teklifi verecek kişi de ona göredir.
+func TestKopukkenDegisenAdim(t *testing.T) {
+	u, _ := seslide(t, "zeynep")
+	gelsin(t, u, `%s`, strings.Replace(hazirIletisi, `"taha"`, `"şule"`, 1))
+	if es := u.esler["zeynep"]; u.ben != "şule" || !es.teklifci || es.pc == nil {
+		t.Fatalf("%s: %+v", u.ben, es)
+	}
+	if s := ekrani(u); !strings.Contains(s, "şule: mesaj 59") || strings.Contains(s, "taha: ") {
+		t.Fatalf("mesajlarım:\n%s", s)
 	}
 	u.sesKapat(false)
 }

@@ -49,6 +49,7 @@ type grup struct {
 
 	baglantilar map[*baglanti]bool   // gruba açılmış bütün bağlantılar, kapıda bekleyenler dahil
 	icerde      map[string]*baglanti // ad → bağlantı
+	eskiAdlar   map[string]eskiAd    // değiştirilen ad → kimindi (bkz. alici)
 	koltuklar   []*koltuk            // sesli kanallardakiler, giriş sırasıyla
 	istekler    []*istek             // kapıda bekleyenler
 
@@ -109,7 +110,7 @@ func (s *sunucu) klasoreBak() {
 func (s *sunucu) grupAc(klasorAdi string) (err error) {
 	g := &grup{
 		s: s, ad: cmp.Or(sadeMetin(klasorAdi, 40), "grup"), klasor: filepath.Join(s.grupKlasoru, klasorAdi), kisiLimiti: s.a.kisiLimiti,
-		baglantilar: map[*baglanti]bool{}, icerde: map[string]*baglanti{},
+		baglantilar: map[*baglanti]bool{}, icerde: map[string]*baglanti{}, eskiAdlar: map[string]eskiAd{},
 	}
 	if g.db, err = veritabaniAc(filepath.Join(g.klasor, "sohbet.db")); err != nil {
 		return err

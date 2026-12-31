@@ -394,6 +394,77 @@ module.exports = {
 		denetle('dönünce herkese hangi bağlantıda olduğum söylenir', s.son('izle', 'bora').oturum === bora.oturum && s.son('izle', 'zeynep').oturum === 'zoturum12345', JSON.stringify(s.gidenler('izle')));
 	},
 
+	'ad değişikliği: teklif eden değişmiyorsa bağlantı sürer; değişiyorsa yeni yönle baştan kurulur': async () => {
+		const s = await girisli({ depo: { ...GIRILMIS, 'ses-seviye-bora': '37', 'yayin-sustur-bora': '1', 'ses-seviye-ğ': '20' } });
+		const degissin = async (eski, yeni) => {
+			s.gelsin({ type: 'ad-degisti', eski, yeni });
+			await bekle(20);
+		};
+		await s.seseGir(['bora', 'zeynep']);
+		await s.yanitla('bora');
+		await s.teklifEt('zeynep');
+		await s.oc.baglansin();
+		const [bora, zeynep] = [s.es('bora'), s.es('zeynep')];
+		const [bPc, zPc] = [bora.pc, zeynep.pc];
+		const yayin = { goruntu: true, ses: true };
+		bPc.ontrack({ transceiver: bPc.tr[0], track: bPc.tr[0].receiver.track });
+		s.seslidekiler({ taha: {}, bora: { yayin }, zeynep: {} });
+		await bekle(150);
+		const video = s.d.querySelector('.yayin-kart video');
+		await degissin('bora', 'Boran');
+		s.seslidekiler({ taha: {}, Boran: { yayin }, zeynep: {} });
+		denetle('teklifi yine ben veriyorum: bağlantı sürer', s.es('Boran') === bora && !s.es('bora') && bora.pc === bPc && !bPc.kapandi && s.oc.pcler.length === 2);
+		const kutu = s.kutu('Boran');
+		denetle('kutusu yeni adla, konuşma halkası sürer', kutu?.querySelector('b').textContent === 'Boran' && kutu.classList.contains('konusuyor') && !s.hepsi('#ses-karti [aria-label*="bora "]').length && kutu.querySelector('[aria-label="Boran kişisinin ses seviyesi"]') && s.kutu('bora') === null, kutu?.outerHTML);
+		denetle('kanal listesindeki satırında da', s.d.querySelector('.ses-uyesi[data-ad="Boran"]').classList.contains('konusuyor'));
+		const kart = s.d.querySelector('.yayin-kart[data-ad="Boran"]');
+		denetle('paylaşımının kartı da; görüntü kesilmez, paylaşım yeni başlamış sayılmaz', /Boran ekranını paylaşıyor/.test(kart?.textContent) && kart.contains(video) && s.durum() === 'bora adını değiştirdi: Boran', `${kart?.textContent} | ${s.durum()}`);
+		const depo = (ad) => s.w.localStorage.getItem(ad);
+		denetle('sesinin bendeki ayarı yeni adına geçer', depo('ses-seviye-Boran') === '37' && depo('yayin-sustur-Boran') === '1' && depo('ses-seviye-bora') === null && depo('yayin-sustur-bora') === null);
+		s.kaydir(kutu.querySelector('input.ses-seviye'), 50);
+		denetle('sonradan değişen ayar da yeni adına yazılır', depo('ses-seviye-Boran') === '50' && depo('ses-seviye-bora') === null);
+		await bekle(60000);
+		denetle('bağlantıya hiç dokunulmaz', s.oc.pcler.length === 2 && s.say('sdp', 'bora') === 1 && !s.say('sdp', 'Boran') && !s.say('yenile'));
+
+		bPc.setRemoteDescription = () => new Promise(() => {}); // kapanan bağlantının sözü sonuçlanmaz
+		s.w.eval("iceYenile(esler.get('Boran'))");
+		await bekle(20);
+		await s.yanitla('Boran');
+		await degissin('Boran', 'ümit');
+		denetle('artık teklifi o verecek: bağlantı bırakılır, teklifi beklenir', bPc.kapandi && !bora.pc && /bağlanıyor/.test(s.istatistik('ümit').textContent) && !zPc.kapandi, s.istatistik('ümit').textContent);
+		await bekle(5000);
+		denetle('beklerken hemen yenisi istenmez', !s.say('yenile'));
+		s.gelsin({ type: 'sdp', from: 'ümit', sdp: { type: 'answer', sdp: UC_KANALLI }, oturum: bora.oturum });
+		await bekle(20);
+		denetle('eski yönden yolda kalan yanıt teklif sanılmaz', !bora.pc);
+		await s.teklifEt('ümit', UC_KANALLI, 'uoturum12345');
+		denetle('teklifi yanıtlanır', bora.pc?.signalingState === 'stable' && s.son('sdp').to === 'ümit' && s.son('sdp').sdp.type === 'answer' && s.son('sdp').oturum === 'uoturum12345', JSON.stringify(s.son('sdp')));
+
+		await degissin('taha', 'ğ'); // zeynep'ten de ümit'ten de büyük
+		denetle('ben değiştirince teklif sırası bana geçenlere hemen teklif gider', zPc.kapandi && ['zeynep', 'ümit'].every((ad) => s.son('sdp', ad).sdp.type === 'offer' && s.es(ad).pc.signalingState === 'have-local-offer') && s.oc.acikPc() === 2, JSON.stringify(s.son('sdp')));
+		denetle('sesli kanaldaki satırım yeni adımla', s.id('ben-ses-satir').querySelector('b').textContent === 'ğ (sen)', s.metin('ben-ses-satir'));
+		denetle('başka bir gruptaki adaşımın ses ayarı durur', depo('ses-seviye-ğ') === '20');
+		const { oturum } = zeynep;
+		await s.teklifEt('zeynep');
+		denetle('eski yönden yolda kalan teklif yanıtlanmaz', zeynep.oturum === oturum && s.son('sdp', 'zeynep').sdp.type === 'offer');
+		await s.yanitla('zeynep');
+		denetle('yeni bağlantı kurulur', zeynep.pc.signalingState === 'stable');
+	},
+
+	'dönünce kanalda olmayan beklenir; kopukken adını değiştirmişse beklenmez, yeni adıyla bağlanılır': async () => {
+		const s = await girisli();
+		await s.seseGir(['bora', 'can']);
+		await s.oc.baglansin();
+		const [{ pc }, can] = [s.es('bora'), s.es('can')];
+		await s.kopsun();
+		await s.hazir({ beyazListeAdlari: ['taha', 'Boran', 'can'] });
+		denetle('eski adıyla kalmaz', pc.kapandi && !s.es('bora') && !s.kutu('bora'));
+		s.sesGirdi(['Boran'], 'sesli-sohbet', true);
+		await bekle(20);
+		denetle('yeni adıyla bağlanılır', s.es('Boran').pc && s.say('sdp', 'Boran') === 1);
+		denetle('sunucuya henüz dönmemiş olanın bağlantısı sürer', can.bekleniyor && !can.pc.kapandi);
+	},
+
 	'RED iki ses kanalında önde; çözülemeyen RED o kişiyle bırakılır': async () => {
 		const s = await girisli({ red: true });
 		await s.seseGir(['bora', 'zeynep']);

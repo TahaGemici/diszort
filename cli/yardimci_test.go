@@ -254,4 +254,4 @@ func (s *sahteSunucu) bekle(t *testing.T, u *Uygulama, tur string) map[string]an
 	return bulunan
 }
 
-const hazirIletisi = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[]}`
+const hazirIletisi = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"},{"id":"s1","ad":"Sesli","tur":"ses"}],"kimler":[],"beyazListeAdlari":["ali","taha","zeynep"]}`

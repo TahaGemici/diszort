@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -23,6 +24,9 @@ const (
 	kapidaBekleme  = 2 * time.Minute // karar verilmezse istek düşer
 	ayniIpdenIstek = 3               // aynı anda bekleyebilecek istek
 	enUzunAd       = 32
+
+	adUygunsuz     = "Bu ad uygun değil; başka bir ad seç."
+	adKullaniliyor = "\"%s\" adı kullanılıyor; başka bir ad seç."
 )
 
 var anahtarKalibi = regexp.MustCompile(`^[0-9a-f]{128}$`)
@@ -94,8 +98,12 @@ func girisYap(b *baglanti, m ileti) {
 		}
 		return
 	}
+	if uygunsuzSoz(ad) != "" { // içeridekilere sorulmaz: adı hiç görmesinler
+		b.girisRed("ad-uygunsuz", adUygunsuz)
+		return
+	}
 	if sahibi := g.icerde[ad]; sahibi != nil && (b.kimlik == "" || sahibi.kimlik != b.kimlik) {
-		b.girisRed("ad-kullaniliyor", fmt.Sprintf("\"%s\" adı şu anda kullanılıyor; başka bir ad seç.", ad))
+		b.girisRed("ad-kullaniliyor", fmt.Sprintf(adKullaniliyor, ad))
 		return
 	}
 	kapiCal(b, ad, anahtar != "")
@@ -314,6 +322,79 @@ func kisiLimitiAyarla(b *baglanti, m ileti) {
 	}
 }
 
+// adDegistir: kişi kendi adını değiştirir. Anahtarı aynı kalır; mesajları ve sesli kanaldaki yeri yeni adla sürer.
+func adDegistir(b *baglanti, m ileti) {
+	g, eski, yeni := b.g, b.ad, sadeMetin(m.metin("ad"), enUzunAd)
+	switch {
+	case yeni == eski:
+		return
+	case !b.hiz("ad", time.Minute, 10):
+		b.hata("Çok sık ad değiştirme; biraz bekle.")
+		return
+	case yeni == "":
+		b.hata("Ad gerekli.")
+		return
+	case uygunsuzSoz(yeni) != "":
+		b.hata(adUygunsuz)
+		return
+	case g.uye(yeni):
+		b.hata(fmt.Sprintf(adKullaniliyor, yeni))
+		return
+	}
+	if err := g.db.adDegistir(eski, yeni); err != nil {
+		g.logla("%s adını değiştiremedi: %v", eski, err)
+		b.hata("Ad değiştirilemedi; tekrar dene.")
+		return
+	}
+	g.uyeler[slices.Index(g.uyeler, eski)] = yeni
+	delete(g.icerde, eski)
+	b.ad, g.icerde[yeni] = yeni, b
+	maps.DeleteFunc(g.eskiAdlar, func(_ string, e eskiAd) bool { return !e.taze() })
+	g.eskiAdlar[eski] = eskiAd{b, time.Now()}
+	if k := g.koltukBul(eski); k != nil {
+		k.ad = yeni
+	}
+	g.logla("%s adını %s yaptı", eski, yeni)
+	g.herkes(o{"type": "ad-degisti", "eski": eski, "yeni": yeni}, nil)
+	// Kapıda bu adla bekleyen kabul edilseydi artık sahibinin anahtarı iptal olurdu.
+	if n := slices.IndexFunc(g.istekler, func(i *istek) bool { return i.ad == yeni }); n >= 0 {
+		i := g.istekler[n]
+		g.istekKapat(i, false)
+		i.b.girisRed("ad-kullaniliyor", fmt.Sprintf(adKullaniliyor, yeni))
+	}
+	g.adBosaldi(eski)
+	g.durumYayinla()
+}
+
+// eskiAd: b'nin bıraktığı ad.
+type eskiAd struct {
+	b     *baglanti
+	zaman time.Time
+}
+
+func (e eskiAd) taze() bool { return time.Since(e.zaman) < 10*time.Second }
+
+// alici: iletinin gideceği kişi. Adını az önce değiştirenin eski adına gelen de onundur: haberi gönderene ulaşmadan yola
+// çıkmıştır. Yoksa kurulmakta olan bağlantının teklifi kaybolur, sesi saniyelerce gelmezdi. Adı bir başkası almışsa onundur
+// (o an kopuk olsa da).
+func (g *grup) alici(m ileti) *baglanti {
+	ad := m.metin("to")
+	if e := g.eskiAdlar[ad]; e.taze() && !g.uye(ad) {
+		ad = e.b.ad
+	}
+	return g.icerde[ad]
+}
+
+// adBosaldi: ad beyaz listeden çıktı: kapıda bu adla bekleyen artık kimsenin anahtarını iptal ettirmez; uyarısı kalksın.
+func (g *grup) adBosaldi(ad string) {
+	for _, i := range g.istekler {
+		if i.ad == ad {
+			i.kayitli = false
+			g.herkes(i.duyuru(), nil)
+		}
+	}
+}
+
 // kisiAt: beyaz listeden at: anahtar iptal edilir, bağlantı düşürülür.
 func kisiAt(b *baglanti, m ileti) {
 	g, ad := b.g, m.metin("ad")
@@ -348,5 +429,6 @@ func kisiAt(b *baglanti, m ileti) {
 	if k := g.askidaki(ad); k != nil {
 		g.koltukBirak(k)
 	}
+	g.adBosaldi(ad)
 	g.durumYayinla()
 }

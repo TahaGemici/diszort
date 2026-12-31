@@ -112,12 +112,12 @@ calistir(async () => {
 
 	const mesajGorunsun = (metin) => kosul(`Chromium'da "${metin}"`, () => sayfa.evaluate((m) => [...document.querySelectorAll('#mesajlar .metin')].some((e) => e.textContent === m), metin));
 	// Chromium'un CLI'la bağlantısı: gelen kanalların istatistikleri (inbound-rtp).
-	const tarayicida = () =>
-		sayfa.evaluate(async () => {
-			const es = esler.get('taha');
+	const tarayicida = (ad = 'taha') =>
+		sayfa.evaluate(async (ad) => {
+			const es = esler.get(ad);
 			const gelen = async (tr) => (tr && [...(await tr.receiver.getStats()).values()].find((x) => x.type === 'inbound-rtp')) || {};
-			return es?.pc && { durum: es.pc.connectionState, gidenRed: redAnlasildi(es.mik.tr, 'giden'), mik: await gelen(es.mik.tr), yayin: await gelen(es.yayin.tr), goruntu: await gelen(es.goruntu.tr) };
-		});
+			return es?.pc && { durum: es.pc.connectionState, oturum: es.oturum, gidenRed: redAnlasildi(es.mik.tr, 'giden'), mik: await gelen(es.mik.tr), yayin: await gelen(es.yayin.tr), goruntu: await gelen(es.goruntu.tr) };
+		}, ad);
 	// ms boyunca kanaldan gelenler: aynı istatistiklerin farkı.
 	const gelen = async (kanal, ms = 3000) => {
 		const once = (await tarayicida())[kanal];
@@ -216,6 +216,34 @@ calistir(async () => {
 		assert.equal(gelen + giden, toplam);
 		assert.ok(gelen > 100 && (WINDOWS || giden > 100) && kayip < toplam * 0.02, satir + ayrinti); // mikrofonsuz makineden ses gitmez
 		return satir.trim() + ' | ' + ayrinti.trim();
+	});
+
+	await dene('/nick: iki yandan da ad değişince ses sürer; teklif eden değişiyorsa bağlantı yeniden kurulur', async () => {
+		await cliSor('/nick salak', /^! Bu ad uygun değil/);
+		const duyuyorlar = (terminal, web) =>
+			kosul(`${terminal} ile ${web} birbirini duyuyor`, async () => {
+				const olc = async () => [(await cliDurum()).esler[web]?.mik?.alinan, (await tarayicida(terminal))?.mik.packetsReceived];
+				const once = await olc();
+				await bekle(500);
+				const sonra = await olc();
+				return sonra[0] > once[0] + 10 && (WINDOWS || sonra[1] > once[1] + 10) && (await tarayicida(terminal)).oturum;
+			}, 20000);
+		const ilk = (await tarayicida()).oturum;
+		await cliSor('/nick zoe', /^· Yeni adın: zoe$/); // teklifi artık terminal verir
+		const terminalin = await duyuyorlar('zoe', 'web');
+		assert.notEqual(terminalin, ilk);
+		const bas = cikti.length;
+		await sayfa.click('#ad-degistir');
+		await sayfa.fill('#pencere-girdi', 'Web');
+		await sayfa.click('#pencere-tamam');
+		await cliBekle(/^· web adını değiştirdi: Web$/, 5000, bas);
+		assert.equal(await duyuyorlar('zoe', 'Web'), terminalin, 'teklifi yine terminal veriyor: bağlantıya dokunulmamalı');
+		await sayfa.click('#ad-degistir');
+		await sayfa.fill('#pencere-girdi', 'web');
+		await sayfa.click('#pencere-tamam');
+		await cliBekle(/^· Web adını değiştirdi: web$/, 5000, bas);
+		await cliSor('/nick taha', /^· Yeni adın: taha$/);
+		assert.notEqual(await duyuyorlar('taha', 'web'), terminalin);
 	});
 
 	if (!WINDOWS) {

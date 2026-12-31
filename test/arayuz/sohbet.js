@@ -174,6 +174,30 @@ module.exports = {
 		denetle('kopukken bir sayfadan çok mesaj geldiyse eskiler bırakılır (görünmeyen boşluk kalmaz)', s.yazilar()[0] === 'm151' && s.yazilar().length === 50 && s.gorunur('daha-eski'), `${s.yazilar()[0]} (${s.yazilar().length})`);
 	},
 
+	'kopukken biri adını değiştirdiyse elde eski adıyla mesajı kalmaz': async () => {
+		const s = await girisli();
+		const duran = aralik(1, 80);
+		const adlar = () => [...new Set(s.hepsi('#mesajlar .mesaj-ust .ad').map((e) => e.textContent))].join();
+		const hepsiniOku = () => {
+			s.tikla('daha-eski');
+			s.gecmis(duran, 31);
+			denetle('hepsi görünür', s.yazilar().length === 80 && !s.gorunur('daha-eski'), String(s.yazilar().length));
+		};
+		s.gecmis(duran);
+		hepsiniOku();
+		await s.kopsun();
+		await s.hazir();
+		s.gecmis(duran);
+		denetle('kimse değişmediyse eskiler durur', s.yazilar().length === 80);
+		await s.kopsun();
+		for (const m of duran) m.ad = 'Boran';
+		await s.hazir({ beyazListeAdlari: ['taha', 'Boran'] });
+		s.gecmis(duran);
+		denetle('değiştiyse eskiler bırakılır, görülenler yeni mesaj sayılmaz', s.yazilar().length === 50 && !s.gorunur('yeni-mesaj'), String(s.yazilar().length));
+		hepsiniOku();
+		denetle('yeni adıyla gelirler', adlar() === 'Boran', adlar());
+	},
+
 	'"daha eski": bitince düğme gizlenir, geç gelen eski sayfa araya girmez': async () => {
 		const s = await girisli();
 		s.gecmis(aralik(1, 50));

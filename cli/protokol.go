@@ -47,6 +47,8 @@ type Mesaj struct {
 type Gelen struct {
 	Type             string                     `json:"type"`
 	Ad               string                     `json:"ad"`
+	Eski             string                     `json:"eski"`
+	Yeni             string                     `json:"yeni"`
 	ID               string                     `json:"id"`
 	Grup             Grup                       `json:"grup"`
 	Kanal            string                     `json:"kanal"`
@@ -113,6 +115,8 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 		u.kanallarGeldi(m.Kanallar)
 	case "kimler":
 		u.kimler, u.beyazListeAdlari, u.maxKullanici = m.Kimler, m.BeyazListeAdlari, m.MaxKullanici
+	case "ad-degisti":
+		u.adiDegisti(m.Eski, m.Yeni)
 	case "giris-istegi":
 		u.istekGeldi(m.ID, m.Ad, m.Kayitli)
 	case "istek-kapandi":

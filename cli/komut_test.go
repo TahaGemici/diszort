@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -175,6 +176,54 @@ func TestPaylasimAygiti(t *testing.T) {
 	u.satirGeldi("/paylaş ses")
 	if u.ayar.Ses.YayinAygit != "alsa_input.usb" {
 		t.Fatalf("seçili aygıt unutuldu: %q", u.ayar.Ses.YayinAygit)
+	}
+}
+
+// Ad değişince (benimki ya da başkasınınki) elde ne varsa yeni ada geçer; mesajları, sesinin bendeki ayarı, "yazıyor".
+func TestNick(t *testing.T) {
+	u := denemeUygulamasi(t)
+	u.ekran.boyutla(190, 24) // ali'nin mesajları tek satıra sığar, adı uzayınca sığmaz
+	gidenler := gidenleriTut(u)
+	u.satirGeldi("nick")
+	u.satirGeldi("nick taha")
+	if g := gidenler(); len(g) != 0 || !strings.Contains(u.ekran.bildirim, "Adın: taha") {
+		t.Fatalf("%v, %s", g, u.ekran.bildirim)
+	}
+	u.satirGeldi("ad Taha G.")
+	if g := turleri(gidenler(), "ad-degistir"); len(g) != 1 || g[0]["ad"] != "Taha G." {
+		t.Fatalf("%v", g)
+	}
+	gelsin(t, u, `{"type":"hata","message":"Bu ad uygun değil; başka bir ad seç."}`)
+	if s := ekrani(u); !strings.Contains(s, "Bu ad uygun değil") || !strings.Contains(s, "taha: mesaj 59") {
+		t.Fatalf("sunucu kabul etmeden değişti:\n%s", s)
+	}
+	gelsin(t, u, `{"type":"ad-degisti","eski":"taha","yeni":"Taha G."}`)
+	if s := ekrani(u); !strings.Contains(s, "Yeni adın: Taha G.") || !strings.Contains(s, "Taha G.: mesaj 59") || strings.Contains(s, "taha: ") {
+		t.Fatalf("adım:\n%s", s)
+	}
+	if a, err := ayarOku(u.ayar.yol); err != nil || a.Ad != "Taha G." || u.girisAdi != "Taha G." || !u.bahsediyorMu("@taha g. gel") {
+		t.Fatalf("%+v %v", a, err)
+	}
+
+	u.ayar.kisi("ali").Seviye = 40
+	gelsin(t, u, `{"type":"yaziyor","kanal":"k1","ad":"ali"}`)
+	gelsin(t, u, `{"type":"giris-istegi","id":"i1","ad":"ali","kayitli":true}`)
+	u.ekran.kaydirma = 20
+	enAlttaki := func() string {
+		s := regexp.MustCompile(`: mesaj \d+`).FindAllString(ekrani(u), -1)
+		return s[len(s)-1]
+	}
+	once := enAlttaki()
+	gelsin(t, u, `{"type":"ad-degisti","eski":"ali","yeni":"Ali Veli Çok Uzun Bir Ad"}`)
+	gelsin(t, u, `{"type":"giris-istegi","id":"i1","ad":"ali","kayitli":false}`) // artık kimsenin adı değil
+	if sonra := enAlttaki(); sonra != once {
+		t.Fatalf("okunan yer kaydı: %q → %q", once, sonra)
+	}
+	if s := ekrani(u); u.yazanlar() != "Ali Veli Çok Uzun Bir Ad yazıyor…" || strings.Contains(s, "ali: ") || len(u.istekler) != 1 {
+		t.Fatalf("%s, %d istek:\n%s", u.yazanlar(), len(u.istekler), s)
+	}
+	if a, err := ayarOku(u.ayar.yol); err != nil || len(a.Kisiler) != 1 || a.kisi("Ali Veli Çok Uzun Bir Ad").Seviye != 40 {
+		t.Fatalf("sesinin ayarı: %+v %v", a.Kisiler, err)
 	}
 }
 

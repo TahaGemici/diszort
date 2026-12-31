@@ -26,10 +26,15 @@ $('ses-kucult').addEventListener('click', () => sesKartiAc($('ses-karti').classL
 function esKutusuYap(es) {
 	es.adSatiri = el('div', 'ad-satir');
 	es.istatistik = el('small', 'ses-istatistik');
-	es.kutu = el('div', 'ses-kisi', avatarYap(es.ad), el('div', 'bilgi', es.adSatiri, es.istatistik), ...sesDenetimleri(es, es.mik, `${es.ad} kişisinin`));
+	es.kutu = el('div', 'ses-kisi', avatarYap(es.ad), el('div', 'bilgi', es.adSatiri, es.istatistik), ...sesDenetimleri(es, es.mik, () => `${es.ad} kişisinin`));
 	es.kutu.dataset.ad = es.ad;
 	$('ses-kisiler').append(es.kutu);
 	esDurumuYaz(es);
+}
+function esKutusunaAdYaz(es) {
+	es.kutu.dataset.ad = es.ad;
+	es.kutu.querySelector('.avatar').replaceWith(avatarYap(es.ad));
+	esKutusuCiz(es);
 }
 function esKutusuCiz(es) {
 	const d = sesDurumlari.get(es.ad) || {};
@@ -46,7 +51,7 @@ function yayinRozeti({ yayin }) {
 	return r;
 }
 
-// Gelen bir sesin (konuşma ya da paylaşım) susturma düğmesi ve seviyesi. kimin: "bora kişisinin".
+// Gelen bir sesin (konuşma ya da paylaşım) susturma düğmesi ve seviyesi. kimin() → "bora kişisinin".
 function sesDenetimleri(es, ses, kimin) {
 	const degisti = () => {
 		gelenSesiKaydet(ses);
@@ -58,7 +63,6 @@ function sesDenetimleri(es, ses, kimin) {
 	});
 	const seviye = el('input', 'ses-seviye');
 	Object.assign(seviye, { type: 'range', min: 0, max: 100, value: ses.seviye, title: 'Ses seviyesi (yalnızca sende)' });
-	seviye.setAttribute('aria-label', `${kimin} ses seviyesi`);
 	seviye.oninput = () => {
 		ses.seviye = Number(seviye.value);
 		degisti();
@@ -66,8 +70,9 @@ function sesDenetimleri(es, ses, kimin) {
 	ses.ciz = () => {
 		ikonKoy(sus, ses.susturuldu ? 'hoparlor-kapali' : 'hoparlor');
 		sus.classList.toggle('kapali', ses.susturuldu);
-		sus.title = ses.susturuldu ? `${kimin} sesini aç` : `${kimin} sesini yalnızca kendin için kapat`;
+		sus.title = ses.susturuldu ? `${kimin()} sesini aç` : `${kimin()} sesini yalnızca kendin için kapat`;
 		sus.setAttribute('aria-label', sus.title);
+		seviye.setAttribute('aria-label', `${kimin()} ses seviyesi`);
 	};
 	ses.ciz();
 	return [sus, seviye];

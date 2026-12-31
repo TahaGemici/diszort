@@ -6,7 +6,8 @@ dosyadır: kurulmaz, [indirilip çalıştırılır](#sunucu).
 
 - **Gruplar:** bir sunucuda birden çok grup olur; her birinin kanalları, mesajları ve beyaz listesi ayrıdır. Yeni gelen
   adını yazıp kapıyı çalar; içeridekilerden biri (ya da sunucuyu çalıştıran) kabul edince cihazına bir anahtar
-  kaydedilir, bir daha sorulmaz. İçeridekiler birbirini atabilir, kanal ekleyip silebilir.
+  kaydedilir, bir daha sorulmaz. Türkçe ya da İngilizce küfür ve hakaret ad olarak alınmaz. İçeridekiler kendi adını
+  değiştirebilir, birbirini atabilir, kanal ekleyip silebilir.
 - **Yazılı kanallar:** bahsetme, bağlantılar, resim önizleme. Bir haftadan eskiler kendiliğinden silinir; istenirse
   sohbet hemen temizlenir.
 - **Dosya paylaşımı:** dosya sunucuya yüklenmez, boyut sınırı yoktur: isteyen, paylaşanın açık sayfasından (ya da
@@ -160,6 +161,7 @@ listeler, `Tab` komutları, adları ve dosya yollarını tamamlar. Pencere 90 s�
 | `paylaş` · `paylaş ekran` · `paylaş ses` · `paylaş gizle` · `paylaş dur` | ekranını ve bilgisayarının sesini paylaş |
 | `dosya ~/video.mp4` · `indir 3` · `bırak 3` · `aktarımlar` | dosyalar (pencereye sürüklemek de olur) |
 | `kişiler` · `kabul ad` · `reddet ad` · `at ad` · `limit 12` | kapıdakiler ve beyaz liste |
+| `nick Yeni Ad` | adını değiştir |
 | `sunucu` · `temizle #genel` | grubun veritabanı, sohbeti temizle |
 | `ayar` · `ayar mikrofon 2` · `ayar yankı açık` · `aygıtlar` · `dene` | ayarlar, mikrofonu dene |
 | `durum` · `debug` · `güncelle` | bağlantılar, kayıp ve ping, yeni sürüm |

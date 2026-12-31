@@ -24,7 +24,7 @@ func sayfa(bas, son int) string {
 }
 
 // yenidenHazir: aynı gruba yeniden bağlanıldı.
-const yenidenHazir = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[]}`
+const yenidenHazir = `{"type":"hazir","ad":"taha","grup":{"id":"g1","ad":"Arkadaşlar"},"anahtar":"a","kanallar":[{"id":"k1","ad":"genel","tur":"yazi"}],"kimler":[],"beyazListeAdlari":["ali","taha","zeynep"]}`
 
 func mesajNolari(u *Uygulama) (l []int64) {
 	for _, m := range u.mesajlar {
@@ -98,6 +98,24 @@ func TestKopukkenSilinenler(t *testing.T) {
 	gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":0,"mesajlar":[]}`)
 	if len(u.mesajlar) != 0 {
 		t.Fatalf("kalan: %v", mesajNolari(u))
+	}
+}
+
+// Kopukken biri adını değiştirdiyse elde eski adıyla mesajı kalmaz: eskiler yukarı kaydırınca yeni adıyla gelir. Zaten
+// görülenler yeni mesaj sayılmaz.
+func TestKopukkenAdDegisen(t *testing.T) {
+	u := denemeUygulamasi(t)
+	gidenleriTut(u)
+	u.ekran.kaydirma = 5
+	for _, d := range []struct {
+		hazir string
+		bas   int64
+	}{{yenidenHazir, 1}, {strings.Replace(yenidenHazir, `"ali"`, `"Ali V."`, 1), 11}} {
+		gelsin(t, u, `%s`, d.hazir)
+		gelsin(t, u, `{"type":"gecmis","kanal":"k1","once":0,"ilk":1,"mesajlar":%s}`, sayfa(11, 60))
+		if !aralikMi(u, d.bas, 60) || u.gecmisBitti != (d.bas == 1) || u.ekran.yeniAltta != 0 {
+			t.Fatalf("%v, bitti %v, yeni %d", mesajNolari(u), u.gecmisBitti, u.ekran.yeniAltta)
+		}
 	}
 }
 

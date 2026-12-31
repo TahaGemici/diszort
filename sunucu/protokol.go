@@ -3,7 +3,8 @@ package main
 // WebSocket protokolü (/rtc?grup=<kimlik>, JSON). Bir bağlantı tek bir gruba açılır; aşağıda "herkes" o
 // gruptakilerdir. Grupların listesi giriş istemez: GET /gruplar → {gruplar:[{id, ad, cevrimici}]}.
 //
-// Her çiftte WebRTC teklifini adı alfabetik olarak büyük olan yapar (çakışma olmaz). Adlar grup içinde benzersiz.
+// Her çiftte WebRTC teklifini adı alfabetik olarak büyük olan yapar (çakışma olmaz). Adlar grup içinde benzersiz. Ad
+// değişikliği bu yönü çevirirse o çift, bağlantısını yeni yönle baştan kurar.
 //
 // İstemci -> sunucu:
 //
@@ -11,6 +12,7 @@ package main
 //	                                           bağlantıyı kapatır. id: istemcinin sekmesi. ses: yeniden
 //	                                           bağlanırken sürdürülecek sesli kanal (askıdaki yer korunur)
 //	{type:'giris-karari', id, kabul}           kapıdaki kabul/red edilir (kabulde anahtar üretilir)
+//	{type:'ad-degistir', ad}                   kendi adını değiştirir (anahtarı aynı kalır)
 //	{type:'at', ad}                            kişiyi beyaz listeden atar (anahtarı iptal, bağlantısı düşer)
 //	{type:'kisi-limiti', deger}                beyaz liste sınırı (2–50)
 //	{type:'sunucu-bilgi'}
@@ -52,11 +54,14 @@ package main
 //	                                           değişmişse TURN yeniden başlamıştır (üzerinden akan bağlantılar
 //	                                           yenilenir)
 //	{type:'bekleniyor', anahtarGecersiz}       kapıyı çaldın; karar bekleniyor
-//	{type:'giris-red', message, kod, bekle?}   kod: grup-yok, fren (bekle: ms), anahtar, ad, ad-kullaniliyor,
-//	                                           dolu, reddedildi, cok-istek, zaman-asimi, yeni-istek
+//	{type:'giris-red', message, kod, bekle?}   kod: grup-yok, fren (bekle: ms), anahtar, ad, ad-uygunsuz,
+//	                                           ad-kullaniliyor, dolu, reddedildi, cok-istek, zaman-asimi,
+//	                                           yeni-istek
 //	{type:'atildi', message} / {type:'oturum-devralindi', message}   bağlantı biter
 //	{type:'giris-istegi', id, ad, kayitli} / {type:'istek-kapandi', id, kabul, ad}
-//	                                           kapıdaki kişi (kayitli: adı zaten beyaz listede)
+//	                                           kapıdaki kişi (kayitli: adı zaten beyaz listede; artık değilse
+//	                                           istek yinelenir)
+//	{type:'ad-degisti', eski, yeni}            herkese (değiştirene de). Eski mesajları da artık yeni adladır
 //	{type:'sunucu-bilgi', veritabani, mesaj, dosya, bosAlan, surum}   boyutlar bayt
 //	{type:'kanallar', kanallar} / {type:'kimler', kimler, beyazListeAdlari, maxKullanici}
 //	                                           bir şey değişince herkese. kimler: çevrimiçilerin adları. Sesli
@@ -93,6 +98,7 @@ func init() {
 	isleyiciler = map[string]func(*baglanti, ileti){
 		"giris":        girisYap,
 		"giris-karari": girisKarari,
+		"ad-degistir":  adDegistir,
 		"at":           kisiAt,
 		"kisi-limiti":  kisiLimitiAyarla,
 

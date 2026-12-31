@@ -82,6 +82,33 @@ module.exports = {
 		denetle('kaydedilir, panel kapanır', s.oc.indirilen.includes('rapor.txt') && /indirildi/.test(kart().textContent) && !s.gorunur('aktarimlar'), kart().textContent);
 	},
 
+	'aktarım sürerken karşıdaki adını değiştirirse kesilmez, yeni adıyla sürer': async () => {
+		const s = await girisli();
+		s.w.localStorage.setItem('dosya-yazici', 'bellek');
+		const id = 'e'.repeat(24);
+		const sinyaller = () => s.gidenler('dosya-sinyal').map((m) => `${m.to} ${m.veri.tur}`).join();
+		s.yazi(1, '', { dosya: { id, ad: 'rapor.txt', boyut: 10, tur: 'text/plain' } });
+		s.gelsin({ type: 'dosya-durum', sunulan: [id] });
+		s.gelsin({ type: 'ad-degisti', eski: 'bora', yeni: 'boran' });
+		denetle('kartında yeni adı yazar', /boran çevrimiçi/.test(kartBul(s, id).textContent), kartBul(s, id).textContent);
+		s.dugme('İndir', kartBul(s, id)).click();
+		await bekle(40);
+		s.gelsin({ type: 'ad-degisti', eski: 'boran', yeni: 'ali' });
+		const [pc] = s.oc.pcler;
+		pc.onicecandidate({ candidate: 'aday' });
+		denetle('bağlantı kurulurken değişse de aday yeni ada gider', sinyaller() === 'boran teklif,ali aday', sinyaller());
+		s.gelsin({ type: 'dosya-sinyal', from: 'ali', veri: { tur: 'yanit', bag: s.son('dosya-sinyal').veri.bag, sdp: { type: 'answer', sdp: 'v=0' } } });
+		pc.veri[0].ac();
+		pc.veri[0].gelsin({ tamam: true, boyut: 10 });
+		pc.veri[0].gelsin(new ArrayBuffer(4));
+		await bekle(20);
+		denetle('yanıtı kabul edilir; panelde yeni adı', pc.remoteDescription && /← ali/.test(s.metin('aktarimlar')), s.metin('aktarimlar'));
+		pc.connectionState = 'failed';
+		pc.onconnectionstatechange();
+		await bekle(1100);
+		denetle('kopunca yeniden ondan istenir', s.oc.pcler.length === 2 && s.son('dosya-sinyal').to === 'ali', sinyaller());
+	},
+
 	'sunulan dosyalar: ulaşmayan paylaşım yeniden gider, silinen bırakılır': async () => {
 		const s = await girisli();
 		const paylas = (ad) => {

@@ -235,6 +235,27 @@ func (u *Uygulama) esKapat(ad string) {
 	}
 }
 
+// seslideAdDegisti: çiftin teklif edeni değişmediyse bağlantı sürer, ses kesilmez; değiştiyse iki taraf da bağlantıyı
+// bırakır, yeni teklif eden baştan kurar.
+func (u *Uygulama) seslideAdDegisti(eski, yeni string) {
+	if es := u.esler[eski]; es != nil {
+		es.ad = yeni
+	}
+	anahtariDegis(u.esler, eski, yeni)
+	anahtariDegis(u.sesDurumlari, eski, yeni)
+	for _, es := range u.esler {
+		if es.teklifci == adBuyukMu(u.ben, es.ad) {
+			continue
+		}
+		es.teklifci = !es.teklifci
+		u.pcKapat(es)
+		es.olusturma = time.Now() // yanıtlayacaksam teklifi beklerim
+		if es.teklifci {
+			u.bastanKur(es)
+		}
+	}
+}
+
 func (u *Uygulama) esSayisi() (n int) {
 	for _, es := range u.esler {
 		if es.bekleniyor.IsZero() {

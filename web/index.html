@@ -92,8 +92,11 @@
 			<button id="ben-kapat" class="ikon-dugme tehlike" type="button" title="Sesli kanaldan ayrıl" aria-label="Sesli kanaldan ayrıl" data-ikon="ayril"></button>
 		</div>
 		<div class="ben-kart">
-			<span id="ben-avatar" class="avatar kucuk"></span>
-			<span class="bilgi"><b id="ben-ad"></b><small id="ben-alt"></small></span>
+			<button id="ad-degistir" class="ad-degistir" type="button" title="Adını değiştir">
+				<span id="ben-avatar" class="avatar kucuk"></span>
+				<span class="kalem" data-ikon="kalem"></span>
+				<span class="bilgi"><b id="ben-ad"></b><small id="ben-alt"></small></span>
+			</button>
 			<button id="ben-mikrofon" class="ikon-dugme" type="button" aria-pressed="false" data-ikon="mik"></button>
 			<button id="ben-sagir" class="ikon-dugme" type="button" aria-pressed="false" data-ikon="kulaklik"></button>
 			<button id="ben-ayarlar" class="ikon-dugme" type="button" title="Ses ve paylaşım ayarları" aria-label="Ses ve paylaşım ayarları" data-ikon="ayar"></button>
@@ -222,13 +225,13 @@
 	</div>
 </div>
 
-<!-- Kanal ekleme / silme / atma onayı -->
+<!-- Kanal ekleme / silme / atma onayı, ad değiştirme -->
 <div id="pencere" class="pencere" hidden>
 	<form id="pencere-form" class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="pencere-baslik">
 		<header class="pencere-ust"><h2 id="pencere-baslik"></h2></header>
 		<div class="pencere-bolum">
 			<p id="pencere-metin"></p>
-			<input id="pencere-girdi" maxlength="24" autocomplete="off" aria-label="Kanal adı">
+			<input id="pencere-girdi" autocomplete="off" spellcheck="false">
 			<div class="pencere-dugmeler">
 				<button class="dugme ikincil" type="button" data-kapat>İptal</button>
 				<button id="pencere-tamam" class="dugme" type="submit"></button>

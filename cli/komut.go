@@ -64,6 +64,7 @@ func init() {
 		}},
 		{"Kişiler ve grup", []komut{
 			{[]string{"kişiler", "u"}, "", "çevrimiçi ve çevrimdışı kişiler", (*Uygulama).kKisiler, false},
+			{[]string{"nick", "ad"}, "<yeni ad>", "adını değiştir", (*Uygulama).kNick, false},
 			{[]string{"kabul"}, "<ad>", "kapıyı çalanı içeri al", func(u *Uygulama, a string) { u.kKarar(a, true) }, false},
 			{[]string{"reddet"}, "<ad>", "kapıyı çalanı reddet", func(u *Uygulama, a string) { u.kKarar(a, false) }, false},
 			{[]string{"at"}, "<ad>", "beyaz listeden çıkar (anahtarı iptal olur)", (*Uygulama).kAt, false},

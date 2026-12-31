@@ -104,7 +104,7 @@ function bagOlustur(id, ad, alici) {
 	const bag = { id, ad, alici, pc, aktarimlar: new Set(), sonKullanim: Date.now(), turn: false };
 	dosyaBaglari.set(id, bag);
 	pc.onicecandidate = (e) => {
-		if (e.candidate) dosyaSinyali(ad, { tur: 'aday', bag: id, aday: e.candidate });
+		if (e.candidate) dosyaSinyali(bag.ad, { tur: 'aday', bag: id, aday: e.candidate });
 	};
 	pc.onconnectionstatechange = async () => {
 		if (pc.connectionState === 'failed') bagKapat(bag);
@@ -145,7 +145,7 @@ async function dosyaTeklifiGeldi(ad, { bag: id, sdp }) {
 	try {
 		await bag.pc.setRemoteDescription(sdp);
 		await bag.pc.setLocalDescription();
-		dosyaSinyali(ad, { tur: 'yanit', bag: id, sdp: bag.pc.localDescription });
+		dosyaSinyali(bag.ad, { tur: 'yanit', bag: id, sdp: bag.pc.localDescription });
 	} catch {
 		bagKapat(bag);
 	}
@@ -158,6 +158,15 @@ function dosyaSinyaliGeldi({ from: ad, veri }) {
 	if (veri.tur === 'aday') bag?.pc.addIceCandidate(veri.aday).catch(() => {});
 	if (veri.tur === 'kapat' && bag) bagKapat(bag, 'Karşı taraf bağlantıyı kapattı', false);
 	if (veri.tur === 'ulasilamadi' && bag && bag.pc.connectionState !== 'connected') bagKapat(bag, `${ad} çevrimdışı`, false);
+}
+
+// Süren aktarımlar kesilmez.
+function dosyalardaAdDegisti(eski, yeni) {
+	for (const bilgi of dosyaBilgileri.values()) if (bilgi.sahip === eski) bilgi.sahip = yeni;
+	for (const bag of dosyaBaglari.values()) if (bag.ad === eski) bag.ad = yeni;
+	for (const akt of [...indirmeler.values(), ...gonderimler]) if (akt.kisi === eski) akt.kisi = yeni;
+	dosyaKartlariniCiz();
+	aktarimlariCiz();
 }
 
 function kanalaYaz(kanal, nesne) {
@@ -556,7 +565,7 @@ function dosyaKartiCiz(kap) {
 		queueMicrotask(onizlemeSirasi); // kart sayfaya konunca
 	}
 	// Durumu değişmeyen kart olduğu gibi kalır: önizleme titremesin, çalan video kesilmesin.
-	const hal = [url, !!paylasilan, !!alinan, !!akt, akt?.onizleme, sunuluyor, bagliyim].join();
+	const hal = [url, !!paylasilan, !!alinan, !!akt, akt?.onizleme, sunuluyor, bagliyim, !benim && !alinan && sahip].join();
 	if (kap.dataset.hal === hal) return;
 	kap.dataset.hal = hal;
 

@@ -152,6 +152,17 @@ const DENEMELER = {
 		assert.equal((await kapida(geri, 'taha')).kayitli, true);
 	},
 
+	'kapıda bekleyen, adının sahibi atılınca artık kayıtlı sayılmaz': async () => {
+		const [s, taha, ayse] = await icerde(['taha', 'ayşe']);
+		ayse.close();
+		await taha.bekle((m) => m.type === 'kimler' && !m.kimler.includes('ayşe'));
+		await s.baglan({ ad: 'ayşe', id: 'telefon' });
+		const istek = await kapida(taha, 'ayşe');
+		assert.equal(istek.kayitli, true);
+		taha.yolla({ type: 'at', ad: 'ayşe' });
+		assert.deepEqual(await kapida(taha, 'ayşe'), { ...istek, kayitli: false });
+	},
+
 	'ad: görünmeyen karakterler ve fazla boşluk atılır, emoji bölünmez, verilen adla atılabilir': async () => {
 		const [s, taha] = await icerde(['taha']);
 		assert.equal((await s.baglan({ ad: 'ta\u200bha', id: 'baska' })).giris.kod, 'ad-kullaniliyor', 'içeridekinin adı taklit edilemez');
@@ -164,6 +175,90 @@ const DENEMELER = {
 		await uzun.bekle('atildi');
 		await s.baglan({ ad: 'e'.repeat(31) + '😀' });
 		await kapida(taha, 'e'.repeat(31));
+	},
+
+	'uygunsuz adla kapı çalınamaz; içeridekiler görmez': async () => {
+		const [s, taha] = await icerde(['taha']);
+		for (const ad of ['s1ktir git', 'Taha Salak', 'f.u.c.k']) assert.equal((await s.baglan({ ad })).giris.kod, 'ad-uygunsuz', ad);
+		await taha.islendi();
+		assert.deepEqual(taha.topla(), []);
+		assert.ok(!/s1ktir|Salak|f\.u/.test(s.gunluk), s.gunluk);
+	},
+
+	'ad değiştirme: anahtar, eski mesajlar ve paylaşılan dosyalar yeni adla sürer; eski ad boşa çıkar': async () => {
+		const [s, taha, ayse] = await icerde(['taha', 'ayşe']);
+		const id = dosyaNo();
+		taha.yolla({ type: 'yazi', kanal: YAZI, metin: 'eski adımla' }, { type: 'dosya-paylas', kanal: YAZI, id, ad: 'a.txt', boyut: 5 });
+		await bosalsin(taha, ayse);
+		taha.yolla({ type: 'ad-degistir', ad: ' Taha\u200b  G. ' }, { type: 'yazi', kanal: YAZI, metin: 'yeni adımla' });
+		for (const b of [taha, ayse]) {
+			assert.deepEqual(await b.bekle('ad-degisti'), { type: 'ad-degisti', eski: 'taha', yeni: 'Taha G.' });
+			const { kimler, beyazListeAdlari } = await b.bekle('kimler');
+			assert.deepEqual([kimler, beyazListeAdlari], [['ayşe', 'Taha G.'], ['Taha G.', 'ayşe']]);
+			assert.equal((await b.bekle('yazi')).mesaj.ad, 'Taha G.');
+		}
+		assert.deepEqual((await gecmis(ayse)).mesajlar.map((m) => m.ad), Array(3).fill('Taha G.'));
+		assert.deepEqual((await sor(taha, { type: 'dosya-sun', idler: [id] }, 'dosya-sun')).idler, [id]);
+		taha.close();
+		assert.equal((await s.baglan({ anahtar: taha.giris.anahtar })).giris.ad, 'Taha G.');
+		assert.equal((await s.baglan({ ad: 'taha' })).giris.type, 'bekleniyor');
+		assert.equal((await kapida(ayse, 'taha')).kayitli, false);
+	},
+
+	'ad değiştirme: başkasının, uygunsuz ve boş ad alınmaz; çok sık değiştirilmez': async () => {
+		const [, taha, ayse, bora] = await icerde(['taha', 'ayşe', 'bora']);
+		bora.close();
+		await ayse.bekle((m) => m.type === 'kimler' && !m.kimler.includes('bora'));
+		for (const [ad, neden] of [['ayşe', /"ayşe" adı kullanılıyor/], ['bora', /kullanılıyor/], ['g.ö.t', /uygun değil/], [' \u200b', /gerekli/]]) {
+			assert.match(await hata(taha, { type: 'ad-degistir', ad }), neden);
+		}
+		await bosalsin(taha, ayse);
+		taha.yolla({ type: 'ad-degistir', ad: 'taha' }); // zaten o
+		await taha.islendi();
+		await ayse.islendi();
+		assert.deepEqual([...taha.topla(), ...ayse.topla()], []);
+		for (let i = 5; i <= 10; i++) await sor(taha, { type: 'ad-degistir', ad: 'taha' + i }, 'ad-degisti');
+		assert.match(await hata(taha, { type: 'ad-degistir', ad: 'taha' }), /Çok sık/);
+	},
+
+	'ad değiştirme: kapıda yeni adla bekleyen düşer, eski adla bekleyen artık kayıtlı sayılmaz': async () => {
+		const [s, taha, ayse] = await icerde(['taha', 'ayşe']);
+		ayse.close();
+		await taha.bekle((m) => m.type === 'kimler' && !m.kimler.includes('ayşe'));
+		const yeniCihaz = await s.baglan({ ad: 'ayşe', id: 'telefon' });
+		const deniz = await s.baglan({ ad: 'deniz' });
+		assert.equal((await kapida(taha, 'ayşe')).kayitli, true);
+		const { id } = await kapida(taha, 'deniz');
+		const geri = await s.baglan({ anahtar: ayse.giris.anahtar });
+		await bosalsin(taha);
+		geri.yolla({ type: 'ad-degistir', ad: 'deniz' });
+		assert.equal((await deniz.bekle('giris-red')).kod, 'ad-kullaniliyor');
+		assert.equal((await kapali(taha, id)).kabul, false);
+		const istek = await kapida(taha, 'ayşe');
+		assert.equal(istek.kayitli, false);
+		taha.yolla({ type: 'giris-karari', id: istek.id, kabul: true });
+		assert.deepEqual((await yeniCihaz.bekle('hazir')).kimler, ['ayşe', 'deniz', 'taha']);
+		await geri.islendi();
+		assert.ok(!geri.topla().some((m) => m.type === 'oturum-devralindi'));
+	},
+
+	'ad değiştirme: haberi ulaşmadan eski ada yola çıkmış sinyal kaybolmaz; ad başkasına geçtiyse onundur': async () => {
+		const [, taha, ayse, bora] = await icerde(['taha', 'ayşe', 'bora']);
+		await seseGirsin(taha, ayse, bora);
+		const ulasir = async (kime) => {
+			for (const sinyal of [{ type: 'izle', izle: true }, { type: 'dosya-sinyal', veri: { tur: 'iste' } }]) {
+				taha.yolla({ ...sinyal, to: 'ayşe' });
+				assert.deepEqual(await kime.bekle(sinyal.type), { ...sinyal, from: 'taha' });
+			}
+		};
+		await sor(ayse, { type: 'ad-degistir', ad: 'deniz' }, 'ad-degisti');
+		await ulasir(ayse);
+		await sor(bora, { type: 'ad-degistir', ad: 'ayşe' }, 'ad-degisti');
+		await ulasir(bora);
+		bora.kopar();
+		await taha.bekle((m) => m.type === 'kimler' && !m.kimler.includes('ayşe'));
+		taha.yolla({ type: 'dosya-sinyal', to: 'ayşe', veri: { tur: 'iste', bag: 'b1' } });
+		assert.deepEqual((await taha.bekle('dosya-sinyal')).veri, { tur: 'ulasilamadi', bag: 'b1' }, 'o an kopuk olsa da');
 	},
 
 	'giriş freni: iki deneme arasında en az GIRIS_ARALIK_MS, kalan süre söylenir': async () => {
@@ -384,6 +479,28 @@ const DENEMELER = {
 		await askida();
 		await taha.bekle(cikti);
 		assert.equal((await s.saglik()).seste, 1);
+	},
+
+	'sesli kanalda ad değiştiren yerinde kalır; tanışması yeni adıyla iletilir, bağlantısı kopup dönse de': async () => {
+		const [s, taha, ayse] = await icerde(['taha', 'ayşe']);
+		await seseGirsin(taha, ayse);
+		ayse.yolla({ type: 'ad-degistir', ad: 'zeynep' });
+		await taha.bekle('ad-degisti');
+		assert.deepEqual(await durumu(taha, 'zeynep', Boolean), { ad: 'zeynep', sessiz: false, sagir: false });
+		taha.yolla({ type: 'ice', ice: { candidate: 'x' }, to: 'zeynep' });
+		assert.deepEqual(await ayse.bekle('ice'), { type: 'ice', from: 'taha', ice: { candidate: 'x' } });
+		ayse.yolla({ type: 'izle', izle: true, to: 'taha' });
+		assert.equal((await taha.bekle('izle')).from, 'zeynep');
+
+		ayse.kopar();
+		await durumu(taha, 'zeynep', (p) => p?.askida);
+		const geri = await s.baglan({ anahtar: ayse.giris.anahtar, ses: SES });
+		geri.yolla({ type: 'ad-degistir', ad: 'zehra' }, { type: 'ses-gir', kanal: SES, devam: true });
+		assert.equal((await geri.bekle('ses-girdi')).devam, true);
+		assert.equal((await taha.bekle('ses-kisi-girdi')).ad, 'zehra');
+		await durumu(taha, 'zehra', (p) => p && !p.askida);
+		assert.ok(!taha.topla().some((m) => m.type === 'ses-kisi-cikti'));
+		assert.equal((await s.saglik()).seste, 2);
 	},
 
 	'sesli kanal dolunca girilmez, bulunduğu kanaldan da çıkarılmaz': async () => {

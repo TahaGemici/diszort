@@ -101,7 +101,7 @@ function kanalEkleIste(tur) {
 	sor({
 		baslik: sesli ? 'Sesli kanal ekle' : 'Yazılı kanal ekle',
 		metin: `Kanala bir ad ver (örn. ${sesli ? 'Oyun Odası' : 'duyurular'}).`,
-		girdi: true,
+		girdi: { etiket: 'Kanal adı', enUzun: 24 },
 		tamam: 'Ekle',
 		onay: (ad) => istekGonder({ type: 'kanal-ekle', tur, ad }),
 	});
@@ -161,6 +161,32 @@ function kisiAtIste(ad) {
 		onay: () => istekGonder({ type: 'at', ad }),
 	});
 }
+// Herkes kendi adını değiştirebilir. Olmazsa nedenini sunucu söyler ('hata').
+function adDegistirIste() {
+	sor({
+		baslik: 'Adını değiştir',
+		metin: 'Bu gruptaki herkes seni yeni adınla görür; eski mesajların da yeni adınla görünür.',
+		girdi: { etiket: 'Yeni adın', enUzun: 32, deger: benimAdim },
+		tamam: 'Değiştir',
+		onay: (ad) => istekGonder({ type: 'ad-degistir', ad }),
+	});
+}
+$('ad-degistir').addEventListener('click', adDegistirIste);
+
+// Biri (belki ben) adını değiştirdi. Kişi her yerde adıyla bilinir: açık sayfada duran ne varsa yeni ada geçer. Kanal ve
+// üye listelerinin yenisi hemen ardından gelir.
+function adDegisti({ eski, yeni }) {
+	const ben = eski === benimAdim;
+	if (ben) {
+		adimiYaz(yeni);
+		mikCiz(); // sesli kanaldaki satırım
+	}
+	mesajlardaAdDegisti(eski, yeni);
+	dosyalardaAdDegisti(eski, yeni);
+	seslideAdDegisti(eski, yeni);
+	durum(ben ? `Yeni adın: ${yeni}` : `${eski} adını değiştirdi: ${yeni}`);
+}
+
 // Kişi limiti: beyaz listedekiler arttırıp azaltabilir.
 $('limit-az').addEventListener('click', () => istekGonder({ type: 'kisi-limiti', deger: sunucu.maxKullanici - 1 }));
 $('limit-cok').addEventListener('click', () => istekGonder({ type: 'kisi-limiti', deger: sunucu.maxKullanici + 1 }));
@@ -169,7 +195,8 @@ $('limit-cok').addEventListener('click', () => istekGonder({ type: 'kisi-limiti'
 
 const istekler = new Map(); // istek id -> kartı
 function istekGeldi({ id, ad, kayitli }) {
-	if (istekler.has(id)) return;
+	// Yinelenen istek: adın sahibi adını değiştirdi ya da atıldı: kabul edilince artık kimsenin anahtarı iptal olmaz.
+	if (istekler.has(id)) return istekler.get(id).querySelector('.uyari')?.remove();
 	const karar = (kabul) => () => {
 		gonder({ type: 'giris-karari', id, kabul });
 		istekSil(id);

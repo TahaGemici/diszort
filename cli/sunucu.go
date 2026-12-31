@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -254,10 +255,14 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 	u.frenDenemesi = 0
 	u.iceAyarla(m.Ice)
 	u.grup = m.Grup
+	if !ilk && m.Ad != u.ben {
+		u.adiDegisti(u.ben, m.Ad) // değiştirmiştim; haberi gelmeden bağlantı kopmuş
+	}
 	u.ben, u.girisAdi = m.Ad, m.Ad
 	u.ayar.Grup, u.ayar.Ad = m.Grup.ID, m.Ad // sonraki açılışta doğrudan bu gruba
 	u.grupAyari().Anahtar = m.Anahtar
 	u.ayarKaydet()
+	eksilen := slices.ContainsFunc(u.beyazListeAdlari, func(ad string) bool { return !slices.Contains(m.BeyazListeAdlari, ad) })
 	u.kimler, u.beyazListeAdlari, u.maxKullanici = m.Kimler, m.BeyazListeAdlari, m.MaxKullanici
 	u.sunucuMax = m.Max
 	u.sunulanlarGeldi(m.SunulanDosyalar)
@@ -282,12 +287,20 @@ func (u *Uygulama) oturumHazir(m Gelen) {
 	} else {
 		u.durum("Yeniden bağlandın.", false)
 		if u.aktifKanal != "" {
+			// Ben yokken adını değiştiren olduysa eldeki mesajlarda eskisiyle kalırdı: yukarı kaydırınca yeniden gelirler.
+			if n := len(u.mesajlar); eksilen && n > 0 {
+				u.mesajlariKoy(u.mesajlar[n-1:])
+			}
 			u.gecmisIste(0)
 		}
 		u.gidenleriSor()
 		if u.sesKanal != "" {
 			// TURN yeniden başladıysa üzerinden akan bağlantılar birazdan ölür: karşı taraf kanalda görününce yenilenir.
-			for _, es := range u.esler {
+			for ad, es := range u.esler {
+				if !slices.Contains(u.beyazListeAdlari, ad) {
+					u.esKapat(ad) // ben yokken adını değiştirmiş ya da atılmış: dönmez
+					continue
+				}
 				es.turnYenile = turnYenilendi && es.yol == "TURN"
 				if !es.bekleniyor.IsZero() {
 					es.bekleniyor = time.Now() // ben yokken dönmüş olabilir: birazdan söylenir

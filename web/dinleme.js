@@ -28,6 +28,14 @@ function gelenSesiKaydet(ses) {
 	depoYaz(`${ses.tur}-sustur-${ses.ad}`, ses.susturuldu ? '1' : null);
 }
 
+// Kişi adını değiştirdi: susturması ve seviyesi yeni adına geçer (kanalda olmasa da).
+function gelenSesAyariniTasi(eski, yeni) {
+	for (const ayari of ['ses-seviye-', 'ses-sustur-', 'yayin-seviye-', 'yayin-sustur-']) {
+		depoYaz(ayari + yeni, depoOku(ayari + eski, null));
+		depoYaz(ayari + eski, null);
+	}
+}
+
 // Kanalın izi geldi (sira: bkz. sesli.js, eşler).
 function izGeldi(es, sira, iz) {
 	if (sira === 2) {

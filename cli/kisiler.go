@@ -9,12 +9,15 @@ import (
 	"strings"
 )
 
-// Kişiler: çevrimiçi olanlar, beyaz liste, kapıyı çalanlar, birinin sesi. Adların yazılandan bulunması.
+// Kişiler: çevrimiçi olanlar, beyaz liste, kapıyı çalanlar, ad değiştirme, birinin sesi. Adların yazılandan bulunması.
 
 // istek: kapıda bekleyen.
 type istek struct{ id, ad string }
 
 func (u *Uygulama) istekGeldi(id, ad string, kayitli bool) {
+	if slices.Contains(u.istekler, istek{id, ad}) {
+		return // yinelenen istek: adın sahibi adını değiştirdi ya da atıldı; istek aynı
+	}
 	u.istekler = append(u.istekler, istek{id, ad})
 	satir := u.ui.Sari("! ") + u.ui.Ad(ad) + u.ui.Sari(" girmek istiyor") + u.ui.Soluk(" · /kabul "+ad+" · /reddet "+ad)
 	if kayitli {
@@ -123,6 +126,53 @@ func (u *Uygulama) kLimit(arg string) {
 		return
 	}
 	u.gonder(map[string]any{"type": "kisi-limiti", "deger": min(50, max(2, n))})
+}
+
+// ---------------------------------------------------------------- ad değiştirme
+
+// kNick: olmazsa nedenini sunucu söyler ("hata").
+func (u *Uygulama) kNick(arg string) {
+	switch {
+	case !u.bagliMi():
+	case arg == "" || arg == u.ben:
+		u.durum("Adın: "+u.ben+" · değiştirmek: /nick <yeni ad>", false)
+	default:
+		u.gonder(map[string]any{"type": "ad-degistir", "ad": arg})
+	}
+}
+
+// adiDegisti: biri (belki ben) adını değiştirdi. Kişi her yerde adıyla bilinir: elde ne varsa yeni ada geçer. Kanal ve
+// kişi listelerinin yenisi hemen ardından gelir.
+func (u *Uygulama) adiDegisti(eski, yeni string) {
+	metin := eski + " adını değiştirdi: " + yeni
+	if eski == u.ben {
+		metin = "Yeni adın: " + yeni
+		u.ben, u.girisAdi, u.ayar.Ad = yeni, yeni, yeni
+	} else {
+		k := u.ayar.kisi(eski) // sesinin bende ayarı (kanalda olmasa da)
+		delete(u.ayar.Kisiler, eski)
+		u.ayar.Kisiler[yeni] = k
+	}
+	u.ayarKaydet()
+	mesajlar := slices.Clone(u.mesajlar)
+	for i := range mesajlar {
+		if mesajlar[i].Ad == eski {
+			mesajlar[i].Ad = yeni
+		}
+	}
+	u.mesajlariKoy(mesajlar)
+	anahtariDegis(u.yaziyorlar, eski, yeni)
+	u.dosyalardaAdDegisti(eski, yeni)
+	u.seslideAdDegisti(eski, yeni)
+	u.durum(metin, false)
+}
+
+// anahtariDegis: haritadaki kaydı yeni anahtarına taşır.
+func anahtariDegis[V any](harita map[string]V, eski, yeni string) {
+	if v, ok := harita[eski]; ok {
+		delete(harita, eski)
+		harita[yeni] = v
+	}
 }
 
 // ---------------------------------------------------------------- birinin sesi (yalnızca sende)

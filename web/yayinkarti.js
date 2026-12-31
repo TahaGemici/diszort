@@ -55,6 +55,7 @@ function tamEkran(kap, video) {
 
 // Kanaldaki birininki. Görüntüyü kapatınca sana gönderilmez; sesin seviyesi ve susturması yalnızca sende.
 function yayinKarti(es) {
+	const adi = el('b');
 	const aciklama = el('span', 'yayin-metin kesik');
 	const video = videoYap();
 	const bekleniyor = el('div', 'yayin-bekle', 'Görüntü bekleniyor…');
@@ -64,11 +65,11 @@ function yayinKarti(es) {
 	const tam = dugme('ikon-dugme', ikon('tam-ekran'), buyut, 'Tam ekran');
 	const izle = dugme('dugme ikincil', null, () => izlemeAyarla(es, !es.izliyorum));
 	const cubuk = seviyeCubugu('Paylaşılan sesin seviyesi');
-	const [sus, seviye] = sesDenetimleri(es, es.yayin, `${es.ad} paylaşımının`);
+	const [sus, seviye] = sesDenetimleri(es, es.yayin, () => `${es.ad} paylaşımının`);
 	const sesSatiri = el('div', 'yayin-ses', sus, cubuk, seviye);
-	const kok = el('div', 'yayin-kart', el('div', 'yayin-ust', canliYazisi(), el('b', null, es.ad), aciklama, tam, izle), sahne, sesSatiri);
-	kok.dataset.ad = es.ad;
+	const kok = el('div', 'yayin-kart', el('div', 'yayin-ust', canliYazisi(), adi, aciklama, tam, izle), sahne, sesSatiri);
 	const ciz = () => {
+		adi.textContent = kok.dataset.ad = es.ad;
 		const { goruntu, ses } = sesDurumlari.get(es.ad).yayin;
 		const { iz } = es.goruntu;
 		const izleniyor = goruntu && es.izliyorum;

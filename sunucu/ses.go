@@ -246,8 +246,8 @@ var oturumKalibi = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 // eseIlet: aynı sesli kanaldaki kişiye. oturum: eş bağlantısının kimliği (teklif eden üretir); alıcı eski
 // bir bağlantıya ait aday/yanıtları bununla ayırır.
 func eseIlet(b *baglanti, m ileti) {
-	k := b.g.koltukBul(m.metin("to"))
-	if b.koltuk == nil || k == nil || k == b.koltuk || k.kanal != b.koltuk.kanal || k.aski != nil {
+	hedef := b.g.alici(m)
+	if hedef == nil || hedef == b || hedef.koltuk == nil || b.koltuk == nil || hedef.koltuk.kanal != b.koltuk.kanal {
 		return
 	}
 	tur := m.metin("type")
@@ -267,7 +267,7 @@ func eseIlet(b *baglanti, m ileti) {
 			}
 		}
 	}
-	k.b.gonder(giden)
+	hedef.gonder(giden)
 }
 
 func iceIste(b *baglanti, _ ileti) {

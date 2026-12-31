@@ -38,6 +38,8 @@ module.exports = {
 		denetle('yeni adda uyarı yok', !kart().querySelector('.uyari'));
 		s.hepsi('button', kart())[1].click();
 		denetle('ret gönderilir', s.son('giris-karari').id === 'i2' && s.son('giris-karari').kabul === false);
+		for (const kayitli of [true, false]) s.gelsin({ type: 'giris-istegi', id: 'i3', ad: 'deniz', kayitli });
+		denetle('kapıdaki adın sahibi adını değiştirince uyarı kalkar, istek ikilenmez', s.hepsi('#istekler .istek').length === 1 && !kart().querySelector('.uyari') && s.hepsi('button', kart()).length === 2, s.metin('istekler'));
 
 		s.d.querySelector('#uye-listesi .uye-at').click();
 		denetle('atmadan önce sorulur', s.gorunur('pencere') && /bora/.test(s.metin('pencere-metin')) && !s.say('at'), s.metin('pencere-metin'));
@@ -50,6 +52,51 @@ module.exports = {
 		denetle('gösterge güncellenir', /2\/11/.test(s.metin('beyaz-liste')), s.metin('beyaz-liste'));
 		s.tikla('limit-az');
 		denetle('sınır azaltılır', s.son('kisi-limiti').deger === 10);
+	},
+
+	'ad değiştirme: kendi kartından; kart, liste ve eski mesajlar yeni adı gösterir': async () => {
+		const s = await girisli();
+		const yazanlar = () => s.hepsi('#mesajlar .mesaj:not(.gruplu)').map((e) => e.querySelector('.avatar').textContent + ' ' + e.querySelector('.ad').textContent).join();
+		s.gecmis([mesaj(1, 'selam', { ad: 'taha' }), mesaj(2, 'devamı', { ad: 'taha' }), mesaj(3, 'merhaba')]);
+		s.tikla('ad-degistir');
+		const girdi = s.id('pencere-girdi');
+		denetle('pencere şimdiki adla, yazmaya hazır açılır', s.gorunur('pencere') && girdi.value === 'taha' && s.d.activeElement === girdi && girdi.selectionEnd === 4 && girdi.maxLength === 32, girdi.outerHTML);
+		s.onayla(' Kerem Ç. ');
+		denetle('sunucudan istenir, o onaylamadan değişmez', s.son('ad-degistir').ad === 'Kerem Ç.' && s.metin('ben-ad') === 'taha', JSON.stringify(s.son('ad-degistir')));
+		const satir = s.d.querySelector('#mesajlar .mesaj');
+		s.gelsin({ type: 'ad-degisti', eski: 'taha', yeni: 'Kerem Ç.' });
+		s.gelsin({ type: 'kimler', kimler: ['bora', 'Kerem Ç.'], beyazListeAdlari: ['Kerem Ç.', 'bora'], maxKullanici: 10 });
+		denetle('kart ve üye listesi', s.metin('ben-ad') === 'Kerem Ç.' && s.metin('ben-avatar') === 'K' && s.metin('uye-listesi').includes('Kerem Ç. (sen)') && s.hepsi('#uye-listesi .uye-at').length === 1, s.metin('uye-listesi'));
+		denetle('eski mesajlar; baştan çizilmezler (çalan video kesilmesin)', yazanlar() === 'K Kerem Ç.,B bora' && satir.isConnected && s.yazilar().length === 3, yazanlar());
+		denetle('ad saklanır; kendime haber verilir', s.w.localStorage.getItem('ad') === 'Kerem Ç.' && s.durum() === 'Yeni adın: Kerem Ç.', s.durum());
+
+		s.yazi(4, '@kerem ç. baksana, @taha');
+		denetle('bahsedilince yeni ad vurgulanır', s.hepsi('#mesajlar .bahsetme').map((e) => e.textContent).join() === '@kerem ç.', s.hepsi('#mesajlar .bahsetme').length);
+		await s.gonder('yeni adımla');
+		s.yazi(5, 'yeni adımla', { ad: 'Kerem Ç.' });
+		denetle('yeni adımla yazdığım benim sayılır', !s.w.eval('gidenYazilar.length') && !s.hepsi('#mesajlar .mesaj').at(-1).classList.contains('yeni'));
+
+		s.gelsin({ type: 'yaziyor', kanal: 'genel', ad: 'bora' });
+		s.gelsin({ type: 'ad-degisti', eski: 'bora', yeni: 'deniz' });
+		denetle('başkasınınki haber verilir; mesajlarında ve "yazıyor"da yeni adı yazar', s.durum() === 'bora adını değiştirdi: deniz' && yazanlar() === 'K Kerem Ç.,D deniz,K Kerem Ç.' && /^deniz yazıyor/.test(s.metin('yaziyor')) && s.metin('ben-ad') === 'Kerem Ç.', `${s.durum()} | ${yazanlar()} | ${s.metin('yaziyor')}`);
+
+		s.gelsin({ type: 'hata', message: 'Bu ad uygun değil; başka bir ad seç.' });
+		denetle('sunucu kabul etmezse nedeni söylenir, ad değişmez', /uygun değil/.test(s.durum()) && s.metin('ben-ad') === 'Kerem Ç.');
+	},
+
+	'ad değişikliğinin haberi gelmeden bağlantı koparsa dönünce öğrenilir': async () => {
+		const s = await girisli();
+		s.gecmis([mesaj(1, 'selam', { ad: 'taha' })]);
+		await s.seseGir([]);
+		s.tikla('ad-degistir');
+		s.onayla('kerem');
+		await s.gonder('yoldaki');
+		await s.kopsun();
+		s.gelsin(hazirIletisi(['kerem', 'bora'], { ad: 'kerem' }));
+		await bekle(20);
+		s.gecmis([mesaj(1, 'selam', { ad: 'kerem' }), mesaj(2, 'yoldaki', { ad: 'kerem' })]);
+		denetle('kart, ses kartındaki satır ve mesajlar yeni adla', s.metin('ben-ad') === 'kerem' && /^K?kerem \(sen\)/.test(s.metin('ben-ses-satir')) && s.d.querySelector('#mesajlar .ad').textContent === 'kerem', s.metin('ben-ses-satir'));
+		denetle('kopmadan gönderilen mesaj benim sayılır, geri konmaz', !s.id('metin').value && !s.w.eval('gidenYazilar.length'), s.id('metin').value);
 	},
 
 	'bağlantı kopunca uygulamada kalınır; sesli kanala kaldığı yerden devam edilir': async () => {
@@ -66,7 +113,7 @@ module.exports = {
 		denetle('giriş freninde de uygulamada kalınır', !s.gorunur('giris-ekrani') && sesSuruyor());
 		await bekle(1500);
 		denetle('fren bitince yeniden denenir', s.oc.wsler.length === once + 1, `${once} → ${s.oc.wsler.length}`);
-		await s.hazir();
+		await s.hazir({ beyazListeAdlari: ['taha', 'bora', 'zeynep'] });
 		denetle('geri gelince kanala devam edilir', s.son('ses-gir').devam === true && s.son('ses-gir').kanal === 'sesli-sohbet', JSON.stringify(s.son('ses-gir')));
 		s.sesGirdi(['bora', 'zeynep'], 'sesli-sohbet', true);
 		await bekle(40);

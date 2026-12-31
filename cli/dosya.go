@@ -68,6 +68,7 @@ func yeniDosyaDurumu() dosyaDurumu {
 func (u *Uygulama) dosyaGoruldu(b DosyaBilgi, sahip string) *dosyaKaydi {
 	d := &u.dosyalar
 	if i := slices.IndexFunc(d.gorulenler, func(k *dosyaKaydi) bool { return k.ID == b.ID }); i >= 0 {
+		d.gorulenler[i].sahip = sahip // bağlantım kopukken adını değiştirmiş olabilir
 		return d.gorulenler[i]
 	}
 	k := &dosyaKaydi{DosyaBilgi: b, sahip: sahip, no: len(d.gorulenler) + 1}
@@ -303,7 +304,7 @@ func (u *Uygulama) bagOlustur(id, ad string, alici bool) *dosyaBagi {
 		aday := c.ToJSON()
 		u.calistir(func() {
 			if !bag.kapandi {
-				u.dosyaSinyali(ad, map[string]any{"tur": "aday", "bag": id, "aday": aday})
+				u.dosyaSinyali(bag.ad, map[string]any{"tur": "aday", "bag": id, "aday": aday})
 			}
 		})
 	})
@@ -434,6 +435,20 @@ func (u *Uygulama) dosyaTeklifiGeldi(ad, bagID string, sdp webrtc.SessionDescrip
 		return
 	}
 	u.dosyaSinyali(ad, map[string]any{"tur": "yanit", "bag": bag.id, "sdp": bag.pc.LocalDescription()})
+}
+
+// dosyalardaAdDegisti: süren aktarımlar kesilmez.
+func (u *Uygulama) dosyalardaAdDegisti(eski, yeni string) {
+	for _, k := range u.dosyalar.gorulenler {
+		if k.sahip == eski {
+			k.sahip = yeni
+		}
+	}
+	for _, bag := range u.dosyalar.baglar {
+		if bag.ad == eski {
+			bag.ad = yeni
+		}
+	}
 }
 
 // dosyaSaniyelik: boşta kalan bağlantıları kapat (indiren 1, gönderen 3 dakika sonra).

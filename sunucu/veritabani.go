@@ -284,6 +284,17 @@ func (v *veritabani) kisiKaydet(ad, anahtar string) error {
 	return err
 }
 
+// adDegistir: eski mesajları da yeni adıyla görünür; paylaştığı dosyaları sunabilmesi de buna bağlıdır.
+func (v *veritabani) adDegistir(eski, yeni string) error {
+	return v.birlikte(func(t *sql.Tx) error {
+		if _, err := t.Exec("UPDATE kisi SET ad = ? WHERE ad = ?", yeni, eski); err != nil {
+			return err
+		}
+		_, err := t.Exec("UPDATE mesaj SET ad = ? WHERE ad = ?", yeni, eski)
+		return err
+	})
+}
+
 func (v *veritabani) kisiSil(ad string) error {
 	_, err := v.Exec("DELETE FROM kisi WHERE ad = ?", ad)
 	return err

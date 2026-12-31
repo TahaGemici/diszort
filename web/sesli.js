@@ -106,10 +106,11 @@ for (const id of ['ben-kapat', 'kart-ayril']) $(id).addEventListener('click', ()
 // Bağlantıda hep aynı sırayla üç kanal vardır: mikrofon, paylaşılan ses, ekran. Paylaşım başlayınca kanala yalnızca iz
 // takılır; yeniden anlaşmak gerekmez, konuşma kesilmez.
 
+const teklifciMiyim = (ad) => benimAdim > ad;
 function esYap(ad) {
 	return {
 		ad,
-		teklifci: benimAdim > ad,
+		teklifci: teklifciMiyim(ad),
 		pc: null,
 		oturum: '', // bağlantının kimliği (teklif eden üretir): eskisine ait yanıt ve adaylar ayıklanır
 		kuyruk: Promise.resolve(), // gelen açıklamalar sırayla işlenir
@@ -169,6 +170,28 @@ function esGirdi(ad, devam) {
 	} else onar(es);
 	sesKartiOzetCiz();
 	bitHizlariniAyarla();
+}
+
+// Biri (belki ben) adını değiştirdi. Çiftin teklif edeni değişmediyse bağlantı sürer, ses kesilmez; değiştiyse iki taraf
+// da bağlantıyı bırakır, yeni teklif eden baştan kurar.
+function seslideAdDegisti(eski, yeni) {
+	for (const harita of [esler, sesDurumlari]) anahtariDegis(harita, eski, yeni);
+	if (konusanlar.delete(eski)) konusanlar.add(yeni);
+	if (yeni !== benimAdim) gelenSesAyariniTasi(eski, yeni);
+	const kisi = esler.get(yeni);
+	if (kisi) {
+		kisi.ad = kisi.mik.ad = kisi.yayin.ad = yeni;
+		esKutusunaAdYaz(kisi);
+	}
+	for (const es of esler.values()) {
+		if (es.teklifci === teklifciMiyim(es.ad)) continue;
+		es.teklifci = !es.teklifci;
+		pcKapat(es);
+		es.kuyruk = Promise.resolve(); // kapananın bekleyen işi sonuçlanmaz (bkz. pcKur)
+		es.olusturma = Date.now(); // yanıtlayacaksam teklifi beklerim
+		if (es.teklifci) pcKur(es);
+		else esDurumuYaz(es);
+	}
 }
 
 function esKapat(ad) {
@@ -269,9 +292,10 @@ function sdpGeldi({ from, sdp, oturum }) {
 	if (!sesKanal) return;
 	const es = esler.get(from) || esOlustur(from);
 	es.bekleniyor = 0;
+	if (sdp.type !== (es.teklifci ? 'answer' : 'offer')) return; // yön değişmeden önce yola çıkmış
 	es.kuyruk = es.kuyruk
-		.then(() => esler.get(from) === es && (es.teklifci ? yanitiUygula : teklifiYanitla)(es, sdp.sdp, oturum))
-		.catch((h) => taniGonder({ olay: 'sdp-hata', es: from, tur: sdp?.type, metin: hataYazi(h).slice(0, 200) }));
+		.then(() => esler.get(es.ad) === es && (es.teklifci ? yanitiUygula : teklifiYanitla)(es, sdp.sdp, oturum))
+		.catch((h) => taniGonder({ olay: 'sdp-hata', es: es.ad, tur: sdp.type, metin: hataYazi(h).slice(0, 200) }));
 }
 
 async function teklifiYanitla(es, sdp, oturum) {

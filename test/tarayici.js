@@ -329,6 +329,28 @@ calistir(async () => {
 		await kaydirici.fill('100');
 	});
 
+	await dene('ad değiştirme: ses kesilmez; teklif eden değişince bağlantı yeniden kurulur, herkes birbirini yine duyar', async () => {
+		const adiOlsun = async (yeni) => {
+			await mert.tikla('#ad-degistir');
+			await mert.sayfa.fill('#pencere-girdi', yeni);
+			await mert.tikla('#pencere-tamam');
+			await Promise.all(ucu.map((k) => k.olsun(`${yeni} göründü`, (ad) => $('uye-listesi').textContent.includes(ad) && (benimAdim === ad || esler.has(ad)), { arg: yeni })));
+		};
+		const once = (await oturumlar(taha)).mert;
+		await adiOlsun('Mert K.');
+		await Promise.all([duyuyor(taha, 'Mert K.'), duyuyor(mert, 'zeynep')]);
+		assert.equal((await oturumlar(taha))['Mert K.'], once, 'teklifi yine taha veriyor: bağlantıya dokunulmamalı');
+		const sureler = [];
+		for (const ad of ['çınar', 'mert']) {
+			const bas = Date.now();
+			await adiOlsun(ad); // teklifi önce o verir, sonra yine ötekiler
+			await Promise.all([baglansin(mert, ['taha', 'zeynep']), baglansin(taha, [ad, 'zeynep']), baglansin(zeynep, ['taha', ad])]);
+			sureler.push(((Date.now() - bas) / 1000).toFixed(1));
+			await Promise.all([duyuyor(taha, ad), duyuyor(zeynep, ad), duyuyor(mert, 'taha'), duyuyor(mert, 'zeynep')]);
+		}
+		return `yön değişince ${sureler.join(' ve ')} sn'de yeniden bağlandı`;
+	});
+
 	await dene('sorunsuz bağlantıda "Bağlantı zayıf" denmez, kimse kırmızı görünmez', async () => {
 		for (let i = 0; i < 8; i++, await bekle(1000)) {
 			for (const k of ucu) assert.deepEqual(await k.oku(() => [/zayıf/.test($('ses-baglanti').textContent), document.querySelectorAll('.ses-istatistik.kotu').length]), [false, 0], k.ad);
