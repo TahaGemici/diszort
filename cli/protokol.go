@@ -144,7 +144,7 @@ func (u *Uygulama) iletiGeldi(m Gelen) {
 	case "yenile":
 		u.yenileGeldi(m.From, m.Oturum, m.Tam, m.Teklif)
 	case "izle":
-		u.izleGeldi(m.From, m.Izle)
+		u.izleGeldi(m.From, m.Izle, m.Oturum)
 	case "dosya-durum":
 		u.sunulanlarGeldi(m.Sunulan)
 	case "dosya-sun":

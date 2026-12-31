@@ -643,9 +643,8 @@ calistir(async () => {
 		return `üçü ${sure.toFixed(1)} sn'de döndü`;
 	});
 
-	await dene('aynı anahtarla ikinci sekme oturumu devralır; ilk sekmede "Bu sekmede devam et"', async () => {
-		const ikinci = await zeynep.ctx.newPage();
-		await ikinci.goto(sunucu.adres);
+	await dene('çoğaltılan sekme oturumu devralır; ilk sekmede "Bu sekmede devam et"', async () => {
+		const [ikinci] = await Promise.all([zeynep.ctx.waitForEvent('page'), zeynep.oku(() => void window.open(location.href))]); // sessionStorage da kopyalanır
 		await zeynep.gorunsun('#burada-devam', 30000);
 		assert.match(await zeynep.sayfa.textContent('#giris-durum'), /başka bir sekmede/);
 		assert.equal(await zeynep.oku(() => mikrofon), null, 'devredilen sekmede mikrofon kapanmalı');

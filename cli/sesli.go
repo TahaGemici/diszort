@@ -205,7 +205,7 @@ func (u *Uygulama) esGirdi(ad string, devam bool) {
 	}
 	es := u.esAl(ad)
 	// Terminal görüntü göstermez: paylaşan boşuna göndermesin (sesi yine gelir).
-	u.gonder(map[string]any{"type": "izle", "to": ad, "izle": false})
+	u.gonder(map[string]any{"type": "izle", "to": ad, "izle": false, "oturum": es.oturum})
 	switch {
 	case es.pc == nil:
 		if es.teklifci {

@@ -156,7 +156,7 @@ func TestKonsol(t *testing.T) {
 	yazildi("ayşe girmekten vazgeçti")
 	s.konsolSatiri("e")
 	yazildi("e4 / h4  [deneme] ali")
-	s.konsolSatiri("H 4")
+	s.konsolSatiri("HAYIR 4")
 	yazildi("ali reddedildi (terminalden)")
 	s.konsolSatiri("e4")
 	yazildi("Kapıda bekleyen yok")

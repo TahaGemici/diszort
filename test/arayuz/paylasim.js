@@ -70,6 +70,40 @@ module.exports = {
 		denetle('durdurunca hepsi bırakılır', bildirilen(s) === '' && herkese(s, gidenSes, null) && ses.readyState === 'ended' && ekran.readyState === 'ended' && !benimKart(s) && !s.gorunur('yayinlar'));
 	},
 
+	// Tarayıcı izi hemen takmaz, süren anlaşmanın bitmesini bekler.
+	'iz takılmayı beklerken gizlenen ekran, susturulan mikrofon kimsede takılı kalmaz': async () => {
+		const s = await kanalda();
+		await s.paylas('Ekransız paylaş');
+		const mikrofonaBas = async () => {
+			s.tikla('ben-mikrofon');
+			await bekle(40);
+		};
+		await mikrofonaBas();
+		const { tr } = s.es('bora').pc;
+		const [ekran] = s.oc.ekranIzleri;
+		const bekleyen = [];
+		for (const { sender } of tr) {
+			const tak = sender.replaceTrack;
+			sender.replaceTrack = (iz) => new Promise((tamam) => bekleyen.push(() => tamam(tak(iz))));
+		}
+		await mikrofonaBas();
+		await kartDugmesi(s, 'Ekranı göster');
+		denetle('ikisi de takılmayı bekliyor', bekleyen.length === 2 && !tr[0].sender.track && !tr[2].sender.track && gidenEkran(s, 'zeynep') === ekran, String(bekleyen.length));
+		await kartDugmesi(s, 'Ekranı gizle');
+		await mikrofonaBas();
+		for (const tak of bekleyen) await tak();
+		denetle('vazgeçilince ikisi de geri alınır', !tr[0].sender.track && !tr[2].sender.track && ekran.readyState === 'live', String(bekleyen.length));
+
+		tr[2].sender.replaceTrack = async () => {
+			throw new Error('takılamadı');
+		};
+		await kartDugmesi(s, 'Ekranı göster');
+		tr[2].sender.replaceTrack = async (iz) => void (tr[2].sender.track = iz);
+		s.gelsin({ type: 'izle', from: 'bora', izle: true });
+		await bekle(20);
+		denetle('takılamayan iz sonra yeniden denenir', gidenEkran(s, 'bora') === ekran);
+	},
+
 	'başkasının paylaşımı: sesi yalnızca bende kısılır, görüntüsü kapatılır': async () => {
 		const s = await kanalda();
 		const { pc, yayin } = s.es('zeynep');

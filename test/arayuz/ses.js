@@ -360,6 +360,40 @@ module.exports = {
 		denetle('yeni bağlantının yanıtı uygulanır', eski.kapandi && pc !== eski && pc.signalingState === 'stable', pc.signalingState);
 	},
 
+	'iki uçtaki bağlantı aynı değilse teklif eden baştan kurar': async () => {
+		const s = await girisli();
+		await s.seseGir(['bora', 'zeynep']);
+		await s.teklifEt('zeynep');
+		const bora = s.es('bora');
+		const olan = async (ileti) => {
+			const [oturum, teklifler] = [bora.oturum, s.say('sdp', 'bora')];
+			s.gelsin({ from: 'bora', izle: true, ...ileti });
+			await bekle(20);
+			return s.say('sdp', 'bora') === teklifler ? '' : bora.oturum === oturum ? 'yinelendi' : 'baştan';
+		};
+		const denetleOlan = async (ne, olmali, ileti) => {
+			const o = await olan(ileti);
+			denetle(ne, o === olmali, o);
+		};
+		await denetleOlan('teklif yanıt beklerken başka bağlantıdan söz edilmesi olağan', '', { type: 'izle', oturum: 'baska-oturum' });
+		await denetleOlan('yanıtı kaybolan teklif yinelenir', 'yinelendi', { type: 'yenile', oturum: bora.oturum });
+		await denetleOlan('karşıda bağlantı yoksa yinelenmez: öncekiyle yanıtlamışsa yenisiyle el sıkışılamaz', 'baştan', { type: 'yenile' });
+		await s.yanitla('bora');
+		await denetleOlan('aynı bağlantıdaysak dokunulmaz', '', { type: 'izle', oturum: bora.oturum });
+		await denetleOlan('karşıda henüz bağlantı yoksa da', '', { type: 'izle' });
+		await denetleOlan('adı bir başkası almış: bağlantı onunki değil', 'baştan', { type: 'izle', oturum: 'baska-oturum' });
+		await s.yanitla('bora');
+
+		const { pc } = s.es('zeynep');
+		s.gelsin({ type: 'izle', from: 'zeynep', izle: true, oturum: 'baska-oturum' });
+		await bekle(20);
+		denetle('yanıtlayan, teklif edenin davranmasını bekler', s.es('zeynep').pc === pc && !pc.kapandi && !s.say('yenile', 'zeynep'));
+		await s.kopsun();
+		await s.hazir({ beyazListeAdlari: ['taha', 'bora', 'zeynep'] });
+		s.sesGirdi(['bora', 'zeynep'], 'sesli-sohbet', true);
+		denetle('dönünce herkese hangi bağlantıda olduğum söylenir', s.son('izle', 'bora').oturum === bora.oturum && s.son('izle', 'zeynep').oturum === 'zoturum12345', JSON.stringify(s.gidenler('izle')));
+	},
+
 	'RED iki ses kanalında önde; çözülemeyen RED o kişiyle bırakılır': async () => {
 		const s = await girisli({ red: true });
 		await s.seseGir(['bora', 'zeynep']);

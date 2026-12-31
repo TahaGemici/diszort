@@ -332,7 +332,7 @@ const DENEMELER = {
 			[{ type: 'yenile', oturum: 'o1', tam: true }],
 			[{ type: 'yenile', oturum: 'o1', teklif: true }],
 			[{ type: 'yenile', oturum: 'bozuk <>', tam: 'evet', teklif: 1 }, { type: 'yenile' }],
-			[{ type: 'izle', izle: false }],
+			[{ type: 'izle', izle: false, oturum: 'o1' }],
 		]) {
 			ayse.yolla({ ...giden, to: 'taha' });
 			assert.deepEqual(await taha.bekle(giden.type), { ...(gelen || giden), from: 'ayşe' });

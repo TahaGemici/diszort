@@ -31,8 +31,9 @@ package main
 //	                                           bağlantısının kimliği (eskisine ait yanıt/aday ayıklanır)
 //	{type:'yenile', to, oturum, tam, teklif}   yanıtlayandan teklif edene: bağlantımız bozuk, ICE'yi yenile
 //	                                           (tam: baştan kur; teklif: yalnızca yeni teklif ver)
-//	{type:'izle', to, izle}                    paylaşılan ekranı izle / kapat (kapatana görüntü gönderilmez);
-//	                                           değişince ve kanalda her (yeniden) görüşünce
+//	{type:'izle', to, izle, oturum}            paylaşılan ekranı izle / kapat (kapatana görüntü gönderilmez);
+//	                                           değişince ve kanalda her (yeniden) görüşünce. oturum: bağlantımız
+//	                                           (onunki başkaysa teklif eden baştan kurar)
 //
 //	{type:'dosya-paylas', kanal, id, ad, boyut, tur}
 //	                                           sohbete kaydı yazılır, dosya gönderende kalır. id: 24 hex
@@ -74,7 +75,7 @@ package main
 //	{type:'ses-girdi', kanal, kisiler, ice, devam} / {type:'ses-kisi-girdi', kanal, ad, devam} /
 //	{type:'ses-kisi-cikti', kanal, ad}
 //	{type:'sdp', from, sdp, oturum} / {type:'ice', from, ice, oturum} / {type:'yenile', from, oturum, tam, teklif} /
-//	{type:'izle', from, izle}
+//	{type:'izle', from, izle, oturum}
 //
 //	{type:'dosya-durum', sunulan}              çevrimiçi biri tarafından sunulan dosyalar
 //	{type:'dosya-sun', idler, red}             geçerli sayılanlar ve sayılmayanlar (mesajı silinmiş)

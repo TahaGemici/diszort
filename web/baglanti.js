@@ -6,9 +6,9 @@
 // Koparsa (ağ değişti, sunucu güncellendi) kendiliğinden döner. Ses sunucudan geçmediği için bu arada sürer;
 // dönünce sesli kanala "devam" denir.
 
-// Aynı sekme yeniden bağlanınca sunucu eski bağlantıyı tanısın.
-const SEKME = dene(() => sessionStorage.getItem('sekme')) || rastgele();
-dene(() => sessionStorage.setItem('sekme', SEKME));
+// Yeniden bağlanınca sunucu eski bağlantımı tanısın. sessionStorage'da durmaz: sekme çoğaltılınca kopyalanırdı; aynı
+// kimlikli iki sekme birbirini durmadan düşürür, giriş frenini doldurup kimseyi içeri sokmazdı.
+const SEKME = rastgele();
 
 let ws = null;
 let sunucu = null; // son 'hazir' iletisi; üyeler değiştikçe güncellenir ('kimler')

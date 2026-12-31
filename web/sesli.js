@@ -233,13 +233,17 @@ function kanallariTani(es) {
 
 // Gönderilenleri kanallara tak: mikrofon, paylaştığım ses, izliyorsa ekranım.
 async function izleriBagla(es) {
-	const izler = [
-		[es.mik.tr, gidenIz],
-		[es.yayin.tr, yayin.ses],
-		[es.goruntu.tr, gidenGoruntu(es)],
-	];
-	await Promise.all(izler.map(([tr, iz]) => tr && tr.sender.track !== iz && tr.sender.replaceTrack(iz).catch(() => {})));
+	await Promise.all([izTak(es.mik.tr, gidenIz), izTak(es.yayin.tr, yayin.ses), izTak(es.goruntu.tr, gidenGoruntu(es))]);
 	bitHiziAyarla(es);
+}
+// replaceTrack hemen uygulanmaz (süren anlaşmayı bekler): son verilen ize bakılır. Yoksa o sırada susturulan mikrofon,
+// gizlenen ekran o kişide takılı kalıyordu.
+const verilenIzler = new WeakMap(); // gönderici -> son verilen iz
+function izTak(tr, iz) {
+	const gonderici = tr?.sender;
+	if (!tr || (verilenIzler.has(gonderici) ? verilenIzler.get(gonderici) : gonderici.track) === iz) return;
+	verilenIzler.set(gonderici, iz);
+	return gonderici.replaceTrack(iz).catch(() => verilenIzler.delete(gonderici));
 }
 const izleriHerkeseBagla = () => esler.forEach(izleriBagla);
 
@@ -337,11 +341,13 @@ function yenileGeldi({ from, oturum, tam, teklif }) {
 	const es = esler.get(from) || esOlustur(from);
 	es.bekleniyor = 0;
 	if (!es.teklifci) return;
-	if (es.pc && !tam) {
-		if (es.pc.signalingState === 'have-local-offer') return aciklamaGonder(es); // teklifimiz yolda ya da kayboldu
-		if (es.oturum === oturum) return teklif ? teklifVer(es) : onar(es);
+	if (es.pc && es.oturum === oturum && !tam) {
+		if (es.pc.signalingState === 'have-local-offer') return aciklamaGonder(es); // yanıtı kaybolmuş
+		return teklif ? teklifVer(es) : onar(es);
 	}
-	if (!teklif) pcKur(es); // onda bağlantı yok (sayfası yenilendi) ya da baştan kurulmasını istiyor
+	// Onda bu bağlantı yok (sayfası yenilendi) ya da baştan kurulmasını istiyor. Yanıt bekleyen teklif yinelenmez: önceki
+	// bağlantısıyla yanıtlamışsa yenisiyle el sıkışılamıyor (ICE bağlanıyor, DTLS hiç).
+	if (!teklif) pcKur(es);
 }
 
 function esDurumDegisti(es) {

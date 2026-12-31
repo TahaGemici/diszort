@@ -20,7 +20,7 @@ import (
 // Sorulalı bu kadar olmadıysa yazılan yanıt başkası içindir: soru, yazılırken değişmiştir.
 const konsolOkuma = time.Second
 
-var konsolYaniti = regexp.MustCompile(`(?i)^(e|evet|h|hayır)\s*(\d*)$`)
+var konsolYaniti = regexp.MustCompile(`(?i)^(e|evet|h|hay[ıi]r)\s*(\d*)$`) // (?i) ı ile I'yı eşlemez: "HAYIR"
 
 // konsoluOku: terminale yazılan her satır bir yanıttır.
 func (s *sunucu) konsoluOku() {

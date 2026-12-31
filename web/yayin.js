@@ -172,11 +172,13 @@ function izlemeAyarla(es, izle) {
 	yayinlarCiz();
 }
 // Paylaşana söylenir. İkimizden biri kopuksa ulaşmaz: kanalda her (yeniden) görüşünce yinelenir (esGirdi).
-const izleBildir = (es) => gonder({ type: 'izle', to: es.ad, izle: es.izliyorum });
-function izleGeldi({ from, izle }) {
+const izleBildir = (es) => gonder({ type: 'izle', to: es.ad, izle: es.izliyorum, oturum: es.oturum });
+function izleGeldi({ from, izle, oturum }) {
 	const es = esler.get(from);
 	if (!es) return;
 	es.izliyor = izle;
+	// Bağlantılarımız birbirinin değil: birimiz kopukken adı bir başkası almış.
+	if (es.teklifci && es.pc?.signalingState === 'stable' && oturum && oturum !== es.oturum) pcKur(es);
 	izleriBagla(es);
 	yayinlarCiz(); // izleyen sayısı
 }

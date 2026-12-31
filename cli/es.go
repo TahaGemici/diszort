@@ -424,22 +424,19 @@ func (u *Uygulama) yenileGeldi(ad, oturum string, tam, teklif bool) {
 	if !es.teklifci {
 		return
 	}
-	if es.pc != nil && !tam {
-		if es.pc.SignalingState() == webrtc.SignalingStateHaveLocalOffer { // teklifimiz yolda ya da kayboldu
-			u.aciklamaGonder(es)
-			return
+	switch {
+	case es.pc == nil || es.oturum != oturum || tam:
+		// Onda bu bağlantı yok (yeniden açıldı) ya da baştan kurulmasını istiyor. Yanıt bekleyen teklif yinelenmez: önceki
+		// bağlantısıyla yanıtlamışsa yenisiyle el sıkışılamıyor (bkz. web/sesli.js).
+		if !teklif {
+			u.bastanKur(es)
 		}
-		if es.oturum == oturum {
-			if teklif {
-				u.teklifVer(es, false)
-			} else {
-				u.onar(es)
-			}
-			return
-		}
-	}
-	if !teklif {
-		u.bastanKur(es) // onda bağlantı yok (yeniden açıldı) ya da baştan kurulmasını istiyor
+	case es.pc.SignalingState() == webrtc.SignalingStateHaveLocalOffer:
+		u.aciklamaGonder(es) // yanıtı kaybolmuş
+	case teklif:
+		u.teklifVer(es, false)
+	default:
+		u.onar(es)
 	}
 }
 

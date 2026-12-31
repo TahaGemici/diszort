@@ -184,8 +184,10 @@ func TestIzlemedigiSoylenir(t *testing.T) {
 	u.sesKapat(true)
 }
 
-// İki uygulama: teklif, yanıt ve adaylar birbirine taşınır.
-func TestEsBaglantisi(t *testing.T) {
+// ikiKisi: aynı kanalda, bağlantısı kurulmuş iki uygulama: zeynep (teklifi o verir) ve ali. Yolladıkları (teklif, yanıt,
+// adaylar) sunucudaki gibi o anki adlarıyla taşınır. kurulsun: ikisi de bağlı görene ve koşul olana kadar taşır.
+func ikiKisi(t *testing.T) (a, b *Uygulama, kurulsun func(ne string, kosul func() bool)) {
+	t.Helper()
 	a, aGiden := seslide(t)
 	b, bGiden := seslide(t)
 	a.ben, b.ben = "zeynep", "ali" // adı büyük olan teklif verir
@@ -199,7 +201,7 @@ func TestEsBaglantisi(t *testing.T) {
 		}
 	}
 	bagli := func(u *Uygulama, ad string) bool { return u.esler[ad] != nil && u.esler[ad].bagli() }
-	kurulsun := func(ne string, kosul func() bool) {
+	kurulsun = func(ne string, kosul func() bool) {
 		t.Helper()
 		donene(t, a, ne, func() bool {
 			islet(b)
@@ -211,6 +213,11 @@ func TestEsBaglantisi(t *testing.T) {
 	a.esGirdi(b.ben, false)
 	b.esGirdi(a.ben, false)
 	kurulsun("bağlantı", nil)
+	return a, b, kurulsun
+}
+
+func TestEsBaglantisi(t *testing.T) {
+	a, b, kurulsun := ikiKisi(t)
 	ea, eb := a.esler[b.ben], b.esler[a.ben]
 	if !ea.mikIz.redGidiyor() || !eb.mikIz.redGidiyor() || ea.oturum != eb.oturum {
 		t.Fatal("yedekli ses anlaşılmadı")
@@ -235,6 +242,36 @@ func TestEsBaglantisi(t *testing.T) {
 	oturum, ea.kurtarma = ea.oturum, 2
 	a.onar(ea)
 	kurulsun("üçüncü denemede baştan", func() bool { return ea.oturum != oturum && b.esler[a.ben].oturum == ea.oturum })
+
+	// Biri kopukken adı bir başkası almış: ikisi de bağlı görünür ama birbirine değil. Yeniden görüşünce anlaşılır.
+	oturum, b.esler[a.ben].oturum = ea.oturum, "baskasininki"
+	b.esGirdi(a.ben, true)
+	kurulsun("birbirinin olmayan bağlantı", func() bool { return ea.oturum != oturum && b.esler[a.ben].oturum == ea.oturum })
 	a.sesKapat(false)
 	b.sesKapat(false)
+}
+
+// Teklif yanıt beklerken: karşıdaki aynı bağlantıdaysa yanıtı kaybolmuştur, teklif yinelenir. Onda bu bağlantı yoksa
+// yenisi verilir: eskisini, kapattığı bir bağlantıyla yanıtlamış olabilir.
+func TestYanitBekleyenTeklif(t *testing.T) {
+	u, gidenler := seslide(t, "ali")
+	es := u.esler["ali"]
+	u.bastanKur(es)
+	ilk := es.oturum
+	gidenler()
+	for _, d := range []struct {
+		ileti  string
+		teklif int
+		yeni   bool
+	}{
+		{`{"type":"izle","from":"ali","oturum":"baska"}`, 0, false},
+		{`{"type":"yenile","from":"ali","oturum":"` + ilk + `"}`, 1, false},
+		{`{"type":"yenile","from":"ali"}`, 1, true},
+	} {
+		gelsin(t, u, `%s`, d.ileti)
+		if n := len(turleri(gidenler(), "sdp")); n != d.teklif || (es.oturum != ilk) != d.yeni {
+			t.Fatalf("%s: %d teklif, oturum %s → %s", d.ileti, n, ilk, es.oturum)
+		}
+	}
+	u.sesKapat(false)
 }

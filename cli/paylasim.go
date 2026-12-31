@@ -8,6 +8,7 @@ import (
 
 	"github.com/TahaGemici/diszort/cli/ekran"
 	"github.com/TahaGemici/diszort/cli/ses"
+	"github.com/pion/webrtc/v4"
 )
 
 // Paylaşım (web'deki "yayın"): ekran ve/veya bilgisayarın sesi. Duyurulan durum: null ya da {goruntu, ses}
@@ -212,11 +213,17 @@ func (u *Uygulama) yayinBirak(ekran, ses bool) {
 
 // ---------------------------------------------------------------- izleyenler
 
-// izleGeldi: o, ekranımı izliyor mu.
-func (u *Uygulama) izleGeldi(ad string, izle bool) {
-	if es := u.esler[ad]; es != nil {
-		es.izliyor = izle
-		u.izleriKaydet()
+// izleGeldi: o, ekranımı izliyor mu. oturum: ondaki bağlantı; bendekiyle birbirinin değilse (birimiz kopukken adı bir
+// başkası almış) baştan kurulur.
+func (u *Uygulama) izleGeldi(ad string, izle bool, oturum string) {
+	es := u.esler[ad]
+	if es == nil {
+		return
+	}
+	es.izliyor = izle
+	u.izleriKaydet()
+	if es.teklifci && es.pc != nil && es.pc.SignalingState() == webrtc.SignalingStateStable && oturum != "" && oturum != es.oturum {
+		u.bastanKur(es)
 	}
 }
 
