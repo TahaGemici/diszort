@@ -251,10 +251,12 @@ const DENEMELER = {
 				assert.deepEqual(await kime.bekle(sinyal.type), { ...sinyal, from: 'taha' });
 			}
 		};
-		await sor(ayse, { type: 'ad-degistir', ad: 'deniz' }, 'ad-degisti');
+		const adDegissin = (b, ad) => sor(b, { type: 'ad-degistir', ad }, (m) => m.type === 'ad-degisti' && m.yeni === ad);
+		await adDegissin(ayse, 'deniz');
 		await ulasir(ayse);
-		await sor(bora, { type: 'ad-degistir', ad: 'ayşe' }, 'ad-degisti');
+		await adDegissin(bora, 'ayşe');
 		await ulasir(bora);
+		await bosalsin(taha); // baştaki ad değişince de listede 'ayşe' yoktu
 		bora.kopar();
 		await taha.bekle((m) => m.type === 'kimler' && !m.kimler.includes('ayşe'));
 		taha.yolla({ type: 'dosya-sinyal', to: 'ayşe', veri: { tur: 'iste', bag: 'b1' } });
