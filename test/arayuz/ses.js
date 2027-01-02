@@ -398,6 +398,34 @@ module.exports = {
 		denetle('yeni bağlantının yanıtı uygulanır', eski.kapandi && pc !== eski && pc.signalingState === 'stable', pc.signalingState);
 	},
 
+	'yavaş cihaz da bağlanır: teklifle yanıt tamamlanmadan baştan başlanmaz': async () => {
+		const s = await girisli();
+		const olan = () => `${s.oc.pcler.length} bağlantı, ${s.say('sdp')} açıklama, ${s.say('yenile')} istek`;
+		const olmali = (ne, beklenen) => denetle(ne, olan() === beklenen, olan());
+		s.oc.hazirlikMs = 20000;
+		await s.seseGir(['bora', 'zeynep']);
+		await s.teklifEt('zeynep');
+		for (let i = 0; i < 3; i++) {
+			await bekle(6000);
+			s.gelsin({ type: 'yenile', from: 'bora' }); // teklif gelmedi: istiyor
+		}
+		olmali('hazırlanırken beklenir', '2 bağlantı, 0 açıklama, 0 istek');
+		await bekle(3000);
+		olmali("bora'ya teklif, zeynep'e yanıt gider", '2 bağlantı, 2 açıklama, 0 istek');
+		await s.yanitla('bora');
+		await bekle(10000);
+		olmali('bağlanma süresi ancak anlaşınca başlar', '2 bağlantı, 2 açıklama, 0 istek');
+		await bekle(3000);
+		olmali('bağlanamayınca onarılır', '2 bağlantı, 2 açıklama, 1 istek');
+
+		s.oc.hazirlikMs = 1e8;
+		s.gelsin({ type: 'yenile', from: 'bora' });
+		await bekle(28000);
+		const kurulan = s.oc.pcler.length;
+		await bekle(5000);
+		denetle('hiç hazırlanamazsa 30 saniyede baştan kurulur', kurulan === 3 && s.oc.pcler.length === 4, `${kurulan} ${s.oc.pcler.length}`);
+	},
+
 	'iki uçtaki bağlantı aynı değilse teklif eden baştan kurar': async () => {
 		const s = await girisli();
 		await s.seseGir(['bora', 'zeynep']);

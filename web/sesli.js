@@ -126,6 +126,7 @@ function esYap(ad) {
 		baglandiZaman: 0,
 		// Onarım (bkz. kurtarmaTuru): sorun ne zaman başladı, kaçıncı deneme.
 		sorunBasi: 0,
+		anlasildi: false, // teklif de yanıt da uygulandı
 		kurtarma: 0,
 		sonKurtarma: 0,
 		sonYenile: 0,
@@ -363,6 +364,7 @@ function yenileGeldi({ from, oturum, tam, teklif }) {
 	const es = esler.get(from) || esOlustur(from);
 	es.bekleniyor = 0;
 	if (!es.teklifci) return;
+	if (es.pc && !es.pc.localDescription) return; // teklif hazırlanıyor: her istekte baştan başlansa yavaş cihazda hiç bitmez
 	if (es.pc && es.oturum === oturum && !tam) {
 		if (es.pc.signalingState === 'have-local-offer') return aciklamaGonder(es); // yanıtı kaybolmuş
 		return teklif ? teklifVer(es) : onar(es);
@@ -413,8 +415,12 @@ function kurtarmaTuru() {
 			es.teklifZamani = simdi; // teklif yolda kaybolmuş (sunucu o sırada kapalıydı)
 			aciklamaGonder(es);
 		}
+		// Teklifle yanıt yavaş cihazda saniyeler sürer (teklif bu arada yinelenir); bağlanma süresi ondan sonra başlar.
+		const anlasildi = !!(es.pc.localDescription && es.pc.remoteDescription);
+		if (es.anlasildi !== anlasildi) es.sorunBasi = simdi;
+		es.anlasildi = anlasildi;
 		es.sorunBasi ||= simdi;
-		const sabir = { failed: 0, disconnected: 5000 }[d] ?? 12000;
+		const sabir = { failed: 0, disconnected: 5000 }[d] ?? (anlasildi ? 12000 : 30000);
 		const ara = Math.min(30000, 4000 * 2 ** es.kurtarma);
 		if (simdi - es.sorunBasi >= sabir && simdi - es.sonKurtarma >= ara) onar(es);
 	}
