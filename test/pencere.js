@@ -3,20 +3,24 @@
 'use strict';
 
 const fs = require('node:fs');
-const { kosul } = require('./ortak');
+const { bekle, kosul } = require('./ortak');
 
 // Programın penceresinde açık olan, adresi adres ile başlayan sayfa. kapi: tarayıcının Playwright için açtığı kapıyı
-// yazdığı dosya (tarayıcı yeniden açılınca kapı da bağlantı da yenilenir).
-async function sayfayaBaglan(kapi, adres, ms) {
+// yazdığı dosya (tarayıcı yeniden açılınca kapı da bağlantı da yenilenir). Playwright tam sayfa değişirken bağlanırsa
+// eskisinde takılı kalabilir: sayfa yanıt verene kadar yeniden bağlanılır.
+function sayfayaBaglan(kapi, adres, ms) {
 	const { chromium } = require('playwright');
-	const tarayici = await kosul('programın penceresinde ' + adres, async () => {
-		const t = 'http://127.0.0.1:' + fs.readFileSync(kapi, 'utf8').split('\n')[0];
-		const acik = await (await fetch(t + '/json', { signal: AbortSignal.timeout(2000) })).json();
-		if (acik.some((s) => s.type === 'page' && s.url.startsWith(adres))) return t;
-		throw new Error(acik.map((s) => s.url).join(' '));
+	return kosul('programın penceresinde ' + adres, async () => {
+		const tarayici = 'http://127.0.0.1:' + fs.readFileSync(kapi, 'utf8').split('\n')[0];
+		const acik = await (await fetch(tarayici + '/json', { signal: AbortSignal.timeout(2000) })).json();
+		if (!acik.some((s) => s.type === 'page' && s.url.startsWith(adres))) throw new Error(acik.map((s) => s.url).join(' '));
+		const t = await chromium.connectOverCDP(tarayici, { noDefaults: true });
+		const sayfa = await kosul('sayfa', () => t.contexts()[0].pages()[0]);
+		const gorulen = await Promise.race([sayfa.evaluate(() => location.href).catch((h) => h), bekle(2000)]);
+		if (gorulen?.startsWith?.(adres)) return sayfa;
+		await t.close();
+		throw new Error(`${sayfa.url()}: ${gorulen}`);
 	}, ms, 100);
-	const t = await chromium.connectOverCDP(tarayici, { noDefaults: true });
-	return kosul('sayfa', () => t.contexts()[0].pages()[0]);
 }
 
 const gorunsun = (s, secici) => s.locator(secici).first().waitFor({ timeout: 20000 });
