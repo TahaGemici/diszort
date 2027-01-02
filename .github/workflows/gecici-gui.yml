@@ -1,0 +1,54 @@
+name: gecici-gui
+on:
+  push:
+    branches: ['claude/determined-dirac-zvxb2o']
+    paths: ['.github/workflows/gecici-gui.yml', 'test/gecici-safari.js']
+permissions:
+  contents: read
+concurrency:
+  group: gecici-gui-${{ github.sha }}
+jobs:
+  safari:
+    name: ${{ matrix.os }}-${{ matrix.surum }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, is: iphone, surum: iOS-18-5 }
+          - { os: macos-15, is: iphone, surum: iOS-26-0 }
+          - { os: macos-26, is: iphone, surum: iOS-26-4 }
+          - { os: macos-26, is: iphone, surum: iOS-26-5 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: |
+          sudo safaridriver --enable
+          sw_vers; defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString || true
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version || true
+          cd test && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund
+      - if: startsWith(matrix.is, 'iphone')
+        env: { SURUM: '${{ matrix.surum }}' }
+        run: |
+          xcrun simctl list runtimes; xcrun simctl list devices available | grep -i iphone | head -20
+          UDID=$(xcrun simctl list devices available -j | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices, k = Object.keys(d).find((x) => x.endsWith(process.argv[1])), t = (d[k] || []).filter((x) => /^iPhone 1[5-9]/.test(x.name)); console.error(k, t.map((x) => x.name).join(", ")); console.log(t.length ? t[t.length - 1].udid : "")' "$SURUM")
+          [ -n "$UDID" ] || UDID=$(xcrun simctl create deneme "iPhone 16" "com.apple.CoreSimulator.SimRuntime.$SURUM")
+          echo "seçilen $UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b | tail -3
+          xcrun simctl privacy "$UDID" grant microphone com.apple.mobilesafari || true
+          # Simülatörün ilk açılış işleri bitsin: yük düşene dek (en çok 12 dk) beklenir.
+          for i in $(seq 1 72); do Y=$(sysctl -n vm.loadavg | awk '{print int($2)}'); [ $((i % 6)) = 1 ] && echo "yük $Y"; [ "$Y" -lt 8 ] && [ "$i" -gt 6 ] && break; sleep 10; done; uptime
+      - run: node test/gecici-safari.js ${{ matrix.is }}
+        timeout-minutes: 14
+      - if: always()
+        timeout-minutes: 4
+        run: |
+          for f in cikti/safari-*.png; do [ -f "$f" ] || continue
+            sips -Z 1100 -s format jpeg -s formatOptions 70 "$f" --out "${f%.png}.jpg" > /dev/null; f="${f%.png}.jpg"
+            base64 -i "$f" | tr -d '\n' | fold -w 60000 | sed "s/^/RESIM $(basename "$f") /"; echo
+          done; true
