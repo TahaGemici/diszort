@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, is: iphone, surum: iOS-18-5 }
-          - { os: macos-15, is: iphone, surum: iOS-26-0 }
-          - { os: macos-26, is: iphone, surum: iOS-26-4 }
-          - { os: macos-26, is: iphone, surum: iOS-26-5 }
+          - { os: macos-15, is: iphone-ilk, surum: iOS-18-6 }
+          - { os: macos-15, is: iphone-ilk, surum: iOS-26-2 }
+          - { os: macos-26, is: iphone-ilk, surum: iOS-26-5 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:

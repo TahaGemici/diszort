@@ -6,7 +6,7 @@ const { KOK, GECICI, bekle, kosul, dene, calistir, surecAc, chromiumAc, sunucuAc
 const { kapiyiCal, gorunsun, sesliyeGir, gelen } = require('./pencere');
 const { konusma, wavYaz } = require('./sesler');
 
-const IPHONE = /^iphone/.test(process.argv[2]), IZLE = process.argv[2] === 'iphone-izle', GORUNTU = /^goruntu/.test(process.argv[2]), BASLANGIC = +(/^goruntu(\d+)$/.exec(process.argv[2])?.[1] || 0);
+const IPHONE = /^iphone/.test(process.argv[2]), IZLE = process.argv[2] === 'iphone-izle', ILK = process.argv[2] === 'iphone-ilk', GORUNTU = /^goruntu/.test(process.argv[2]), BASLANGIC = +(/^goruntu(\d+)$/.exec(process.argv[2])?.[1] || 0);
 const yaz = (...a) => console.log('     ', ...a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))));
 fs.mkdirSync(path.join(KOK, 'cikti'), { recursive: true });
 let no = 0, KROM = 'krom';
@@ -40,7 +40,7 @@ function ornekle(neden, hepsi) {
 	}
 }
 async function iste(yontem, yol, govde) {
-	const bas = Date.now(), bekci = oturum && setTimeout(() => ornekle(`${yontem} ${yol} 15 sn'dir yanıtsız: ${(govde?.script || '').slice(0, 90)}`), 15000);
+	const bas = Date.now(), bekci = !ILK && oturum && setTimeout(() => ornekle(`${yontem} ${yol} 15 sn'dir yanıtsız: ${(govde?.script || '').slice(0, 90)}`), 15000);
 	const y = await fetch('http://127.0.0.1:4599' + oturum + yol, { method: yontem, signal: AbortSignal.timeout(oturum ? 75000 : 290000), ...(govde && { body: JSON.stringify(govde), headers: { 'content-type': 'application/json' } }) }).then((c) => c.json()).finally(() => { clearTimeout(bekci); if (oturum && Date.now() - bas > 8000) yaz(`yavaş: ${yontem} ${yol} ${Math.round((Date.now() - bas) / 1000)} sn`); });
 	if (y.value?.error) throw new Error(`${y.value.error}: ${y.value.message}`);
 	return y.value;
@@ -93,7 +93,7 @@ wavYaz(SES, [konusma(12)]);
 wavYaz(SES2, [konusma(12, { perde: 205, hece: 3.1, tohum: 3 })]);
 
 // Günlük kalsın diye iş bitmeden kendisi durur (iptal edilen işin günlüğü saklanmıyor).
-setTimeout(() => { ornekSayisi = 0; ornekle('süre bitti', true); process.exit(1); }, 11 * 60000).unref();
+setTimeout(() => { yaz('süre bitti'); process.exit(1); }, 10 * 60000).unref();
 calistir(async () => {
 	const sunucu = await sunucuAc('safari', { gruplar: ['lise'], ortam: { TANI: 1 } }).acildi();
 	const wav = http.createServer((g, c) => { c.writeHead(200, { 'access-control-allow-origin': '*' }); c.end(fs.readFileSync(SES2)); }).listen(4701, '127.0.0.1');
@@ -163,6 +163,47 @@ calistir(async () => {
 			if (!(await js(`return $('kanal-panosu').classList.contains('acik')`))) await js(`$('menu').click()`);
 			await resim('menu');
 		});
+		if (ILK) {
+			// Sesli kanala girerken hangi çağrı ne kadar sürüyor: [başlangıç ms, çağrı, süre ms, eşzamanlı ms ya da hata]
+			const OLCER = `window.izler = []; const not = (ad, t, ek) => izler.push([Math.round(t), ad, Math.round(performance.now() - t), ek]);
+				const P = RTCPeerConnection.prototype;
+				for (const ad of ['createOffer', 'createAnswer', 'setLocalDescription', 'setRemoteDescription']) { const eski = P[ad]; P[ad] = function (...a) { const t = performance.now(), s = eski.apply(this, a), es = Math.round(performance.now() - t); izler.push([Math.round(t), ad + ' başladı']); s.then(() => not(ad, t, es), (h) => not(ad, t, 'HATA ' + h.name + ' ' + h.message)); return s; }; }
+				for (const ad of ['addTransceiver', 'close']) { const eski = P[ad]; P[ad] = function (...a) { const t = performance.now(), s = eski.apply(this, a); not(ad, t); return s; }; }
+				const TR = RTCRtpTransceiver.prototype, sk = TR.setCodecPreferences; TR.setCodecPreferences = function (...a) { const t = performance.now(), s = sk.apply(this, a); not('setCodecPreferences', t); return s; };
+				for (const K of [RTCRtpReceiver, RTCRtpSender]) { const gc = K.getCapabilities; K.getCapabilities = function (...a) { const t = performance.now(), s = gc.apply(this, a); not(K.name + '.getCapabilities ' + a, t); return s; }; }
+				const RPC = RTCPeerConnection; window.RTCPeerConnection = function (...a) { const t = performance.now(), s = new RPC(...a); not('new RTCPeerConnection', t); for (const o of ['connectionstatechange', 'icegatheringstatechange', 'signalingstatechange']) s.addEventListener(o, () => izler.push([Math.round(performance.now()), s.connectionState + ' / ' + s.iceGatheringState + ' / ' + s.signalingState])); return s; }; window.RTCPeerConnection.prototype = P;
+				const g = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (...a) => { const t = performance.now(); try { return await g(...a); } finally { not('getUserMedia', t); } };
+				let son = performance.now(); setInterval(() => { const t = performance.now(); if (t - son > 400) izler.push([Math.round(son), 'SAYFA DURDU', Math.round(t - son)]); son = t; }, 50);`;
+			const bellek = () => calistirOku('sysctl', ['-n', 'vm.swapusage']).trim();
+			const gir = async (baslik) => {
+				await js(`izler.length = 0; izler.push([Math.round(performance.now()), 'kanala basıldı']); ${KANAL}.click()`);
+				const bas = Date.now(); let bagli = false;
+				while (!bagli && Date.now() - bas < 120000) { await bekle(700); bagli = await js(`return esler.get('krom')?.pc?.connectionState === 'connected'`); }
+				yaz(baslik, bagli ? `bağlandı ${((Date.now() - bas) / 1000).toFixed(1)} sn` : 'BAĞLANMADI', yukYaz(), bellek());
+				for (const x of await js(`return izler`)) yaz('   ', x);
+				return bagli;
+			};
+			// Makineyi kim yoruyor: 4 saniyede bir en çok işlemci ve bellek kullananlar.
+			surecAc('bash', ['-c', `while :; do echo "      MAKİNE $(date +%T) $(sysctl -n vm.loadavg | cut -d' ' -f2) takas $(sysctl -n vm.swapusage | sed 's/.*used = \\([^ ]*\\).*/\\1/') boş $(memory_pressure 2>/dev/null | tail -1 | grep -oE '[0-9]+%') | $(ps -Ao pcpu,rss,comm -r | sed 1d | head -6 | awk '{n=split($0,a,"/"); printf "%s%% %dM %s; ", $1, $2/1024, a[n]}') | bellek: $(ps -Ao rss,comm -m | sed 1d | head -5 | awk '{n=split($0,a,"/"); printf "%dM %s; ", $1/1024, a[n]}')"; sleep 4; done`], { stdio: 'inherit' });
+			await dene('iPhone: ilk ve sonraki bağlantılar', async () => {
+				await sesliyeGir(krom);
+				await bekle(6000);
+				await js(OLCER);
+				await gir('1. giriş');
+				await bekle(5000);
+				yaz('ses', await olc(4000));
+				await js(`sesKapat()`); await bekle(3000);
+				await gir('2. giriş');
+				await js(`sesKapat()`); await bekle(1500);
+				await iste('POST', '/url', { url: sunucu.adres + '/' });
+				await kosul('içeride', () => js(`return !document.querySelector('#uygulama').hidden`).catch(() => false), 40000, 700);
+				await js(OLCER);
+				await gir('sayfa yenilenince');
+				yaz('ses', await olc(4000));
+			});
+			await iste('DELETE', '').catch(() => {});
+			return void wav.close();
+		}
 		await dene('iPhone: sesli kanal, iki yönde ses', async () => {
 			await sesliyeGir(krom);
 			await bekle(1500);
@@ -182,7 +223,7 @@ calistir(async () => {
 			yaz('ses', o, 'mikrofon', await js(`return JSON.stringify([mikrofon?.getAudioTracks()[0].label, gidenIz?.readyState, mikYolu?.tur])`));
 			if (!sesliMi(o)) throw new Error('iki yönde ses yok');
 		});
-		if (IZLE) {
+		if (false) {
 			const yuk = () => { try { return execFileSync('uptime', { encoding: 'utf8' }).trim().replace(/.*averages?: /, 'yük '); } catch { return ''; } };
 			await dene('iPhone: izlerken sayfa donuyor mu', async () => {
 				await js(`window.nabiz = { son: performance.now(), bosluk: [] }; setInterval(() => { const t = performance.now(); if (t - nabiz.son > 1500) nabiz.bosluk.push([Math.round(nabiz.son), Math.round(t - nabiz.son)]); nabiz.son = t; }, 100)`);
