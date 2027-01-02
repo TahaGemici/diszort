@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Ekranını paylaş</title>
+<style>
+	* { box-sizing: border-box; }
+	body { height: 100vh; margin: 0; display: flex; flex-direction: column; gap: 14px; padding: 18px; background: #2b2d31; color: #dbdee1; font: 15px/1.45 system-ui, sans-serif; }
+	#kaynaklar { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; align-content: start; }
+	#kaynaklar button { min-width: 0; padding: 8px; background: #1e1f22; font-weight: 400; }
+	#kaynaklar button:hover, #kaynaklar button:focus-visible { background: #404249; }
+	#kaynaklar button.secili { outline: 2px solid #5865f2; outline-offset: -2px; }
+	#kaynaklar img { display: block; width: 100%; height: 112px; object-fit: contain; }
+	#kaynaklar span { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+	p { flex: 1; margin: 0; color: #949ba4; }
+	footer { display: flex; align-items: center; gap: 10px; }
+	label { margin-right: auto; cursor: pointer; }
+	button { padding: 9px 18px; border: 0; border-radius: 7px; background: #5865f2; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+	button:hover { background: #4752c4; }
+	button:disabled { opacity: 0.5; cursor: default; }
+	#vazgec { background: #4e5058; }
+	[hidden] { display: none !important; }
+</style>
+<div id="kaynaklar"></div>
+<p>Ekranı ya da pencereyi bir sonraki adımda masaüstünün kendi penceresinden seçeceksin.</p>
+<footer>
+	<label><input id="ses" type="checkbox"> Bilgisayarın sesini de paylaş</label>
+	<button id="vazgec">Vazgeç</button>
+	<button id="paylas">Paylaş</button>
+</footer>
+<script>
+	'use strict';
+	const $ = (id) => document.getElementById(id);
+	onkeydown = (e) => e.key === 'Escape' && close();
+	$('vazgec').onclick = () => close();
+	// kaynaklar: [{ ad, ekran, resim }]; boşsa masaüstü soracak. Yanıt: { no, ses }. Vazgeçilirse pencere kapanır.
+	function sor(kaynaklar, sesIstenebilir) {
+		document.querySelector('p').hidden = kaynaklar.length > 0;
+		$('kaynaklar').hidden = !kaynaklar.length;
+		$('ses').parentElement.style.visibility = sesIstenebilir ? '' : 'hidden';
+		$('ses').checked = localStorage.ses !== '0';
+		return new Promise((coz) => {
+			let no = 0;
+			const paylas = () => {
+				localStorage.ses = $('ses').checked ? '1' : '0';
+				coz({ no, ses: sesIstenebilir && $('ses').checked });
+			};
+			const dugmeler = kaynaklar.map(({ ad, ekran, resim }, i) => {
+				const d = document.createElement('button');
+				const yazi = document.createElement('span');
+				yazi.textContent = ekran ? (kaynaklar.filter((k) => k.ekran).length > 1 ? `Ekran ${i + 1}` : 'Tüm ekran') : ad;
+				d.append(Object.assign(new Image(), { src: resim, alt: '' }), yazi);
+				d.onclick = () => {
+					no = i;
+					dugmeler.forEach((x) => x.classList.toggle('secili', x === d));
+				};
+				d.ondblclick = paylas;
+				return d;
+			});
+			$('kaynaklar').append(...dugmeler);
+			dugmeler[0]?.click();
+			$('paylas').onclick = paylas;
+			$('paylas').focus();
+		});
+	}
+</script>

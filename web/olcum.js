@@ -39,7 +39,7 @@ function baglantiYolu(rapor) {
 	const secili = kayitlar.find((r) => r.type === 'transport')?.selectedCandidatePairId;
 	const cift = rapor.get(secili) || kayitlar.find((r) => r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded');
 	if (!cift) return null;
-	const sn = cift.currentRoundTripTime ?? kayitBul(rapor, 'remote-inbound-rtp')?.roundTripTime; // Safari çiftte vermiyor
+	const sn = cift.currentRoundTripTime ?? kayitBul(rapor, 'remote-inbound-rtp')?.roundTripTime; // iPhone çiftte vermiyor
 	return {
 		turn: [cift.localCandidateId, cift.remoteCandidateId].some((id) => rapor.get(id)?.candidateType === 'relay'),
 		ms: sn == null ? null : Math.round(sn * 1000),
@@ -81,7 +81,7 @@ function geleniOlc(es, ses, rapor) {
 		uydurulan: fark('concealedSamples'), // kayıp paketlerin yerine
 		duyulan: fark('concealedSamples') - fark('silentConcealedSamples'), // bunun sessiz olmayanı
 		tamponMs: bekleyis('jitterBufferDelay'),
-		hedefMs: bekleyis('jitterBufferTargetDelay'), // Safari vermiyor
+		hedefMs: bekleyis('jitterBufferTargetDelay'), // iPhone vermiyor
 	};
 	ses.pencere = [...ses.pencere.slice(-4), d];
 	sesGozcusu(es, ses, d);

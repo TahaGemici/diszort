@@ -89,26 +89,23 @@ function yayinKarti(es) {
 
 function benimYayinKartim() {
 	const metin = el('span', 'yayin-metin kesik');
-	const sesEkle = dugme('dugme ikincil', 'Ses ekle', aygittanPaylas, 'Bilgisayarın sesini de paylaş (ses aygıtından)');
 	const gizle = dugme('dugme ikincil', null, () => ekransizAyarla(!yayin.ekransiz));
 	const durdur = dugme('dugme tehlike', 'Durdur', yayinDurdur, 'Paylaşımı durdur');
 	const video = videoYap();
 	const cubuk = seviyeCubugu('Paylaştığın sesin seviyesi');
 	const sesSatiri = el('div', 'yayin-ses', ikon('hoparlor'), cubuk);
-	const kok = el('div', 'yayin-kart ben', el('div', 'yayin-ust', canliYazisi(), metin, sesEkle, gizle, durdur), video, sesSatiri);
+	const kok = el('div', 'yayin-kart ben', el('div', 'yayin-ust', canliYazisi(), metin, gizle, durdur), video, sesSatiri);
 	const ciz = () => {
 		const kisi = esSayisi();
 		const izleyen = [...esler.values()].filter((es) => !es.bekleniyor && es.izliyor).length;
 		const kime = !kisi ? 'kanalda yalnızsın' : !yayin.ekransiz && `${izleyen}/${kisi} kişi izliyor`;
 		metin.textContent = [yayin.ekransiz ? 'Ekransız paylaşıyorsun · yalnızca ses gidiyor' : 'Ekranını paylaşıyorsun', kime].filter(Boolean).join(' · ');
-		metin.title = yayin.aygit ? 'Ses: ' + yayin.aygit.ad : '';
-		sesEkle.hidden = !!yayin.hamSes || ekranSesiVar();
-		gizle.hidden = !yayin.hamSes;
+		gizle.hidden = !yayin.ses;
 		gizle.textContent = yayin.ekransiz ? 'Ekranı göster' : 'Ekranı gizle';
-		gizle.title = !yayin.ekransiz ? 'Ekran gönderilmesin, yalnızca ses gitsin' : yayin.goruntu ? 'Ekran da gönderilsin (yeniden seçmeden)' : 'Ekranı da paylaş (seçim penceresi açılır)';
+		gizle.title = yayin.ekransiz ? 'Ekran da gönderilsin (yeniden seçmeden)' : 'Ekran gönderilmesin, yalnızca ses gitsin';
 		video.hidden = yayin.ekransiz;
 		videoyaBagla(video, yayin.ekransiz ? null : yayin.goruntu);
-		sesSatiri.hidden = !yayin.hamSes;
+		sesSatiri.hidden = !yayin.ses;
 	};
 	return { kok, cubuk, ciz };
 }
@@ -120,21 +117,16 @@ function yayinMenusuCiz() {
 	$('yayin-ac').hidden = !yayinVar() && !ekranPaylasilabilir();
 	$('yayin-ac').classList.toggle('secili', yayinVar());
 	if (menu.hidden) return;
-	const sesli = ekranSesiVar();
 	const ogeler = !yayinVar()
 		? [
-				['ekran', 'Ekranını paylaş', sesli ? 'Ekran, pencere ya da sekme; istersen sesiyle' : 'Ekran ya da pencere; sesi sonra eklersin', () => yayinBaslat(false)],
-				['hoparlor', 'Ekransız paylaş', sesli ? 'Yalnızca ses: sekmenin ya da bilgisayarın sesi' : 'Yalnızca ses: bilgisayarın sesi (ses aygıtından)', () => yayinBaslat(true)],
+				['ekran', 'Ekranını paylaş', 'Ekran, pencere ya da sekme; istersen sesiyle', () => yayinBaslat(false)],
+				['hoparlor', 'Ekransız paylaş', 'Yalnızca ses: sekmenin ya da bilgisayarın sesi', () => yayinBaslat(true)],
 			]
 		: [
-				!yayin.hamSes && !sesli && ['hoparlor', 'Ses ekle', 'Bilgisayarın sesi (ses aygıtından)', aygittanPaylas],
-				yayin.hamSes && yayin.ekransiz && ['ekran', 'Ekranı göster', yayin.goruntu ? 'Aynı paylaşım, yeniden seçmeden' : 'Ekranı da paylaş (seçim penceresi açılır)', () => ekransizAyarla(false)],
-				yayin.hamSes && !yayin.ekransiz && ['ekran-kapali', 'Ekranı gizle', 'Yalnızca ses gitsin', () => ekransizAyarla(true)],
+				yayin.ekransiz && ['ekran', 'Ekranı göster', 'Aynı paylaşım, yeniden seçmeden', () => ekransizAyarla(false)],
+				yayin.ses && !yayin.ekransiz && ['ekran-kapali', 'Ekranı gizle', 'Yalnızca ses gitsin', () => ekransizAyarla(true)],
 				['dur', 'Paylaşımı durdur', null, yayinDurdur],
 			];
-	const not = sesli
-		? 'Ses için seçim penceresinde sesi paylaşma seçeneğini aç: sekmenin sesi her bilgisayarda gider, tüm bilgisayarın sesi Windows ve Mac\'te "Tüm ekran" seçilince.'
-		: 'Bu tarayıcı ekranla birlikte ses paylaşamaz; ses bir ses aygıtından alınır: tarayıcının çaldığı hoparlörün "Monitor of …" aygıtı kendiliğinden seçilir (bulunamazsa sorulur).';
 	menu.replaceChildren(
 		...ogeler.filter(Boolean).map(([simge, baslik, aciklama, is]) => {
 			const oge = dugme(null, ikon(simge), () => {
@@ -145,7 +137,7 @@ function yayinMenusuCiz() {
 			oge.setAttribute('role', 'menuitem');
 			return oge;
 		}),
-		el('p', null, not + ' Hoparlörden dinliyorsan kulaklık kullan (mikrofonun sesi geri alır).'),
+		el('p', null, `Ses için seçim penceresinde sesi paylaşma seçeneğini aç: ${SESI_NASIL}. Hoparlörden dinliyorsan kulaklık kullan (mikrofonun sesi geri alır).`),
 	);
 }
 function yayinMenuKapat() {

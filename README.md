@@ -1,8 +1,7 @@
 # Diszort
 
-Arkadaş grupları için Discord benzeri küçük bir sohbet. Tarayıcıdan girilir; isteyene [Windows
-programı](#windows-programı), [Mac ve telefon uygulaması](#mac-ve-telefon) ve Linux'ta [terminal
-istemcisi](#terminal-istemcisi) de var. Ses, ekran ve dosyalar kişiler arasında doğrudan (P2P) akar; yazılı mesajlar
+Arkadaş grupları için Discord benzeri küçük bir sohbet. Chrome tabanlı bir tarayıcıdan ya da [Windows ve Linux
+programından](#istemciler) girilir. Ses, ekran ve dosyalar kişiler arasında doğrudan (P2P) akar; yazılı mesajlar
 sunucuda bir hafta durur. Sunucu tek dosyadır: kurulmaz, [indirilip çalıştırılır](#sunucu).
 
 - **Gruplar:** bir sunucuda birden çok grup olur; her birinin kanalları, mesajları ve beyaz listesi ayrıdır. Yeni gelen
@@ -11,8 +10,8 @@ sunucuda bir hafta durur. Sunucu tek dosyadır: kurulmaz, [indirilip çalıştı
   değiştirebilir, birbirini atabilir, kanal ekleyip silebilir.
 - **Yazılı kanallar:** bahsetme, bağlantılar, resim önizleme. Bir haftadan eskiler kendiliğinden silinir; istenirse
   sohbet hemen temizlenir.
-- **Dosya paylaşımı:** dosya sunucuya yüklenmez, boyut sınırı yoktur: isteyen, paylaşanın açık sayfasından (ya da
-  terminalinden) alır. Kopan aktarım kaldığı yerden sürer.
+- **Dosya paylaşımı:** dosya sunucuya yüklenmez, boyut sınırı yoktur: isteyen, paylaşanın açık sayfasından alır. Kopan
+  aktarım kaldığı yerden sürer.
 - **Sesli kanallar:** kanal başına 10 kişi; gürültü bastırma, konuşma eşiği, kayba karşı yedek, kişi başı ses.
 - **Ekran ve ses paylaşımı:** ekranını sesiyle, istersen yalnızca bilgisayarının sesini stereo paylaşırsın. İzleyen
   görüntüyü kapatabilir, sesini kendi için kısabilir.
@@ -119,89 +118,54 @@ Sürümlerin adı çıktıkları dakikadır (`v26.12.25_18_30`).
   kaybı, tamponu; mikrofonunun yolu). Ses sorununda iki tarafın satırlarına birlikte bakılır; alanlar
   `web/debug.js`'te.
 
-## Uygulamalar
+## İstemciler
 
-Siteyi açan tarayıcıdan girer, bir şey kurması gerekmez. Uygulama isteyen sitedeki **Uygulamayı indir**'e basar.
-Tarayıcının anahtarı Chrome ve Edge'in kurduğu uygulamada geçerlidir; ötekilerde kapı yeniden çalınır ve aynı adla
-girilince tarayıcıdaki anahtar geçersiz olur.
+Site Chrome tabanlı tarayıcılarda çalışır (Chrome, Edge, Brave, Opera…), bir şey kurmak gerekmez. Firefox ve Safari
+desteklenmez: Windows ve Linux'ta programı indirmeye, Mac'te ve Android'de Chrome'a yönlendirilir. iPhone ve iPad'de
+bütün tarayıcılar Safari'nin motorunu kullanır; oradan girilebilir ama denenmiyor.
+
+Programlar sitenin aynısını kendi pencerelerinde açar; sitedeki **Uygulamayı indir**'den iner. Tarayıcıdan farkları:
+izin ve ilk tıklama istemezler, https olmayan sunucuda da mikrofonu açarlar, arka planda yavaşlatılmazlar, önde
+değilken gelen mesajda görev çubuğunda yanıp sönerler. Sunucunun adresi bir kez sorulur, siteden indirildiyse hazır
+gelir; değiştirmek için grup listesinde **Sunucuyu değiştir**. Kendilerini arka planda güncellerler, yenisi sonraki
+açılışta çalışır. Tarayıcının anahtarı programda geçmez: kapı yeniden çalınır, aynı adla girilince tarayıcıdaki anahtar
+geçersiz olur.
 
 ### Windows programı
 
 Windows 10 ve 11 (x64), kurulum yok:
 [diszort-windows-x64.exe](https://github.com/TahaGemici/diszort/releases/latest/download/diszort-windows-x64.exe)
 dosyasını bir klasöre koy, çift tıkla. İmzasız olduğu için tarayıcı ve Windows uyarabilir: dosyayı sakla, ilk açılışta
-**Ek bilgi → Yine de çalıştır**.
-
-Sitenin aynısını kendi penceresinde açar (Microsoft Edge WebView2 ile; bilgisayarda yoksa indirmeyi önerir). Tarayıcıdan
-farkı: izin ve ilk tıklama istemez, https olmayan sunucuda da mikrofonu açar, arka planda yavaşlatılmaz, önde değilken gelen
-mesajda görev çubuğunda yanıp söner. Sunucunun adresi bir kez sorulur, siteden indirildiyse hazır gelir; değiştirmek için
-grup listesinde **Sunucuyu değiştir**. Kendini arka planda günceller, yenisi sonraki açılışta çalışır. Ayarları ve
+**Ek bilgi → Yine de çalıştır**. Microsoft Edge WebView2'yi kullanır; bilgisayarda yoksa indirmeyi önerir. Ayarları ve
 anahtarların `%LOCALAPPDATA%\Diszort`'tadır.
 
-### Mac ve telefon
+### Linux programı
 
-Site uygulama olarak kurulur: kendi simgesi ve penceresi olur, hep sunucunun sürümüdür.
-
-- **Mac:** Chrome ve Edge'de adres çubuğundaki yükleme simgesi; Safari'de Dosya → Dock'a Ekle (ekranla ses paylaşamaz).
-- **iPhone, iPad:** Safari'de Paylaş → Ana Ekrana Ekle.
-- **Android:** Chrome'un menüsünde Ana ekrana ekle.
-
-### Terminal istemcisi
-
-Linux'ta tarayıcı açmadan, terminalden; web'dekilerin hepsi vardır, yalnızca başkalarının ekranını göstermez (sesi
-gelir). Tek dosya, kurulum yok (x64, glibc 2.34+; PulseAudio ya da PipeWire):
+x64, kurulum yok; kalacağı klasörde:
 
 ```sh
-curl -fsSLo diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64
+wget -O diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64
 chmod +x diszort
 ./diszort
 ```
 
-İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir. Ayarlar ve anahtarların programın yanındaki
-`diszort.json`'dadır; klasörü taşıyınca kimliğin de taşınır, başka bir yere bir şey yazılmaz. Program her açılışta
-kendini günceller (kapatmak: `ayar güncelleme kapalı`).
+İlk açılışta penceresinin motorunu ([Electron](https://www.electronjs.org)) indirir: 118 MB, diskte ~270 MB. Sonra
+uygulama menüsünden açılır. Ekranla birlikte bilgisayarın sesini de paylaşır (PulseAudio ya da PipeWire);
+kanaldakilerin konuşması ona karışmaz. Motoru, ayarları ve anahtarların `~/.local/share/diszort`'tadır: kaldırmak için o
+klasörü ve programı sil.
 
-**Solda sohbet, sağda komutlar.** Solda yazılan açık kanala mesaj olarak gider, sağda yazılan komuttur; `yardım` hepsini
-listeler, `Tab` komutları, adları ve dosya yollarını tamamlar. Pencere 90 sütundan darsa yalnızca seçili bölme görünür.
-
-| Tuş | |
-|---|---|
-| `Alt+←` `Alt+→` ya da `F6` | bölmeler arasında geç |
-| `Alt+↑` `Alt+↓` · `Alt+1`…`Alt+9` | kanal değiştir |
-| `↑` `↓` `PgUp` `PgDn` · `Esc` | kaydır · en alta |
-| `Alt+Enter` | yeni satır |
-| `Alt+M` · `Alt+D` | mikrofon · sağırlaştır |
-| `Ctrl+C` | kapat |
-
-| Komut | |
-|---|---|
-| `gruplar` · `grup Oyun Gecesi` | gruplar, başka gruba geç |
-| `kanallar` · `git muhabbet` · `kanal ekle ses Oyun` · `kanal sil Oyun` | kanallar |
-| `ses Sesli Sohbet` · `ayrıl` · `mik` · `sağır` | sesli kanal |
-| `seviye zeynep 70` · `sustur zeynep` | birinin sesi, yalnızca sende (`seviye zeynep paylaşım 50`: paylaşımı) |
-| `paylaş` · `paylaş ekran` · `paylaş ses` · `paylaş gizle` · `paylaş dur` | ekranını ve bilgisayarının sesini paylaş |
-| `dosya ~/video.mp4` · `indir 3` · `bırak 3` · `aktarımlar` | dosyalar (pencereye sürüklemek de olur) |
-| `kişiler` · `kabul ad` · `reddet ad` · `at ad` · `limit 12` | kapıdakiler ve beyaz liste |
-| `nick Yeni Ad` | adını değiştir |
-| `sunucu` · `temizle #genel` | grubun veritabanı, sohbeti temizle |
-| `ayar` · `ayar mikrofon 2` · `ayar yankı açık` · `aygıtlar` · `dene` | ayarlar, mikrofonu dene |
-| `durum` · `debug` · `güncelle` | bağlantılar, kayıp ve ping, yeni sürüm |
-
-Bilgisayarın sesi paylaşılırken Diszort'un kendi çaldıkları karışmaz: kimse kendini duymaz. Ekran 1920×1080'e kadar, 30
-kare/sn (`ayar kare 60`) gider; Wayland'de masaüstü hangi ekran olduğunu bir kez sorar. Girdi ya da çıktı terminal
-değilse program satır satır okur ve yazar (betikler için).
+Ubuntu (24.04+), motorun sayfayı kapattığı korumalı alana (sandbox) izin vermez; program orada alansız açılır: yalnızca
+güvendiğin sunucuya bağlan.
 
 ## Ses
 
 - **Mikrofon** her zaman RNNoise'dan (yapay sinir ağıyla gürültü bastırma), ardından konuşma eşiğinden geçer: eşiğin
   altındaki ses gönderilmez (varsayılan −55 dBFS). RNNoise yankıyı silmez: hoparlörle konuşan **yankı engellemeyi**
   açmalı, yoksa ötekiler kendini duyar. Susturunca mikrofon tamamen bırakılır.
-- **Paylaşılan ses** işlenmeden, stereo gider (varsayılan 192, en çok 320 kbps); yalnızca kanaldakilerin ona karışan
-  konuşması çıkarılır.
+- **Paylaşılan ses** işlenmeden, stereo gider (varsayılan 192, en çok 320 kbps); kanaldakilerin konuşması ona karışmaz.
 - **Yedek (RED):** her paket bir öncekinin kopyasını taşır, tek tük kaybolan paket duyulmaz. Bedeli iki kat veri.
   %10 kayıpta uydurulan ses (`make kayip`): konuşmada %10'dan, müzikte (192 kbps) %5'ten %0'a iner; paketler üçer üçer
-  kaybolursa kazanç üçte bir kadardır. 192 kbps'nin üstünde pakete sığmaz, orada kapalıdır. Firefox RED bilmez:
-  onunla bağlantılar yedeksizdir.
+  kaybolursa kazanç üçte bir kadardır. 192 kbps'nin üstünde pakete sığmaz, orada kapalıdır.
 - **Ekran** kendi çözünürlüğünde gider; hızı ve niteliği ağa göre tarayıcı ayarlar. İzlemeyene gönderilmez.
 - **Telefon:** sesli kanaldayken ekran kapanmaz; Android'de sayfa arka planda da çalar. Bluetooth kulaklıkla telefonun
   kendi mikrofonu kullanılır: kulaklığınki açılırsa bütün sesler tek kanallı görüşme sesine düşer. Ayarlardan mikrofon
@@ -210,10 +174,8 @@ değilse program satır satır okur ve yazar (betikler için).
 ## Sınırlar
 
 - Herkes herkese ayrı akış gönderir: kalabalık kanal ve ekran paylaşımı gönderenin yükleme hızını zorlar.
-- Ekran ve ses paylaşımı tarayıcıya bağlıdır. En iyisi Chrome, Edge ve Windows programı: sekmenin sesi her yerde, bütün
-  bilgisayarın sesi Windows'ta ve Mac'te (macOS 14.2+). Firefox ve Safari ekranla ses vermez; ses bir aygıttan alınır
-  (Linux'ta "Monitor of …", Windows'ta "Stereo Karışımı", Mac'te BlackHole gibi bir sanal aygıt). Telefonların çoğu
-  paylaşamaz; izlemek ve dinlemek her yerde olur.
+- Bütün bilgisayarın sesi Windows'ta, Mac'te (macOS 14.2+) ve Linux programında paylaşılır; Linux'ta tarayıcı yalnızca
+  sekmenin sesini verir. Telefonların çoğu paylaşamaz; izlemek ve dinlemek her yerde olur.
 - Doğrudan bağlanamayanların akışı sunucudan (TURN) geçer ve onun bant genişliğini kullanır: ekran en çok 3 Mbit/s, dosya
   ~0,5 MB/sn. Yalnızca IPv4.
 - Konuşma algılayan kulaklıklar (AirPods, Sony, Pixel Buds, Galaxy Buds) sen konuşunca çalan sesi kısar; kulaklığın
@@ -230,23 +192,23 @@ değilse program satır satır okur ve yazar (betikler için).
 ## Geliştirme
 
 ```sh
-make        # sunucuyu depodan çalıştır → http://127.0.0.1:8080 (verisi veri/ klasöründe)
-make derle  # sunucu → cikti/diszort-sunucu-linux-x64 (yalnızca Go gerekir)
-make cli    # terminal istemcisi → cikti/diszort-linux-x64 (gerekenler: cli/derle.sh)
-make gui    # Windows programı → cikti/diszort-windows-x64.exe (gerekenler: gui/derle.sh)
+make          # sunucuyu depodan çalıştır → http://127.0.0.1:8080 (verisi veri/ klasöründe)
+make derle    # sunucu → cikti/diszort-sunucu-linux-x64 (yalnızca Go gerekir)
+make linux    # Linux programı → cikti/diszort-linux-x64 (yalnızca Go gerekir)
+make windows  # Windows programı → cikti/diszort-windows-x64.exe (gerekenler: gui/windows/derle.sh)
 ```
 
-Denemeler (Node 22+): `make sunucu`, `arayuz`, `tarayici`, `cli-dene`, `gui-dene`, `yanki`, `kayip`; ne denedikleri
+Denemeler (Node 22+): `make sunucu`, `arayuz`, `tarayici`, `linux-dene`, `windows-dene`, `kayip`; ne denedikleri
 `Makefile`'da.
 
 - `sunucu/` Go: web, gruplar, sohbet, signaling, STUN/TURN (Pion), SQLite; çökünce açan, güncelleyen bekçi. WebSocket
   protokolü `sunucu/protokol.go`'da anlatılır.
 - `web/` düz HTML, CSS, JS; derleme adımı yok, sunucuya gömülür.
-- `gui/` Go: Windows programı; pencere (Win32) ve içinde sunucunun web arayüzü (WebView2).
-- `cli/` Go: terminal istemcisi; `ses/` ses motoru, `pulse/` ses sunucusu, `gurultu/` RNNoise, `ekran/` ekran yakalama ve
-  VP8.
-- `yenisurum/` sunucunun ve istemcilerin ortak güncelleyicisi; `test/` denemeler.
+- `gui/windows/` Go: Windows programı; pencere (Win32) ve içinde sunucunun web arayüzü (WebView2).
+- `gui/linux/` Linux programı; penceresi Electron (`uygulama/`, JS), onu indirip açan ve bilgisayarın sesini yakalayan
+  Go. Electron'un sürümü `main.go`'da sabittir: Chromium'un güvenlik düzeltmeleri, orası yükseltilince gelir.
+- `yenisurum/` sunucunun ve programların ortak güncelleyicisi; `test/` denemeler.
 
 `main`'e her gönderimde (yalnızca `.md` değişmediyse) GitHub Actions hepsini derler, bütün denemeleri derlenen
 dosyalarla, Windows programınınkileri Windows'ta çalıştırır; hepsi geçerse yeni sürüm çıkar, çalışan sunucular ve
-istemciler ona geçer.
+programlar ona geçer.

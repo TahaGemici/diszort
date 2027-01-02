@@ -1,5 +1,5 @@
-// Package yenisurum: yayınlanan son sürümü bulur ve indirir. Sunucu, terminal istemcisi ve Windows programı
-// kendini bununla günceller: GitHub'daki son sürümün surum.json'ı (surum.sh yazar) ve dosyaları.
+// Package yenisurum: yayınlanan son sürümü bulur ve indirir. Sunucu, Windows ve Linux programları kendini bununla
+// günceller: GitHub'daki son sürümün surum.json'ı (surum.sh yazar) ve dosyaları.
 package yenisurum
 
 import (
@@ -64,15 +64,20 @@ func (c Calisan) Yeni(b *Bilgi) bool {
 	return b != nil && b.Commit != "" && b.Commit != c.Commit && b.Surum > c.Surum
 }
 
-// Indir: sürümün dosyasını klasöre geçici bir adla indirir ve özetini denetler. Dönen dosyayı çağıran
-// yerine koyar (ya da siler); hatada geride dosya kalmaz.
+// Indir: sürümün dosyasını klasöre indirir (bkz. DosyaIndir).
 func (c Calisan) Indir(b *Bilgi, dosya, klasor string) (string, error) {
-	beklenen := b.Sha256[dosya]
-	if beklenen == "" {
+	ozet := b.Sha256[dosya]
+	if ozet == "" {
 		return "", errors.New("sürüm bilgisinde dosyanın özeti yok")
 	}
-	ist := &http.Client{Timeout: 10 * time.Minute}
-	y, err := ist.Get(c.Adres() + "/" + dosya)
+	return DosyaIndir(c.Adres()+"/"+dosya, ozet, klasor, io.Discard)
+}
+
+// DosyaIndir: adresteki dosyayı klasöre geçici bir adla indirir ve özetini denetler. Dönen dosyayı çağıran yerine koyar
+// (ya da siler); hatada geride dosya kalmaz. inen: inenler ona da yazılır (ilerlemeyi göstermek için).
+func DosyaIndir(adres, ozet, klasor string, inen io.Writer) (string, error) {
+	ist := &http.Client{Timeout: 30 * time.Minute}
+	y, err := ist.Get(adres)
 	if err != nil {
 		return "", err
 	}
@@ -87,9 +92,9 @@ func (c Calisan) Indir(b *Bilgi, dosya, klasor string) (string, error) {
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), y.Body)
+	_, err = io.Copy(io.MultiWriter(f, h, inen), y.Body)
 	err = cmp.Or(err, f.Chmod(0o755), f.Close())
-	if err == nil && beklenen != hex.EncodeToString(h.Sum(nil)) {
+	if err == nil && ozet != hex.EncodeToString(h.Sum(nil)) {
 		err = errors.New("indirilen dosyanın özeti tutmuyor")
 	}
 	if err != nil {

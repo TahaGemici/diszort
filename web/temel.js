@@ -44,7 +44,6 @@ const bekle = (ms) => new Promise((tamam) => setTimeout(tamam, ms));
 const medyaSorgu = (q) => matchMedia(q).matches;
 const dokunmatik = () => medyaSorgu('(pointer: coarse)');
 const ANDROID = /Android/.test(navigator.userAgent);
-const FIREFOX = /Firefox\//.test(navigator.userAgent);
 const akisiDurdur = (akis) => akis?.getTracks().forEach((iz) => iz.stop());
 
 // Tarayıcının deposu kapalı olabilir: okuma boş döner, yazma yok sayılır.
@@ -229,7 +228,6 @@ const ayar = {
 	sesler: true, // giriş/çıkış sesleri
 	mikKapali: false, // kendini susturdun (kanala girerken de geçerli)
 	sagir: false, // gelen sesleri kapattın
-	yayinAygitId: '', // ekran paylaşımı ses vermeyen tarayıcıda paylaşılan sesin aygıtı ('' = seçilmedi)
 	...dene(() => JSON.parse(depoOku('ses-ayarlari'))),
 };
 const ayarKaydet = () => depoYaz('ses-ayarlari', JSON.stringify(ayar));

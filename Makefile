@@ -1,18 +1,15 @@
 # Diszort — derleme ve denemeler (yayından önce hepsi GitHub Actions'ta da çalışır: .github/workflows/yayinla.yml)
 #   make              sunucuyu depodan çalıştırır (Go) -> http://127.0.0.1:8080; grupları, ayarları veri/ klasöründe
 #   make derle        sunucuyu tek dosya olarak derler (Go) -> cikti/diszort-sunucu-linux-x64
-#   make cli          terminal istemcisini tek dosya olarak derler ve birim denemelerini çalıştırır
-#                     -> cikti/diszort-linux-x64 (Go, gcc, libopus-dev, libvpx-dev, libyuv-dev, libspeexdsp-dev,
-#                     libpipewire-0.3-dev, wabt)
-#   make gui          Windows programını (Linux'ta da) derler -> cikti/diszort-windows-x64.exe (Go,
-#                     binutils-mingw-w64-x86-64)
+#   make linux        Linux programını tek dosya olarak derler (Go) -> cikti/diszort-linux-x64
+#   make windows      Windows programını (Linux'ta da) derler (Go, binutils-mingw-w64-x86-64)
+#                     -> cikti/diszort-windows-x64.exe
 # Denemeler (Go ve Node 22+; sunucuyu kendileri derleyip açar):
 #   make sunucu       sunucu: gruplar, saklama, güncelleme, sohbet, sesli kanal, STUN/TURN
 #   make arayuz       arayüz, taklit tarayıcıyla (jsdom): giriş, sohbet, dosya, ses, mikrofon, paylaşım
 #   make tarayici     gerçek Chromium'la sesli kanal (Playwright)
-#   make cli-dene     terminal istemcisi, gerçek Chromium'la aynı kanalda (PulseAudio, Playwright; ekran için Xvfb)
-#   make gui-dene     Windows programı, gerçek Chromium'la aynı kanalda (yalnızca Windows'ta; Playwright)
-#   make yanki        paylaşılan sesten kanaldakilerin sesini çıkarma, benzetimle
+#   make linux-dene   Linux programı, gerçek Chromium'la aynı kanalda (PulseAudio, Xvfb, openbox; Playwright)
+#   make windows-dene Windows programı, gerçek Chromium'la aynı kanalda (yalnızca Windows'ta; Playwright)
 #   make kayip        paket kaybında RED'in (yedekli ses) etkisi, gerçek Chromium'la
 #   make temizle      derleme çıktılarını, denemelerin paketlerini ve veri/ klasörünü (mesajlarıyla) siler
 
@@ -23,12 +20,11 @@ calistir:
 derle:
 	sh sunucu/derle.sh
 
-cli:
-	sh cli/derle.sh
-	go vet ./cli/... && go test ./cli/...
+linux:
+	sh gui/linux/derle.sh
 
-gui:
-	sh gui/derle.sh
+windows:
+	sh gui/windows/derle.sh
 
 test/node_modules: test/package.json
 	cd test && npm install --no-audit --no-fund
@@ -48,14 +44,13 @@ arayuz: test/node_modules
 tarayici: chromium
 	node test/tarayici.js
 
-cli-dene: chromium cli
-	node test/cli.js
+linux-dene: chromium linux
+	go vet ./gui/linux && go test ./gui/linux
+	node test/linux.js
 
-gui-dene: chromium gui
-	node test/gui.js
-
-yanki:
-	node test/yanki.js
+windows-dene: chromium windows
+	go vet ./gui/windows && go test ./gui/windows
+	node test/windows.js
 
 kayip: chromium
 	node test/kayip.js
@@ -63,4 +58,4 @@ kayip: chromium
 temizle:
 	rm -rf cikti veri test/node_modules
 
-.PHONY: calistir derle cli gui chromium sunucu arayuz tarayici cli-dene gui-dene yanki kayip temizle
+.PHONY: calistir derle linux windows chromium sunucu arayuz tarayici linux-dene windows-dene kayip temizle

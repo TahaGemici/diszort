@@ -5,9 +5,9 @@
 // kanalından akar. Boyut sınırı yoktur, kopan aktarım kaldığı yerden sürer. Sayfası yenilenen, dosyayı bellekten
 // yitirir: "Yeniden paylaş" ile aynı dosyayı yeniden seçer.
 //
-// Veri kanalının dili (cli/aktarim.go ile aynı): alan kanalı açar, {istek: id, baslangic} der. Gönderen
-// {tamam, boyut}, ikili parçalar ve {bitti} yollar ya da {hata: 'yok' | 'iptal' | 'okunamadi'}. Alan yazdıkça
-// {onay: bayt} der; gönderen onaylananın en çok PENCERE kadar ilerisine gider (yavaş disk belleği şişirmesin).
+// Veri kanalının dili: alan kanalı açar, {istek: id, baslangic} der. Gönderen {tamam, boyut}, ikili parçalar ve {bitti}
+// yollar ya da {hata: 'yok' | 'iptal' | 'okunamadi'}. Alan yazdıkça {onay: bayt} der; gönderen onaylananın en çok
+// PENCERE kadar ilerisine gider (yavaş disk belleği şişirmesin).
 'use strict';
 
 const PARCA = 64 * 1024; // veri kanalı iletisi
@@ -244,9 +244,9 @@ function gonderimiDurdur(akt) {
 
 // ---------------------------------------------------------------- indiren: parçaların yazıldığı yer
 //
-// Yazıcı: { yaz(parca), bitir() -> Blob, iptal(), disk }. Küçük dosyalar bellekte toplanır. Büyükler Chrome/Edge'de
-// "Farklı kaydet" ile seçilen dosyaya (disk), öteki tarayıcılarda tarayıcının dosya alanına (OPFS) akar; oradan
-// bitince İndirilenler'e kaydedilir. Denemeler localStorage 'dosya-yazici' = 'bellek' | 'opfs' ile seçer.
+// Yazıcı: { yaz(parca), bitir() -> Blob, iptal(), disk }. Küçük dosyalar bellekte toplanır. Büyükler bilgisayarda "Farklı
+// kaydet" ile seçilen dosyaya (disk), telefonda tarayıcının dosya alanına (OPFS) akar; oradan bitince İndirilenler'e
+// kaydedilir. Denemeler localStorage 'dosya-yazici' = 'bellek' | 'opfs' ile seçer.
 
 async function yaziciAc({ ad, boyut }) {
 	const zorla = depoOku('dosya-yazici');
@@ -261,7 +261,7 @@ async function yaziciAc({ ad, boyut }) {
 			if (h.name === 'AbortError') throw h; // "Farklı kaydet"ten vazgeçti
 		}
 	}
-	if (buyuk) durum('Bu tarayıcı dosyayı diske akıtamıyor; bellekte toplanacak (çok büyük dosyada Chrome/Edge kullan).', true);
+	if (buyuk) durum('Dosya diske akıtılamıyor: bellekte toplanacak, çok büyükse sığmayabilir.', true);
 	return bellekYazici();
 }
 async function diskYazici(ad) {

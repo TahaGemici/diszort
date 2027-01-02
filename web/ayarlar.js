@@ -51,18 +51,12 @@ function ayarlariCiz() {
 	$('ayar-esik-deger').textContent = ayar.esik ? '%' + ayar.esik : 'kapalı';
 	$('ayar-olcer-esik').style.left = ayar.esik + '%';
 	$('ayar-olcer-esik').hidden = !ayar.esik;
-	const redYok = !kodekSirasi(true) && 'Bu tarayıcı kayıplara karşı yedeği (RED) desteklemiyor (Firefox). Chrome tabanlı bir tarayıcıda (Chrome, Edge…) kullanılabilir.';
-	redKutusuCiz('ayar-mik-red', redYok);
-	redKutusuCiz('ayar-yayin-red', redYok || (!yayinRedSigar() && `Bu kalitede desteklenmiyor: yedek pakete sığmaz. En çok ${RED_SIGAN_HIZ} kbps'de kullanılabilir.`));
-}
-// Kullanılamıyorsa (engel: nedeni) kutu kapalı ve boş görünür; seçim saklanır.
-function redKutusuCiz(id, engel) {
-	$(id).disabled = !!engel;
-	if (engel) $(id).checked = false;
-	$(id + '-etiket').classList.toggle('kapali', !!engel);
-	$(id + '-etiket').title =
-		engel ||
-		"Kayıplara karşı yedek (RED): her paket bir öncekinin kopyasını da taşır, tek tük kaybolan paket kurtarılır; art arda kayıpta az işe yarar. Bit hızı iki katına çıkar. Karşıdaki de Chrome tabanlıysa çalışır (Firefox'a yedeksiz gider).";
+	// Yedek bu hızda pakete sığmıyorsa kutusu kapalı ve boş görünür; seçim saklanır.
+	const sigmaz = !yayinRedSigar();
+	$('ayar-yayin-red').disabled = sigmaz;
+	if (sigmaz) $('ayar-yayin-red').checked = false;
+	$('ayar-yayin-red-etiket').classList.toggle('kapali', sigmaz);
+	$('ayar-yayin-red-etiket').title = sigmaz ? `Bu kalitede desteklenmiyor: yedek pakete sığmaz. En çok ${RED_SIGAN_HIZ} kbps'de kullanılabilir.` : $('ayar-mik-red-etiket').title;
 }
 
 async function aygitlariDoldur() {

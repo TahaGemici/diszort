@@ -44,7 +44,7 @@
 		try {
 			const { origin } = new URL(adres.includes('://') ? adres : 'https://' + adres);
 			if (!/^https?:[^%]+$/.test(origin)) throw 0; // "a b" https://a%20b olur
-			chrome.webview.postMessage('baglan ' + origin);
+			(window.chrome?.webview ?? diszort).postMessage('baglan ' + origin);
 			ileti('Bağlanılıyor…');
 		} catch {
 			ileti('Adres anlaşılmadı. Örnek: https://chat.ornek.com');

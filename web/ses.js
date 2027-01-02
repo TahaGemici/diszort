@@ -3,17 +3,13 @@
 
 // ---------------------------------------------------------------- ses bağlamı
 
-// Sayfada tek AudioContext: ölçerler, mikrofonun yolu, paylaşımın yankı çıkarıcısı, bildirim sesleri. Tarayıcı onu ancak
-// sayfaya dokunulunca çalıştırır; iOS arka planda durdurur. Durmuş bağlamdan geçen ses sessizdir: mikrofon ve paylaşım o
-// sırada işlenmeden gider.
+// Sayfada tek AudioContext: ölçerler, mikrofonun yolu, bildirim sesleri. Tarayıcı onu ancak sayfaya dokunulunca çalıştırır;
+// iPhone arka planda durdurur. Durmuş bağlamdan geçen ses sessizdir: mikrofon o sırada işlenmeden gider.
 let baglam = null;
 function sesBaglami() {
 	if (!baglam) {
 		baglam = new AudioContext();
-		baglam.onstatechange = () => {
-			gidenIzKur();
-			izleriHerkeseBagla(); // paylaşılan ses de (bkz. yayin.ses)
-		};
+		baglam.onstatechange = gidenIzKur;
 	}
 	if (baglam.state !== 'running') baglam.resume().catch(() => {});
 	return baglam;
@@ -24,8 +20,7 @@ function sesBaglami() {
 const seviyeOrani = (db) => Math.max(0, Math.min(1, (db + 60) / 50));
 function seviyeOlcer(akis, geri) {
 	const ac = sesBaglami();
-	const kaynak = dene(() => ac.createMediaStreamSource(akis)); // Firefox, örnekleme hızı bağlamınkinden başka akışı almaz
-	if (!kaynak) return { dur() {} };
+	const kaynak = ac.createMediaStreamSource(akis);
 	const analiz = ac.createAnalyser();
 	analiz.fftSize = 1024;
 	kaynak.connect(analiz);

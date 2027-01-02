@@ -11,13 +11,13 @@ function rastgeleYap(tohum) {
 }
 
 // Konuşmaya benzeyen ses: değişen perdede harmonikler, hece ritmi, cümle araları (araliksiz: ikisi de yok).
-function konusma(saniye, { hiz = HIZ, perde: taban = 140, hece = 3.7, tohum = 7, araliksiz = false } = {}) {
+function konusma(saniye, { perde: taban = 140, hece = 3.7, tohum = 7, araliksiz = false } = {}) {
 	const rastgele = rastgeleYap(tohum);
 	let faz = 0;
-	return Float32Array.from({ length: hiz * saniye }, (_, i) => {
-		const t = i / hiz;
+	return Float32Array.from({ length: HIZ * saniye }, (_, i) => {
+		const t = i / HIZ;
 		const perde = taban + 45 * dalga(0.37, t) + 20 * dalga(2.3, t);
-		faz += (2 * Math.PI * perde) / hiz;
+		faz += (2 * Math.PI * perde) / HIZ;
 		let x = 0;
 		for (let h = 1; h <= 20; h++) {
 			const f = h * perde;
@@ -30,12 +30,12 @@ function konusma(saniye, { hiz = HIZ, perde: taban = 140, hece = 3.7, tohum = 7,
 }
 
 // Stereo müzik: akorlar (sol ve sağ farklı), bas, davul, zil.
-function muzik(saniye, { hiz = HIZ } = {}) {
+function muzik(saniye) {
 	const akorlar = [[220, 277.18, 329.63], [196, 246.94, 293.66], [174.61, 220, 261.63], [196, 246.94, 329.63]];
 	const rastgele = rastgeleYap(5);
-	const [L, R] = [new Float32Array(hiz * saniye), new Float32Array(hiz * saniye)];
+	const [L, R] = [new Float32Array(HIZ * saniye), new Float32Array(HIZ * saniye)];
 	for (let i = 0; i < L.length; i++) {
-		const t = i / hiz;
+		const t = i / HIZ;
 		const akor = akorlar[Math.floor(t / 2) % 4];
 		let [l, r] = [0, 0];
 		akor.forEach((f, k) => {
@@ -75,4 +75,4 @@ function wavYaz(dosya, kanallar) {
 	fs.writeFileSync(dosya, v);
 }
 
-module.exports = { dalga, konusma, muzik, wavYaz };
+module.exports = { konusma, muzik, wavYaz };

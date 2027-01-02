@@ -9,14 +9,13 @@ let mikMesgul = false; // alınamadı ama geçici (başka uygulamada, telefon ç
 let mikAliniyor = null; // süren alma (Promise)
 let mikYeniden = false; // alınırken ayar değişti: bir daha alınır
 let mikDeneniyor = false; // ayarlarda "Mikrofonu dene"
-let mikBeklesin = false; // paylaşılacak ses aygıtı açılıyor (bkz. aygitSesiniPaylas)
 let kendiOlcer = null;
 
 // Mikrofon ancak konuşulabiliyorken açıktır; susturulunca aygıt bırakılır. Telefon, mikrofon açık oldukça görüşme
 // kipindedir: Bluetooth kulaklık dar bantlı görüşme profiline geçer, çalan müzik bozulur. Masaüstünde de tarayıcının
 // "mikrofon kullanılıyor" ışığı söner. Açınca birkaç yüz ms'de yeniden alınır.
 const mikKapaliMi = () => ayar.mikKapali || ayar.sagir;
-const mikGerekli = () => !mikBeklesin && (sesKanal || sesGirisi ? !mikKapaliMi() : mikDeneniyor);
+const mikGerekli = () => (sesKanal || sesGirisi ? !mikKapaliMi() : mikDeneniyor);
 const mikCanli = () => mikrofon?.getAudioTracks()[0].readyState === 'live';
 
 // Mikrofonu olması gereken duruma getir: kanala girince/çıkınca, susturma değişince, mikrofon bitince. Alınıyorsa sonunu

@@ -4,5 +4,5 @@ package web
 
 import "embed"
 
-//go:embed *.html *.js *.css *.svg *.ico *.png *.webmanifest *.wasm *.txt
+//go:embed *.html *.js *.css *.svg *.ico *.wasm *.txt
 var Dosyalar embed.FS

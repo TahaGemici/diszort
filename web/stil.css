@@ -264,10 +264,6 @@ input[type="range"] { margin: 0; accent-color: var(--vurgu); }
 .kanal .etiket { margin-left: auto; }
 .kanal .rozet { background: var(--tehlike); color: #fff; font-weight: 700; }
 .kanal.uygulamalar-ac { width: 100%; margin-top: 20px; font-size: 13px; }
-/* Kurulan uygulamanın içinde. Chrome ve Edge kurunca açık sekmeyi, sayfayı yenilemeden uygulamaya çevirir. */
-@media (display-mode: standalone) {
-	.uygulamalar-ac { display: none; }
-}
 /* Silme ve atma düğmeleri fareyle üzerine gelince (dokunmatikte her zaman) görünür. */
 .kanal-sil { position: absolute; right: 4px; }
 .kanal-sil, .uye-at { opacity: 0; }
@@ -487,6 +483,7 @@ audio.onizleme { width: min(400px, 100%); }
 .pencere-ust h2 { flex: 1; font-size: 19px; }
 .pencere-bolum { padding: 4px 20px 16px; }
 .pencere-bolum + .pencere-bolum { padding-top: 14px; border-top: 1px solid var(--cizgi); }
+.giris-kart .pencere-bolum { margin-top: 18px; padding: 16px 0 0; border-top: 1px solid var(--cizgi); }
 .pencere-bolum h3 { margin-bottom: 10px; font-size: 14px; }
 .pencere-bolum > * { margin-bottom: 12px; }
 .pencere-bolum > :last-child { margin-bottom: 0; }

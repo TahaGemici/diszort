@@ -24,7 +24,7 @@ module.exports = {
 		s.kaydir(s.kutu('bora').querySelector('input.ses-seviye'), 37);
 		const { oge } = s.es('bora').mik;
 		denetle('sesi yalnızca bende kısılır, hatırlanır', oge.volume === 0.37 && s.w.localStorage.getItem('ses-seviye-bora') === '37', String(oge.volume));
-		denetle('çalan öğe gizli değil (iOS çalmaz)', !oge.hidden && s.d.contains(oge));
+		denetle('çalan öğe gizli değil (iPhone çalmaz)', !oge.hidden && s.d.contains(oge));
 		s.seslidekiler({ taha: {}, bora: { sessiz: true } });
 		denetle('mikrofonunun kapalı olduğu görünür', s.kutu('bora').querySelector('.durum-ikon svg'));
 
@@ -43,13 +43,11 @@ module.exports = {
 		const [pc] = s.oc.pcler;
 		const [konusma, ...paylasim] = pc.tr;
 		denetle('konuşma, paylaşılan ses, görüntü; paylaşım yokken boş', pc.tr.map((t) => t.receiver.track.kind).join() === 'audio,audio,video' && pc.tr.every((t) => t.direction === 'sendrecv') && konusma.sender.track === s.oc.sonIz && paylasim.every((t) => !t.sender.track));
-		denetle('RED bilmeyen tarayıcıda kodek sırasına dokunulmaz; TURN bağlantıya verilir', pc.tr.every((t) => !t.kodekler) && pc.ayar.iceServers.length === 2);
+		denetle('TURN bağlantıya verilir', pc.ayar.iceServers.length === 2);
 		const teklif = s.son('sdp');
 		denetle('teklif bağlantının kimliğiyle gider', teklif.to === 'bora' && teklif.sdp.type === 'offer' && /^[a-z0-9]{12}$/.test(teklif.oturum), JSON.stringify(teklif));
 		let [mik, yayin, goruntu] = bolumler(teklif.sdp.sdp);
 		denetle('açıklamamızda yalnızca paylaşılan ses stereo (Chrome ancak öyle stereo çözer)', icerir(yayin, 'stereo=1', 'sprop-stereo=1') && !/stereo/.test(mik) && !/fmtp/.test(goruntu), teklif.sdp.sdp);
-		const firefoxunki = UC_KANALLI.replace(/useinbandfec=1\r\n(m=video)/, 'stereo=1;useinbandfec=1\r\n$1');
-		denetle("stereo'yu zaten yazan açıklamaya (Firefox) dokunulmaz", firefoxunki !== UC_KANALLI && s.w.eval('yerelAciklama')({ type: 'offer', sdp: firefoxunki }).sdp === firefoxunki);
 
 		await s.yanitla('bora');
 		[mik, yayin, goruntu] = bolumler(pc.remoteDescription.sdp);
@@ -466,7 +464,7 @@ module.exports = {
 	},
 
 	'RED iki ses kanalında önde; çözülemeyen RED o kişiyle bırakılır': async () => {
-		const s = await girisli({ red: true });
+		const s = await girisli();
 		await s.seseGir(['bora', 'zeynep']);
 		const kodekler = (pc) => pc.tr.map((tr) => (tr.kodekler || []).map((k) => k.mimeType.split('/')[1]).join()).join(' | ');
 		const [bora, zeynep] = [s.es('bora'), s.es('zeynep')];
@@ -533,10 +531,6 @@ module.exports = {
 
 		s.tikla('ben-ayarlar');
 		await bekle(30);
-		for (const id of ['ayar-mik-red', 'ayar-yayin-red']) {
-			const etiket = s.id(id + '-etiket');
-			denetle(`RED bilmeyen tarayıcıda kutusu kapalı, nedeni yazar (${id})`, s.id(id).disabled && !s.id(id).checked && etiket.classList.contains('kapali') && /desteklemiyor/.test(etiket.title), etiket.title);
-		}
 		const [teklifler, istekler] = [() => s.say('sdp', 'bora') - ilkTeklif, () => s.say('yenile', 'zeynep')];
 		const ilkTeklif = s.say('sdp', 'bora');
 		s.sec('ayar-yayin-kalite', 320);
@@ -584,7 +578,7 @@ module.exports = {
 	},
 
 	"RED'i gönderen seçer: istenmeyen ya da paket sığmayan yerde Opus öne alınır": async () => {
-		const s = await girisli({ red: true });
+		const s = await girisli();
 		const { w } = s;
 		const siralar = (sdp, es = {}) => sesSiralari(w.eval('opusAyarla')(sdp, es));
 		const OPUS_ONDE = RED_ONDE.replace(/SAVPF 63 111/g, 'SAVPF 111 63');

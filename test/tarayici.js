@@ -140,26 +140,16 @@ const ekraniGorunsun = (k, ad) =>
 const gonderdigi = (k, ses, goruntu) =>
 	k.olsun(`gönderdiği ses: ${ses}, görüntü: ${goruntu}`, ([ses, goruntu]) => [...esler.values()].every((es) => es.yayin.tr.sender.track === (ses ? yayin.ses : null) && es.goruntu.tr.sender.track === (goruntu ? yayin.goruntu : null)), { arg: [ses, goruntu] });
 const paylasimBitsin = () => Promise.all([...kisiler].map((k) => k.olsun('kart kalktı', () => !document.querySelector('.yayin-kart'))));
-// Firefox gibi: ekran paylaşımı ses vermez, paylaşılan ses bir ses aygıtından alınır.
-const firefoxGibi = (k, olsun) =>
-	k.oku((olsun) => {
-		window.asilEkranSesiVar ??= ekranSesiVar;
-		window.ekranSesiVar = olsun ? () => false : window.asilEkranSesiVar;
-	}, olsun);
 
 // ---------------------------------------------------------------- denemeler
 
 calistir(async () => {
-	// mert başka bir tarayıcıda, başka bir sesle: herkes aynı kaydı çalınca kanaldakilerin sesini çıkarma denemesinde bir
-	// kişinin sesi ötekinin yankısına benzerdi.
-	const [ses1, ses2] = ['konusma1.wav', 'konusma2.wav'].map((ad) => path.join(GECICI, ad));
-	wavYaz(ses1, [konusma(12)]);
-	wavYaz(ses2, [konusma(12, { perde: 205, hece: 4.3, tohum: 99 })]);
+	const ses = path.join(GECICI, 'konusma.wav');
+	wavYaz(ses, [konusma(12)]);
 	await sunucuBaslat();
-	const arg = ['--auto-select-desktop-capture-source=Entire screen']; // ekran seçim penceresi yerine sahte ekran ve sesi
-	const [tarayici, tarayici2] = await Promise.all([ses1, ses2].map((ses) => chromiumAc(ses, { arg })));
-	const [taha, zeynep, mert] = await Promise.all([kisiAc('taha', tarayici), kisiAc('zeynep', tarayici), kisiAc('mert', tarayici2)]);
-	const ucu = [taha, zeynep, mert];
+	const tarayici = await chromiumAc(ses, { arg: ['--auto-select-desktop-capture-source=Entire screen'] }); // ekran seçim penceresi yerine sahte ekran ve sesi
+	const ucu = await Promise.all(['taha', 'zeynep', 'mert'].map((ad) => kisiAc(ad, tarayici)));
+	const [taha, zeynep, mert] = ucu;
 	dene.hatada = async () => (await Promise.all([...kisiler].map(async (k) => `     [${k.ad}] ${JSON.stringify(await durumu(k).catch((h) => h.message))}`))).join('\n');
 
 	await dene('açılırken betiklerden biri inemezse sayfa boş kalmaz, kendini yeniler', async () => {
@@ -168,17 +158,6 @@ calistir(async () => {
 		await sayfa.goto(sunucu.adres);
 		await sayfa.locator('#gruplar .grup-satir').first().waitFor({ timeout: 10000 });
 		await sayfa.close();
-	});
-
-	await dene('uygulama olarak kurulan sayfada indirme düğmesi yok', async () => {
-		const ctx = await tarayici.browserType().launchPersistentContext('', { channel: 'chromium', args: ['--app=' + sunucu.adres] });
-		const sekme = await ctx.newPage();
-		await sekme.goto(sunucu.adres);
-		for (const sayfa of ctx.pages()) {
-			await sayfa.locator('#gruplar .grup-satir').first().waitFor();
-			assert.equal(await sayfa.locator('#grup-secimi .uygulamalar-ac').isVisible(), sayfa === sekme);
-		}
-		await ctx.close();
 	});
 
 	await dene('giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul', async () => {
@@ -444,171 +423,6 @@ calistir(async () => {
 		await paylasimBitsin();
 		await gonderdigi(mert, false, false);
 		return `paylaşılan ses ${o.yayin.giden.toFixed(0)} kbps`;
-	});
-
-	await dene('ses aygıtından paylaşım (Firefox gibi): ekran sonradan eklenir, ekran bitince ses sürer; durdurunca aygıt bırakılır', async () => {
-		await firefoxGibi(zeynep, true);
-		// Sahte aygıt herkesin mikrofonuyla aynı kaydı çalar, çıkarıcı onu yankı sanabilir: zeynep kimseyi çalmasın.
-		const sustur = (olsun) => zeynep.oku((olsun) => esler.forEach((es) => ((es.mik.susturuldu = olsun), esSesUygula(es))), olsun);
-		await sustur(true);
-		await paylas(zeynep, 'Ekransız paylaş');
-		await zeynep.olsun('ses aygıtı soruldu, daha paylaşılmıyor', () => !$('ses-kaynagi').hidden && !$('ses-kaynagi-aygit').disabled && !yayinVar());
-		const [id] = await zeynep.sayfa.selectOption('#ses-kaynagi-aygit', { label: 'Fake Audio Input 1' });
-		await zeynep.tikla('#ses-kaynagi-paylas');
-		await zeynep.olsun('aygıttan paylaşıyor, kanaldakilerin sesi çıkarılıyor', (id) => yayin.aygit?.id === id && !yayin.goruntu && yayin.cikarici && yayin.ses === yayin.cikarici.iz, { arg: id });
-		const { deviceId, echoCancellation, noiseSuppression, autoGainControl } = await zeynep.oku(() => yayin.hamSes.getSettings());
-		assert.deepEqual({ deviceId, echoCancellation, noiseSuppression, autoGainControl }, { deviceId: id, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, 'tarayıcının işlemleri müziği bozar');
-		await gonderdigi(zeynep, true, false);
-		for (const k of [taha, mert]) {
-			await ekransizGorunsun(k, 'zeynep');
-			await akmaya(k, 'zeynep', 'yayin');
-		}
-		const o = await akan(zeynep, 'taha', 3000);
-		assert.ok(o.yayin.giden > 48 && o.goruntu.giden === 0, JSON.stringify(o));
-		await duyuyor(taha, 'zeynep', 'paylaşırken mikrofon');
-		await kendiKartinda(zeynep, 'Ekranı göster');
-		await Promise.all([taha, mert].map((k) => ekraniGorunsun(k, 'zeynep')));
-		// Tarayıcının "Paylaşımı durdur"u ekranı bitirir.
-		await zeynep.oku(() => {
-			const iz = yayin.goruntu;
-			iz.stop();
-			iz.dispatchEvent(new Event('ended'));
-		});
-		await zeynep.olsun('paylaşım ekransız sürüyor', (id) => !yayin.goruntu && yayin.ekransiz && yayin.aygit.id === id && yayin.hamSes.readyState === 'live', { arg: id });
-		await Promise.all([taha, mert].map((k) => ekransizGorunsun(k, 'zeynep')));
-		await zeynep.oku(() => (window.paylasilan = yayin.hamSes));
-		await kendiKartinda(zeynep, 'Durdur');
-		await paylasimBitsin();
-		await gonderdigi(zeynep, false, false);
-		assert.equal(await zeynep.oku(() => paylasilan.readyState), 'ended');
-		await duyuyor(taha, 'zeynep', 'paylaşım bitince mikrofon');
-		await sustur(false);
-		await firefoxGibi(zeynep, false);
-	});
-
-	await dene('ses aygıtından paylaşılan sesten kanaldakilerin konuşması çıkarılır; müzik eşiksiz, kesilmeden gider', async () => {
-		// Bilgisayarın sesi yerine sayfada kurulan bir aygıt: müzik + zeynep'in çaldığı seslerin gecikmiş, 0,8 ile
-		// ölçeklenmiş kopyası. Tarayıcı her akışı kendi tamponundan çalar: herkesin gecikmesi ayrıdır. Hepsi tek WebAudio
-		// grafiğindedir (sahte aygıt çıkarıcıya düğüm olarak bağlanır, uzak akışların kaynakları ortaktır): Chrome'un
-		// MediaStream tamponları gecikmeyi oynatıp denemeyi rastlantıya bırakmasın.
-		await firefoxGibi(zeynep, true);
-		await zeynep.oku(() => {
-			const ac = sesBaglami();
-			const kaynakYap = ac.createMediaStreamSource.bind(ac);
-			const kaynaklar = new Map();
-			ac.createMediaStreamSource = (akis) => {
-				const [iz] = akis.getAudioTracks();
-				if (iz === window.sahte?.iz) return sahte.cikis;
-				if (!kaynaklar.has(iz)) kaynaklar.set(iz, kaynakYap(akis));
-				return kaynaklar.get(iz);
-			};
-			window.asilGum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-			navigator.mediaDevices.getUserMedia = async (istek) => {
-				if (istek.audio.channelCount.ideal !== 2) return asilGum(istek);
-				const seviye = (deger, ...girisler) => {
-					const g = ac.createGain();
-					g.gain.value = deger;
-					for (const x of girisler) x.connect(g);
-					return g;
-				};
-				const birlesik = ac.createChannelMerger(2);
-				[196, 293.66, 440, 329.63, 523.25].forEach((frekans, i) => {
-					const o = new OscillatorNode(ac, { type: 'triangle', frequency: frekans });
-					seviye(0.05, o).connect(birlesik, 0, i % 2);
-					o.start();
-				});
-				const gecikmeler = {};
-				for (const [ad, sn] of [['taha', 0.0731], ['mert', 0.0758]]) {
-					gecikmeler[ad] = new DelayNode(ac, { delayTime: sn, maxDelayTime: 1 });
-					ac.createMediaStreamSource(esler.get(ad).mik.oge.srcObject).connect(gecikmeler[ad]);
-				}
-				const muzik = seviye(0, birlesik); // önce yalnızca yankı
-				const cikis = seviye(1, muzik, seviye(0.8, ...Object.values(gecikmeler)));
-				const hedef = ac.createMediaStreamDestination();
-				cikis.connect(hedef);
-				window.sahte = { muzik, gecikmeler, cikis, iz: hedef.stream.getAudioTracks()[0] };
-				return hedef.stream;
-			};
-			// Yakalanan, giden ve müziğin ms boyunca ortalama gücü.
-			window.gucOlc = async (ms) => {
-				const olcerler = [sahte.cikis, yayin.cikarici.dugum, sahte.muzik].map((dugum) => {
-					const a = new AnalyserNode(ac, { fftSize: 2048 });
-					dugum.connect(a);
-					return { dugum, a, guc: 0 };
-				});
-				const veri = new Float32Array(2048);
-				for (const son = performance.now() + ms; performance.now() < son; await bekle(40)) {
-					for (const o of olcerler) {
-						o.a.getFloatTimeDomainData(veri);
-						o.guc += veri.reduce((t, x) => t + x * x, 0);
-					}
-				}
-				return olcerler.map((o) => (o.dugum.disconnect(o.a), o.guc));
-			};
-		});
-		const db = (a, b) => 10 * Math.log10(a / b);
-		const olc = (ms) => zeynep.oku((ms) => gucOlc(ms), ms);
-		// Kişilerin mikrofon akışlarının bulunan gecikmesi (ms).
-		const gecikmeler = () => zeynep.oku(() => ['taha', 'mert'].map((ad) => yayin.cikarici.referans.get(esler.get(ad).mik.oge.srcObject).gecikmeMs));
-		const surer = async (aciklama, fn, ms) => {
-			const bas = Date.now();
-			const sonuc = await kosul(aciklama, fn, ms);
-			return [sonuc, (Date.now() - bas) / 1000];
-		};
-		try {
-			await paylas(zeynep, 'Ekransız paylaş');
-			await zeynep.gorunsun('#ses-kaynagi');
-			await zeynep.tikla('#ses-kaynagi-paylas');
-			await zeynep.olsun('sahte aygıttan paylaşıyor', () => window.sahte && yayin.hamSes === sahte.iz && yayin.ses === yayin.cikarici.iz);
-			const [ilk, ilkSn] = await surer('iki kişinin de gecikmesi bulundu', async () => {
-				const g = await gecikmeler();
-				return g[0] && g[1] && g;
-			}, 20000);
-			// 1) Yalnızca yankı.
-			await bekle(1500);
-			const [yakalanan1, giden1] = await olc(3000);
-			// 2) Yankıyla aynı güçte müzik.
-			await zeynep.oku(() => (sahte.muzik.gain.value = 1));
-			const [, , birim] = await olc(600);
-			const [yankiGucu] = [yakalanan1 / 3000];
-			await zeynep.oku((g) => (sahte.muzik.gain.value = g), Math.sqrt(yankiGucu / (birim / 600)));
-			await bekle(1500);
-			const [yakalanan2, giden2, muzik2] = await olc(3000);
-			// 3) taha'nın gecikmesi sıçrar (tarayıcı o akışın tamponunu büyüttü): yalnızca onun süzgeci taşınır.
-			await zeynep.oku(() => (sahte.gecikmeler.taha.delayTime.value = 0.0853));
-			const [sicrayan, sicramaSn] = await surer('taha yeni gecikmesinde', async () => {
-				const g = await gecikmeler();
-				return Math.abs(g[0] - 85.3) < 2 && g;
-			}, 15000);
-			await bekle(1500);
-			const [, giden3, muzik3] = await olc(3000);
-			// 4) Kimse konuşmuyor.
-			for (const k of [taha, mert]) await k.oku(() => mikDegistir());
-			await bekle(1500);
-			const [yakalanan4, giden4] = await olc(2500);
-			for (const k of [taha, mert]) await k.oku(() => mikDegistir());
-
-			assert.ok(ilkSn < 8 && Math.abs(ilk[0] - 73.1) < 0.5 && Math.abs(ilk[1] - 75.8) < 0.5, `gecikmeler ${ilk} (73,1 ve 75,8 ms olmalı), ${ilkSn} sn`);
-			// Azalma 24-36 dB ölçülüyor (süzgecin yakınsaması makinenin yüküne bağlı).
-			assert.ok(db(yakalanan1, giden1) > 20, `konuşma en az 20 dB azalmalı: ${db(yakalanan1, giden1)}`);
-			assert.ok(db(yakalanan2, muzik2) > 2, 'denemenin kendisi: yankı müzik kadar güçlü olmalı');
-			assert.ok(Math.abs(db(giden2, muzik2)) < 0.5, `giden ≈ müzik olmalı: ${db(giden2, muzik2)} dB`);
-			assert.ok(sicramaSn < 8 && Math.abs(sicrayan[1] - 75.8) < 0.5, `sıçrama: ${sicrayan}, ${sicramaSn} sn`);
-			assert.ok(Math.abs(db(giden3, muzik3)) < 0.5, `sıçramadan sonra giden ≈ müzik olmalı: ${db(giden3, muzik3)} dB`);
-			assert.ok(Math.abs(db(giden4, yakalanan4)) < 0.1, `kimse konuşmuyorken ses olduğu gibi gitmeli: ${db(giden4, yakalanan4)} dB`);
-			await akmaya(taha, 'zeynep', 'yayin');
-			return `gecikmeler ${ilkSn.toFixed(1)} sn'de bulundu, konuşma ${db(yakalanan1, giden1).toFixed(1)} dB azaldı, müzik ${db(giden2, muzik2).toFixed(2)} dB değişti; sıçrama ${sicramaSn.toFixed(1)} sn'de`;
-		} finally {
-			await zeynep.oku(() => {
-				yayinDurdur();
-				navigator.mediaDevices.getUserMedia = asilGum;
-				delete sesBaglami().createMediaStreamSource;
-				window.sahte?.cikis.disconnect();
-			});
-			for (const k of [taha, mert]) await k.oku(() => ayar.mikKapali && mikDegistir());
-			await firefoxGibi(zeynep, false);
-			await paylasimBitsin();
-		}
 	});
 
 	await dene('ekran paylaşımı: izleyene görüntü gider, görüntüyü kapatana gitmez', async () => {

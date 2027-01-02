@@ -8,8 +8,6 @@
 <title>Diszort</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
-<link rel="apple-touch-icon" href="/simge.png">
-<link rel="manifest" href="/manifest.webmanifest">
 <!-- Aşağıdakilerden biri inemezse (ağ koptu, sunucu güncelleniyor) sayfa boş kalmasın: kendini yeniler. -->
 <script>addEventListener('error', (e) => e.target.matches?.('script, [rel=stylesheet]') && setTimeout(() => location.reload(), 2000), true)</script>
 <link rel="stylesheet" href="/stil.css">
@@ -26,8 +24,6 @@
 <script src="/dinleme.js" defer></script>
 <script src="/seskarti.js" defer></script>
 <script src="/yayin.js" defer></script>
-<script src="/aygitsesi.js" defer></script>
-<script src="/cikarici.js" defer></script>
 <script src="/yayinkarti.js" defer></script>
 <script src="/olcum.js" defer></script>
 <script src="/debug.js" defer></script>
@@ -61,6 +57,12 @@
 		<button id="giris-iptal" class="dugme genis ikincil" type="button" hidden>İsteği geri çek</button>
 		<p id="giris-durum" class="durum" role="status" aria-live="polite"></p>
 	</form>
+	<!-- Chrome tabanlı olmayan tarayıcıda ötekilerin yerine: uygulamalar.js, ziyaretçinin sisteminin programını ekler. -->
+	<section id="tarayici-olmaz" class="giris-kart" hidden>
+		<div class="giris-logo" data-ikon="diszort" aria-hidden="true"></div>
+		<h1>Diszort</h1>
+		<p id="tarayici-olmaz-metin"></p>
+	</section>
 	<noscript><p>Bu sayfa JavaScript ister.</p></noscript>
 </div>
 
@@ -215,7 +217,7 @@
 	</div>
 </div>
 
-<!-- Tarayıcı sekmesi dışında Diszort; ziyaretçinin sistemi en üste alınır (uygulamalar.js) -->
+<!-- Windows ve Linux programları; ziyaretçinin sistemi en üste alınır (uygulamalar.js) -->
 <div id="uygulamalar" class="pencere" hidden>
 	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="uygulamalar-baslik">
 		<header class="pencere-ust">
@@ -228,19 +230,9 @@
 			<a class="dugme genis" href="/indir/windows" referrerpolicy="origin">Windows programını indir</a>
 			<p class="not">İmzasız olduğu için tarayıcı ve Windows uyarabilir: dosyayı sakla, ilk açılışta Ek bilgi → Yine de çalıştır.</p>
 		</section>
-		<section class="pencere-bolum" data-sistem="sayfa">
-			<h3>Mac ve telefon</h3>
-			<p class="not">Bu sayfa uygulama olarak kurulur: kendi simgesi ve penceresi olur.</p>
-			<button id="sayfayi-kur" class="dugme genis" type="button" hidden>Bu cihaza kur</button>
-			<dl class="bilgi-listesi">
-				<dt>Chrome, Edge</dt><dd>adres çubuğundaki ya da menüdeki yükleme simgesi</dd>
-				<dt>Mac (Safari)</dt><dd>Dosya → Dock'a Ekle (ekranla ses paylaşamaz)</dd>
-				<dt>iPhone, iPad</dt><dd>Paylaş → Ana Ekrana Ekle</dd>
-			</dl>
-		</section>
 		<section class="pencere-bolum" data-sistem="linux">
-			<h3>Linux (terminal)</h3>
-			<p class="not">Tek dosya, kurulum yok; kendini günceller. Buradakilerin hepsi vardır, yalnızca başkalarının ekranı görünmez (sesi gelir).</p>
+			<h3>Linux</h3>
+			<p class="not">Tek dosya, kurulum yok: komutu terminale yapıştır. Yalnızca ilk açılışta 118 MB indirir; sonra uygulama menüsünden açılır ve kendini günceller.</p>
 			<pre id="linux-komutu" class="komut tek-secim"></pre>
 			<div class="pencere-dugmeler"><button id="linux-kopyala" class="dugme ikincil" type="button">Kopyala</button></div>
 		</section>
@@ -318,7 +310,7 @@
 					<option value="96">Yüksek · 96 kbps</option>
 					<option value="128">En yüksek · 128 kbps</option>
 				</select>
-				<label class="anahtar" id="ayar-mik-red-etiket">RED<input id="ayar-mik-red" type="checkbox"></label>
+				<label class="anahtar" id="ayar-mik-red-etiket" title="Kayıplara karşı yedek (RED): her paket bir öncekinin kopyasını da taşır, tek tük kaybolan paket kurtarılır; art arda kayıpta az işe yarar. Bit hızı iki katına çıkar.">RED<input id="ayar-mik-red" type="checkbox"></label>
 			</div>
 			<div id="ayar-paylasim">
 				<label class="baslik" for="ayar-yayin-kalite">Paylaştığın ses</label>
@@ -333,29 +325,8 @@
 					<label class="anahtar" id="ayar-yayin-red-etiket">RED<input id="ayar-yayin-red" type="checkbox"></label>
 				</div>
 			</div>
-			<p class="not">RED: kayıplara karşı yedek; yalnızca iki taraf da Chrome tabanlıysa çalışır. Kalabalık kanallarda gönderilen kalite kendiliğinden düşürülür. Kısayollar: Ctrl+Shift+M mikrofon, Ctrl+Shift+D sağırlaştır.</p>
+			<p class="not">RED: kayıplara karşı yedek. Kalabalık kanallarda gönderilen kalite kendiliğinden düşürülür. Kısayollar: Ctrl+Shift+M mikrofon, Ctrl+Shift+D sağırlaştır.</p>
 		</section>
-	</div>
-</div>
-
-<!-- Paylaşılacak ses aygıtı: ekran paylaşımı ses vermeyen tarayıcılarda (Firefox, Safari) -->
-<div id="ses-kaynagi" class="pencere" hidden>
-	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="ses-kaynagi-baslik">
-		<header class="pencere-ust">
-			<h2 id="ses-kaynagi-baslik">Hangi ses paylaşılsın?</h2>
-			<button class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x" data-kapat></button>
-		</header>
-		<div class="pencere-bolum">
-			<p class="not">Bu tarayıcı ekran paylaşımında ses vermiyor; paylaşılan ses bir ses aygıtından alınır.</p>
-			<label class="baslik" for="ses-kaynagi-aygit">Ses aygıtı</label>
-			<select id="ses-kaynagi-aygit"></select>
-			<p id="ses-kaynagi-ipucu" class="not" hidden>Bilgisayarın sesi listede görünmüyor. Linux'ta "Monitor of …" adıyla gelir; Windows'ta Ses ayarlarından "Stereo Karışımı"nı (Stereo Mix) aç; Mac'te BlackHole gibi sanal bir ses aygıtı gerekir.</p>
-			<p class="not">Bilgisayarın sesinde kanaldakilerin konuşması da var: o, bu sesten kendiliğinden çıkarılır (kimse kendi sesini geri duymaz). Müzik olduğu gibi, kesilmeden gider.</p>
-			<div class="pencere-dugmeler">
-				<button class="dugme ikincil" type="button" data-kapat>İptal</button>
-				<button id="ses-kaynagi-paylas" class="dugme" type="button">Paylaş</button>
-			</div>
-		</div>
 	</div>
 </div>
 

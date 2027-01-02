@@ -87,11 +87,8 @@ var turler = map[string]string{
 	".css":  "text/css; charset=utf-8",
 	".svg":  "image/svg+xml",
 	".ico":  "image/x-icon",
-	".png":  "image/png",
 	".txt":  "text/plain; charset=utf-8",
 	".wasm": "application/wasm",
-
-	".webmanifest": "application/manifest+json",
 }
 
 // programlar: sayfadaki indirme bağlantıları (web/uygulamalar.js). Sunucunun kendini güncellediği yayına yönlenir.
@@ -164,7 +161,7 @@ func (s *sunucu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if dosya := programlar[r.URL.Path]; dosya != "" {
 		// Windows, inen dosyanın yanına geldiği siteyi yazar; program hangi sunucuya bağlanacağını ondan anlar
-		// (gui/sunucu.go).
+		// (gui/windows/sunucu.go).
 		w.Header().Set("Referrer-Policy", "origin")
 		http.Redirect(w, r, yenisurum.Calisan{Depo: depo}.Adres()+"/"+dosya, http.StatusFound)
 		return

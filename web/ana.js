@@ -98,4 +98,5 @@ mikCiz();
 yayinMenusuCiz();
 eskiIndirmeleriSil();
 $('ad').value = depoOku('ad');
-ilkGrubuAc();
+if (tarayiciOlur) ilkGrubuAc();
+else geriCevir();

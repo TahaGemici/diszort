@@ -7,7 +7,6 @@
 function gelenSes(ad, tur) {
 	const oge = el('audio');
 	oge.autoplay = true;
-	for (const olay of ['playing', 'pause', 'volumechange']) oge.addEventListener(olay, yankiReferansGuncelle);
 	$('ses-akislari').append(oge);
 	return {
 		ad,
@@ -47,7 +46,6 @@ function izGeldi(es, sira, iz) {
 	oge.srcObject = new MediaStream([iz]);
 	oge.play().catch(() => {}); // başlatılamazsa: bkz. calmaTuru
 	olcerleriUydur(es);
-	yankiReferansGuncelle();
 }
 
 // Susturma, seviye, sağırlık ya da hoparlör değişti.
@@ -85,8 +83,8 @@ function konusmaGuncelle(ad, konusuyor) {
 
 // ---------------------------------------------------------------- sesi başlatma
 //
-// Telefon tarayıcıları (ve Safari) sesi kullanıcı dokunmadan başlatmayabilir; bazılarında play() hiç sonuçlanmaz. Duran ses
-// iki saniyedir çalmıyorsa "Sesi başlat" düğmesi çıkar.
+// Tarayıcı, sesi kullanıcı sayfaya dokunmadan başlatmayabilir (ör. yenilenen sayfa kanala kendiliğinden dönünce). Duran
+// ses iki saniyedir çalmıyorsa "Sesi başlat" düğmesi çıkar.
 
 const duranSesler = () => [...esler.values()].flatMap((es) => [es.mik.oge, es.yayin.oge]).filter((a) => a.srcObject && a.paused && !a.muted);
 function sesleriCal() {
@@ -100,7 +98,7 @@ function calmaTuru() {
 	if (duruyor % 3 === 2) sesleriCal();
 }
 // Dokununca (dokunmatikte tarayıcı izni parmak kalkınca verir). Yalnızca duran ses çalınır: her dokunuşta bir şey çalmak
-// iOS'ta arka plandaki müziği durdurabilir.
+// iPhone'da arka plandaki müziği durdurabilir.
 function sesleriAc() {
 	if (!sesKanal) return;
 	sesBaglami();

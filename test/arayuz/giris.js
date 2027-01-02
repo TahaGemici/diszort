@@ -258,42 +258,66 @@ module.exports = {
 		denetle('adresteki grup yoksa liste ve nedeni', t.gorunur('grup-secimi') && /artık yok/.test(t.metin('gruplar-durum')) && !t.oc.ws);
 	},
 
-	'uygulamalar: ziyaretçinin sistemi en üstte; sayfayı kurma, Linux komutu': async () => {
-		for (const [sistem, ilk] of [
-			['Windows NT 10.0; Win64; x64', 'windows'],
-			['X11; Linux x86_64', 'linux'],
-			['Macintosh; Intel Mac OS X 10_15_7', 'sayfa'],
-			['Linux; Android 14; Pixel 8', 'sayfa'],
+	'uygulamalar: ziyaretçinin sistemi en üstte; programı olmayana önerilmez': async () => {
+		for (const [sistem, beklenen] of [
+			['Windows NT 10.0; Win64; x64', 'windows,linux'],
+			['X11; Linux x86_64', 'linux,windows'],
 		]) {
 			const s = kur({ sistem });
 			await bekle(20);
 			s.dugme('Uygulamayı indir', s.id('grup-secimi')).click();
-			const bolumler = s.hepsi('#uygulamalar [data-sistem]').map((b) => b.dataset.sistem);
-			denetle(sistem, s.gorunur('uygulamalar') && bolumler[0] === ilk && bolumler.length === 3, bolumler.join());
+			const bolumler = s.hepsi('#uygulamalar [data-sistem]').map((b) => b.dataset.sistem).join();
+			denetle(sistem, s.gorunur('uygulamalar') && bolumler === beklenen, bolumler);
+		}
+		for (const sistem of ['Macintosh; Intel Mac OS X 10_15_7', 'Linux; Android 10; K', 'X11; CrOS x86_64 14541.0.0']) {
+			const s = kur({ sistem });
+			await bekle(20);
+			denetle(sistem, s.gorunur('grup-secimi') && s.hepsi('.uygulamalar-ac').every((d) => d.hidden));
 		}
 		const s = await girisli();
 		s.dugme('Uygulamayı indir', s.id('kanal-panosu')).click();
-		denetle('grubun içinden de açılır; sunucunun adresi yazar', s.gorunur('uygulamalar') && s.metin('sunucu-adresi') === 'https://chat.deneme');
-		denetle('tarayıcı kuramıyorsa düğme yok, adımlar yazar', !s.gorunur('sayfayi-kur') && /Dock'a Ekle/.test(s.metin('uygulamalar')));
-		let soruldu = 0;
-		const olay = Object.assign(new s.w.Event('beforeinstallprompt', { cancelable: true }), { prompt: () => soruldu++ });
-		s.w.dispatchEvent(olay);
-		denetle('kurabiliyorsa düğme çıkar; basılmadan sorulmaz', s.gorunur('sayfayi-kur') && olay.defaultPrevented && !soruldu);
-		s.tikla('sayfayi-kur');
-		s.w.dispatchEvent(new s.w.Event('appinstalled'));
-		denetle('basınca tarayıcı sorar; kurulunca pencere kapanır, düğme kalkar', soruldu === 1 && !s.gorunur('uygulamalar') && !s.gorunur('sayfayi-kur'));
+		denetle('grubun içinden de açılır; sunucunun adresi yazar', s.gorunur('uygulamalar') && s.metin('sunucu-adresi') === 'https://chat.deneme' && s.metin('linux-komutu').endsWith('./diszort https://chat.deneme'), s.metin('linux-komutu'));
 	},
 
-	'Windows programında: indirme düğmesi yok, sunucu değiştirilir, yeniler haber verilir': async () => {
+	'Chrome tabanlı olmayan tarayıcı geri çevrilir: programı, programı olmayana Chrome önerilir': async () => {
+		const firefox = (sistem) => ({ userAgent: `Mozilla/5.0 (${sistem}; rv:153.0) Gecko/20100101 Firefox/153.0`, vendor: '' });
+		const safari = (sistem) => ({ userAgent: `Mozilla/5.0 (${sistem}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15`, vendor: 'Apple Computer, Inc.' });
+		for (const [tarayici, program] of [
+			[firefox('Windows NT 10.0; Win64; x64'), 'Windows programını indir'],
+			[firefox('X11; Linux x86_64'), 'chmod +x diszort'],
+			[firefox('Android 16; Mobile')],
+			[firefox('Macintosh; Intel Mac OS X 10.15')],
+			[safari('Macintosh; Intel Mac OS X 10_15_7')],
+		]) {
+			const s = kur({ tarayici, depo: GIRILMIS });
+			await bekle(40);
+			const kart = s.id('tarayici-olmaz');
+			denetle(tarayici.userAgent, !kart.hidden && !s.gorunur('grup-secimi') && !s.gorunur('giris') && !s.oc.ws && /bu sayfayı Chrome'da aç/i.test(kart.textContent), kart.textContent);
+			denetle('programı varsa önerilir', kart.querySelectorAll('[data-sistem]').length === (program ? 1 : 0) && (!program || (kart.textContent.includes(program) && /Uygulamayı indir/.test(kart.textContent))), kart.textContent);
+		}
+		const edge = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0' };
+		// Orada her tarayıcı Safari'nin motorudur; iPad kendini Mac diye tanıtır.
+		const iphone = { ...safari('iPhone; CPU iPhone OS 26_0 like Mac OS X'), maxTouchPoints: 5 };
+		const ipad = { ...safari('Macintosh; Intel Mac OS X 10_15_7'), maxTouchPoints: 5 };
+		for (const tarayici of [edge, iphone, ipad]) {
+			const s = kur({ tarayici });
+			await bekle(20);
+			denetle('girer: ' + tarayici.userAgent, s.gorunur('grup-secimi') && !s.gorunur('tarayici-olmaz'));
+		}
+	},
+
+	'programın penceresinde: indirme düğmesi yok, sunucu değiştirilir, yeniler haber verilir': async () => {
 		const sekme = await girisli();
-		const s = await girisli({ program: true });
-		denetle('indirme düğmesi yalnızca sekmede', s.hepsi('.uygulamalar-ac').every((d) => d.hidden) && sekme.hepsi('.uygulamalar-ac').every((d) => !d.hidden));
-		denetle('sunucu yalnızca programda değiştirilir', !sekme.gorunur('sunucu-degistir') && s.gorunur('sunucu-degistir'));
-		s.tikla('sunucu-degistir');
-		s.yazi(1);
-		s.yazi(2, 'benimki', { ad: 'taha' });
-		s.gelsin({ type: 'giris-istegi', id: 'i1', ad: 'ali' });
-		denetle('programa söylenir', s.oc.programa.join() === 'sunucu-degistir,haber,haber', s.oc.programa.join());
+		denetle('sekmede: indirme düğmesi var, sunucu değiştirilmez', sekme.hepsi('.uygulamalar-ac').every((d) => !d.hidden) && !sekme.gorunur('sunucu-degistir'));
+		for (const program of ['windows', 'linux']) {
+			const s = await girisli({ program });
+			denetle(program, s.hepsi('.uygulamalar-ac').every((d) => d.hidden) && s.gorunur('sunucu-degistir'));
+			s.tikla('sunucu-degistir');
+			s.yazi(1);
+			s.yazi(2, 'benimki', { ad: 'taha' });
+			s.gelsin({ type: 'giris-istegi', id: 'i1', ad: 'ali' });
+			denetle('programa söylenir', s.oc.programa.join() === 'sunucu-degistir,haber,haber', s.oc.programa.join());
+		}
 	},
 
 	'karşıdan ses çıkmayan bağlantı bırakılıp yeniden denenir': async () => {

@@ -1,39 +1,39 @@
-// Tarayıcı sekmesi dışında Diszort: Windows programı (gui/), Linux'un terminal istemcisi (cli/), sayfanın uygulama olarak
-// kurulması (Mac, telefon).
+// Windows ve Linux programları (gui/): web istemcisi, kendi penceresinde. Chrome tabanlı olmayan tarayıcıdan gelen de
+// bunlara yönlenir.
 'use strict';
 
-const windowsProgrami = window.chrome?.webview; // bu sayfa Windows programının penceresindeyse
+const program = window.chrome?.webview ?? window.diszort; // bu sayfa programlardan birinin penceresindeyse ona ileti yolu
+
+// Ziyaretçinin sistemi; programı olmayanda (Mac, telefon) boş.
+const sistem = /Windows/.test(navigator.userAgent) ? 'windows' : /X11.*Linux x86_64/.test(navigator.userAgent) ? 'linux' : '';
+const sistemBolumu = $('uygulamalar').querySelector(`[data-sistem="${sistem}"]`);
+if (sistemBolumu) $('uygulamalar').querySelector('header').after(sistemBolumu);
 
 for (const d of document.querySelectorAll('.uygulamalar-ac')) {
-	d.hidden = windowsProgrami; // kurulan uygulamada: stil.css
+	d.hidden = !!program || !sistem;
 	d.addEventListener('click', () => pencereAc('uygulamalar'));
 }
-$('sunucu-degistir').hidden = !windowsProgrami;
-$('sunucu-degistir').addEventListener('click', () => windowsProgrami.postMessage('sunucu-degistir'));
+$('sunucu-degistir').hidden = !program;
+$('sunucu-degistir').addEventListener('click', () => program.postMessage('sunucu-degistir'));
 // Mesaj geldi, kapı çalındı: pencere önde değilse görev çubuğunda yanıp söner.
 function haberVer() {
-	windowsProgrami?.postMessage('haber');
+	program?.postMessage('haber');
 }
 
-// Ziyaretçinin sistemi en üstte.
-const sistem = /Windows/.test(navigator.userAgent) ? 'windows' : /X11.*Linux/.test(navigator.userAgent) ? 'linux' : 'sayfa';
-$('uygulamalar').querySelector('header').after($('uygulamalar').querySelector(`[data-sistem="${sistem}"]`));
-
+// Kiminde wget (Arch), kiminde curl (Ubuntu) kurulu gelmez.
 $('sunucu-adresi').textContent = location.origin;
-$('linux-komutu').textContent = `curl -fsSLo diszort ${location.origin}/indir/linux && chmod +x diszort && ./diszort ${location.origin}`;
+$('linux-komutu').textContent = `(wget -O diszort ${location.origin}/indir/linux || curl -fLo diszort ${location.origin}/indir/linux) && chmod +x diszort && ./diszort ${location.origin}`;
 $('linux-kopyala').hidden = !navigator.clipboard; // https değil: elle seçilir
 $('linux-kopyala').addEventListener('click', async () => {
 	await navigator.clipboard.writeText($('linux-komutu').textContent);
 	durum('Komut kopyalandı.');
 });
 
-// Chrome ve Edge: kurulabiliyorsa düğmeyle.
-window.addEventListener('beforeinstallprompt', (e) => {
-	e.preventDefault(); // telefonda kendiliğinden sormasın
-	$('sayfayi-kur').hidden = false;
-	$('sayfayi-kur').onclick = () => e.prompt();
-});
-window.addEventListener('appinstalled', () => {
-	$('sayfayi-kur').hidden = true;
-	pencereKapat('uygulamalar');
-});
+// Yalnızca Chrome tabanlı tarayıcılar (Edge, Brave, Opera… ve programların kendisi). iPhone ve iPad'de başka motor
+// yoktur: geri çevrilmez.
+const tarayiciOlur = /Chrome\//.test(navigator.userAgent) || (/Apple/.test(navigator.vendor) && navigator.maxTouchPoints > 1);
+function geriCevir() {
+	$('tarayici-olmaz-metin').textContent = `Bu tarayıcı desteklenmiyor. ${sistemBolumu ? 'Uygulamayı indir ya da bu sayfayı' : 'Bu sayfayı'} Chrome'da aç (Edge, Brave, Opera da olur).`;
+	if (sistemBolumu) $('tarayici-olmaz').append(sistemBolumu);
+	$('tarayici-olmaz').hidden = false;
+}

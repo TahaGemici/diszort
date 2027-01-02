@@ -12,7 +12,6 @@ const yayinSesHizi = () => Math.round(Math.min(ayar.yayinSes, Math.max(64, 3000 
 const goruntuHizi = (es) => (es.yol?.turn ? 3000 : 100000);
 const GORUNTU_KARE = 120; // tarayıcıların ekran yakalama sınırı
 
-// Tavanlar Chrome'da hemen geçerli olur.
 async function bitHiziAyarla(es) {
 	const tavanlar = [
 		[es.mik.tr, { maxBitrate: gonderimHizi() * 1000 }],
@@ -28,8 +27,8 @@ async function bitHiziAyarla(es) {
 }
 const bitHizlariniAyarla = () => esler.forEach(bitHiziAyarla);
 
-// Sesin kalitesi değişti. Firefox ve Safari'de Opus'un hızı ancak yeniden anlaşmada, karşının açıklamasından uygulanır:
-// teklifi veren yeniler, yanıtlayan ondan ister. Art arda değişirse sonuncusundan sonra bir kez.
+// Sesin kalitesi ya da yedeği (RED) değişti. Hız hemen, yedek yeniden anlaşınca uygulanır: teklifi veren yeniler,
+// yanıtlayan ondan ister. Art arda değişirse sonuncusundan sonra bir kez.
 let opusYenileme = null;
 function opusHedefleriniYenile() {
 	bitHizlariniAyarla();
@@ -46,20 +45,16 @@ function opusHedefleriniYenile() {
 //
 // Her ses paketi bir önceki Opus çerçevesinin kopyasını da taşır: tek tük kaybolan paketin yerine o konur (art arda kayıpta
 // az işe yarar); bit hızı iki katına çıkar. Paket 1200 baytı geçemez: yedek 192 kbps'de sığar, 256'da çoğu zaman sığmaz,
-// 320'de hiç (ölçümler: test/kayip.js). Firefox RED'i bilmez.
+// 320'de hiç (ölçümler: test/kayip.js).
 const RED_SIGAN_HIZ = 192;
 const yayinRedSigar = () => ayar.yayinSes <= RED_SIGAN_HIZ;
 
-// Alabildiğimiz kodekler, RED'li (Opus'un önünde) ya da RED'siz. null: tarayıcı RED bilmiyor, kendi sırası kalır.
-function kodekSirasi(red) {
-	const hepsi = window.RTCRtpReceiver?.getCapabilities?.('audio')?.codecs || [];
-	const [redler, opus] = ['audio/red', 'audio/opus'].map((tur) => hepsi.filter((k) => k.mimeType.toLowerCase() === tur));
-	if (!redler.length) return null;
-	return [...(red ? redler : []), ...opus, ...hepsi.filter((k) => !redler.includes(k) && !opus.includes(k))];
-}
+// Alabildiğimiz kodekler: RED'li (Opus'un önünde) ya da RED'siz.
 function kodekSirasiAyarla(es) {
-	const sira = kodekSirasi(!es.redKapali);
-	if (sira) for (const { tr } of [es.mik, es.yayin]) tr.setCodecPreferences(sira);
+	const hepsi = RTCRtpReceiver.getCapabilities('audio').codecs;
+	const [red, opus] = ['audio/red', 'audio/opus'].map((tur) => hepsi.filter((k) => k.mimeType.toLowerCase() === tur));
+	const sira = [...(es.redKapali ? [] : red), ...opus, ...hepsi.filter((k) => !red.includes(k) && !opus.includes(k))];
+	for (const { tr } of [es.mik, es.yayin]) tr.setCodecPreferences(sira);
 }
 // Anlaşılan: gönderdiğimiz ses RED'li mi (yon 'giden'), RED'li ses alabilir miyiz ('gelen').
 function redAnlasildi(tr, yon) {
@@ -119,8 +114,8 @@ function opusAyarla(sdp, es) {
 		return redSirasi(opusAyari(bolum, { minptime: 10, useinbandfec: 1, usedtx: 0, maxplaybackrate: 48000, maxaveragebitrate: hiz, ...kanal }), red && !es.redKapali);
 	});
 }
-// Kendi açıklamamız: Chrome paylaşılan sesi ancak burada stereo=1 yazıyorsa iki kanal çözer (Firefox zaten yazar).
+// Kendi açıklamamız: paylaşılan ses ancak burada stereo=1 yazıyorsa iki kanal çözülür.
 const yerelAciklama = ({ type, sdp }) => ({
 	type,
-	sdp: sesBolumleri(sdp, (bolum, sira) => (sira === 1 && !/stereo=1/.test(bolum) ? opusAyari(bolum, { stereo: 1, 'sprop-stereo': 1 }) : bolum)),
+	sdp: sesBolumleri(sdp, (bolum, sira) => (sira === 1 ? opusAyari(bolum, { stereo: 1, 'sprop-stereo': 1 }) : bolum)),
 });

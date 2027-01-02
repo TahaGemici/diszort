@@ -1,7 +1,7 @@
 {
   "name": "diszort-denemeleri",
   "private": true,
-  "description": "Yalnızca denemelerin (test/) paketleri; sunucu ve terminal istemcisi Go'dur",
+  "description": "Yalnızca denemelerin (test/) paketleri",
   "license": "MIT",
   "devDependencies": {
     "jsdom": "30.1.3",

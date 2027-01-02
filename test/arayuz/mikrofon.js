@@ -188,7 +188,7 @@ module.exports = {
 		};
 		const degissin = async (aygitlar) => {
 			oc.aygitlar = aygitlar;
-			oc.gumSirasi = [];
+			oc.acilislar = [];
 			oc.aygitDegisti();
 			oc.aygitDegisti(); // art arda gelir
 			await bekle(1300);
@@ -197,11 +197,11 @@ module.exports = {
 		await bekle(4000); // bildirimi kanala giriş bildiriminden sonra çıkar
 		denetle('Bluetooth kulaklık: telefonun mikrofonu, yankı engelleme kapalı; söylenir', istendi(false, 'mik-1') && /telefonun mikrofonundan/.test(s.durum()) && w.eval('taniVeri().mikrofon.kulaklik') === 'bluetooth', JSON.stringify(oc.micKisit));
 		await degissin(TELEFON);
-		denetle('Bluetooth koptu: eskisi kapatılıp yankı engellemeli yeniden açılır', istendi(true) && oc.gumSirasi.length === 1 && !oc.gumSirasi[0].mikAcik, JSON.stringify([oc.micKisit, oc.gumSirasi]));
+		denetle('Bluetooth koptu: eskisi kapatılıp yankı engellemeli yeniden açılır', istendi(true) && oc.acilislar.join() === 'false', JSON.stringify([oc.micKisit, oc.acilislar]));
 		await degissin(BLUETOOTH);
-		denetle('Bluetooth bağlandı: yine telefonun mikrofonuna geçilir', istendi(false, 'mik-1') && oc.gumSirasi.length === 1 && !oc.gumSirasi[0].mikAcik, JSON.stringify([oc.micKisit, oc.gumSirasi]));
+		denetle('Bluetooth bağlandı: yine telefonun mikrofonuna geçilir', istendi(false, 'mik-1') && oc.acilislar.join() === 'false', JSON.stringify([oc.micKisit, oc.acilislar]));
 		await degissin(BLUETOOTH);
-		denetle('kulaklık değişmediyse mikrofon yeniden açılmaz', !oc.gumSirasi.length && w.eval('!!mikrofon'));
+		denetle('kulaklık değişmediyse mikrofon yeniden açılmaz', !oc.acilislar.length && w.eval('!!mikrofon'));
 		await gir(KABLO);
 		denetle('kablolu kulaklık: yankı engelleme kapalı, varsayılan aygıt', istendi(false), JSON.stringify(oc.micKisit));
 		await gir(TELEFON);

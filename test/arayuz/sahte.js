@@ -104,10 +104,11 @@ function zamaniKur(w) {
 
 // ---------------------------------------------------------------- sayfa
 
-// Sayfayı açar. depo, oturumDepo: localStorage, sessionStorage; gruplar: sunucunun listesi (null: ulaşılamıyor);
-// sistem: tarayıcının kendini tanıttığı işletim sistemi; program: sayfa Windows programının penceresinde; ekranYok:
-// tarayıcı ekran paylaşımı sunmuyor; red: RED'i biliyor; rnnoise: rnnoise.wasm geliyor (yoksa 404).
-function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar = GRUPLAR, dokunmatik = false, sistem = '', firefox = false, program = false, ekranYok = false, red = false, rnnoise = false } = {}) {
+// Sayfayı Chrome'da açar. depo, oturumDepo: localStorage, sessionStorage; gruplar: sunucunun listesi (null: ulaşılamıyor);
+// sistem: Chrome'un kendini tanıttığı işletim sistemi; tarayici: Chrome değilse navigator'ının özellikleri; program: sayfa
+// 'windows' ya da 'linux' programının penceresinde; ekranYok: tarayıcı ekran paylaşımı sunmuyor; rnnoise: rnnoise.wasm
+// geliyor (yoksa 404).
+function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar = GRUPLAR, dokunmatik = false, sistem = 'X11; Linux x86_64', tarayici = {}, program = '', ekranYok = false, rnnoise = false } = {}) {
 	const { window: w } = new JSDOM(HTML, { url, pretendToBeVisual: true, runScripts: 'dangerously' });
 	const d = w.document;
 	const tanimla = (nesne, ozellikler) => {
@@ -117,9 +118,10 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar
 	const oc = { gruplar, yenileme: 0, indirilen: [], programa: [] };
 	for (const [k, v] of Object.entries(depo)) w.localStorage.setItem(k, v);
 	for (const [k, v] of Object.entries(oturumDepo)) w.sessionStorage.setItem(k, v);
-	if (firefox) tanimla(w.navigator, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0' });
-	if (sistem) tanimla(w.navigator, { userAgent: `Mozilla/5.0 (${sistem}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` });
-	if (program) w.chrome = { webview: { postMessage: (m) => oc.programa.push(m) } };
+	tanimla(w.navigator, { userAgent: `Mozilla/5.0 (${sistem}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36`, vendor: 'Google Inc.', maxTouchPoints: dokunmatik ? 5 : 0, ...tarayici });
+	const kopru = { postMessage: (m) => oc.programa.push(m) };
+	if (program === 'windows') w.chrome = { webview: kopru };
+	if (program === 'linux') w.diszort = kopru;
 	w.matchMedia = (q) => ({ matches: dokunmatik && /pointer: coarse/.test(q) });
 	w.ResizeObserver = class {
 		observe() {}
@@ -127,7 +129,7 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar
 	zamaniKur(w);
 	agiKur(w, oc, rnnoise);
 	medyaKur(w, oc, tanimla, ekranYok);
-	rtcKur(w, oc, red);
+	rtcKur(w, oc);
 	sesiKur(w, oc);
 	// <script> öğesiyle: üst düzey let/const genel kapsamda olur, deneme w.eval('esler') gibi iç duruma bakabilir.
 	for (const metin of BETIKLER) {
@@ -232,12 +234,8 @@ function medyaKur(w, oc, tanimla, ekranYok) {
 	Object.assign(oc, {
 		mikrofon: 0, // kaç kez alındı; micKisit, sonIz: son istenen ve alınan
 		aygitlar: [], // enumerateDevices
-		etiketGizli: false, // izin verilmeden aygıt adları boş gelir
-		izinIstegi: 0,
-		aygitHata: '', // paylaşılacak ses aygıtı açılırken çıkacak hatanın adı; aygitKisit, aygitIzi: son istenen ve alınan
-		gumSirasi: [], // açılanlar sırasıyla; mikAcik: o anda (önceki) mikrofon açık mıydı
+		acilislar: [], // mikrofon her alınırken öncekisi açık mıydı
 		ekranSesiVer: true, // seçilen ekranın sesi de gelir
-		ekranSesiYok: false, // Firefox/Safari: ekran sesinin kısıtlarını tanımaz
 		ekranReddet: false, // seçim penceresi açılmadan reddeden tarayıcı
 		ekranSayisi: 0, // kaç kez seçtirildi; ekranSecenek, ekranIzleri: son istenen ve alınan
 	});
@@ -245,19 +243,9 @@ function medyaKur(w, oc, tanimla, ekranYok) {
 	oc.aygitDegisti = () => dinleyiciler.forEach((fn) => fn());
 	const mediaDevices = {
 		async getUserMedia({ audio }) {
-			if (audio === true) {
-				oc.izinIstegi++;
-				oc.etiketGizli = false;
-				return new Akis([new Iz()]);
-			}
-			const id = audio.deviceId?.exact;
-			const mikMi = !id || id === 'mik-1';
-			oc.gumSirasi.push({ tur: mikMi ? 'mik' : 'aygit', mikAcik: oc.sonIz?.readyState === 'live' });
-			if (!mikMi && oc.aygitHata) throw Object.assign(new Error('aygıt'), { name: oc.aygitHata });
-			const iz = new Iz('audio', id || 'mik-1');
-			if (mikMi) Object.assign(oc, { mikrofon: oc.mikrofon + 1, micKisit: audio, sonIz: iz });
-			else Object.assign(oc, { aygitKisit: audio, aygitIzi: iz });
-			return new Akis([iz]);
+			oc.acilislar.push(oc.sonIz?.readyState === 'live');
+			Object.assign(oc, { mikrofon: oc.mikrofon + 1, micKisit: audio, sonIz: new Iz('audio', audio.deviceId?.exact || 'mik-1') });
+			return new Akis([oc.sonIz]);
 		},
 		async getDisplayMedia(secenek) {
 			oc.ekranSayisi++;
@@ -266,8 +254,7 @@ function medyaKur(w, oc, tanimla, ekranYok) {
 			oc.ekranIzleri = [new Iz('video'), ...(oc.ekranSesiVer ? [new Iz()] : [])];
 			return new Akis(oc.ekranIzleri);
 		},
-		getSupportedConstraints: () => (oc.ekranSesiYok ? {} : { restrictOwnAudio: true, suppressLocalAudioPlayback: true }),
-		enumerateDevices: async () => oc.aygitlar.map((a) => (oc.etiketGizli ? { ...a, label: '' } : a)),
+		enumerateDevices: async () => oc.aygitlar,
 		addEventListener: (_, fn) => dinleyiciler.push(fn),
 	};
 	if (ekranYok) delete mediaDevices.getDisplayMedia;
@@ -311,7 +298,7 @@ function medyaKur(w, oc, tanimla, ekranYok) {
 	};
 }
 
-function rtcKur(w, oc, red) {
+function rtcKur(w, oc) {
 	Object.assign(oc, {
 		pcler: [],
 		uzaklar: [], // uygulanan uzak açıklamalar
@@ -465,16 +452,13 @@ function rtcKur(w, oc, red) {
 			this.kapandi = true;
 		}
 	};
-	if (!red) return;
 	const kodekler = ['opus', 'red', 'G722', 'PCMU', 'telephone-event'].map((ad) => ({ mimeType: 'audio/' + ad, clockRate: 48000 })); // Chrome'un sırası
 	w.RTCRtpReceiver = { getCapabilities: (tur) => ({ codecs: tur === 'audio' ? kodekler : [] }) };
 }
 
 function sesiKur(w, oc) {
 	Object.assign(oc, {
-		workletYok: false, // tarayıcı AudioWorklet sunmuyor
-		workletler: [], // AudioWorkletNode'lar: { ad, secenek, giden, koptu }
-		isciler: [], // Worker'lar: { adres, gelen, bitti }
+		workletler: [], // AudioWorkletNode'lar: { ad, secenek, giden }
 		hedefIzleri: [], // createMediaStreamDestination'ların izleri: işlenip gönderilen ses
 	});
 	const bos = { connect() {}, disconnect() {} };
@@ -486,34 +470,14 @@ function sesiKur(w, oc) {
 			oc.workletler.push(this);
 		}
 		connect() {}
-		disconnect() {
-			this.koptu = true;
-		}
-	};
-	w.Worker = class {
-		gelen = [];
-		constructor(adres) {
-			this.adres = adres;
-			oc.isciler.push(this);
-		}
-		postMessage(v) {
-			this.gelen.push(v);
-		}
-		terminate() {
-			this.bitti = true;
-		}
+		disconnect() {}
 	};
 	w.AudioContext = class {
 		state = 'running';
 		sampleRate = 48000;
 		currentTime = 0;
 		destination = bos;
-		audioWorklet = {
-			async addModule(adres) {
-				if (oc.workletYok) throw new Error('AudioWorklet yok');
-				oc.workletModulu = adres;
-			},
-		};
+		audioWorklet = { async addModule() {} };
 		async resume() {}
 		createMediaStreamDestination() {
 			const iz = new Iz();
@@ -530,15 +494,7 @@ function sesiKur(w, oc) {
 			return { frequency: {}, ...bos, start() {}, stop() {} };
 		}
 		createGain() {
-			return {
-				gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
-				connect(hedef, _, giris) {
-					this.baglanti = { hedef, giris };
-				},
-				disconnect() {
-					this.baglanti = null;
-				},
-			};
+			return { gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, ...bos };
 		}
 	};
 }

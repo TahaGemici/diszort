@@ -1,21 +1,14 @@
-// Ekran ve ses paylaşımı: ekranlı, ekransız, ses aygıtından (Firefox, Safari); paylaşılan sesten kanaldakilerin çıkarılması.
+// Ekran ve ses paylaşımı: ekranlı, ekransız.
 'use strict';
 
 const { bekle, denetle, girisli } = require('./sahte');
 
-const MIK = { kind: 'audioinput', deviceId: 'mik-1', label: 'Dahili Mikrofon', groupId: 'a' };
-const MONITOR = { kind: 'audioinput', deviceId: 'monitor-1', label: 'Monitor of Built-in Audio Analog Stereo', groupId: 'b' };
-const MONITOR2 = { kind: 'audioinput', deviceId: 'monitor-2', label: 'Monitor of HDMI Output', groupId: 'c' };
-const CIKIS = { kind: 'audiooutput', deviceId: 'cikis-1', label: 'Built-in Audio Analog Stereo', groupId: 'b' };
-const CIKIS2 = { kind: 'audiooutput', deviceId: 'cikis-2', label: 'HDMI Output', groupId: 'c' };
-
 const EKRANSIZ = { yayin: { goruntu: false, ses: true } };
 const EKRANLI = { yayin: { goruntu: true, ses: true } };
 
-// Kanalda bora ve zeynep de var. aygitlar: ekranın sesini vermeyen tarayıcıda (Firefox, Safari) ses aygıtları.
-async function kanalda(aygitlar) {
+// Kanalda bora ve zeynep de var.
+async function kanalda() {
 	const s = await girisli();
-	if (aygitlar) Object.assign(s.oc, { aygitlar, ekranSesiYok: true, ekranSesiVer: false });
 	await s.seseGir(['bora', 'zeynep']);
 	await s.teklifEt('zeynep');
 	return s;
@@ -142,6 +135,18 @@ module.exports = {
 		ekran.bitir();
 		await bekle(20);
 		denetle('tarayıcının "Paylaşımı durdur"u ikisini de bitirir', bildirilen(s) === '' && ses.readyState === 'ended' && herkese(s, gidenEkran, null) && herkese(s, gidenSes, null));
+
+		await s.paylas('Ekranını paylaş');
+		const [ekran2, ses2] = s.oc.ekranIzleri;
+		ses2.bitir();
+		await bekle(20);
+		denetle('yalnızca sesi kesilirse ekran sürer', bildirilen(s) === 'ekran' && herkese(s, gidenEkran, ekran2) && herkese(s, gidenSes, null) && !dugmeGorunur(s, 'Ekranı gizle'));
+		await s.paylas('Paylaşımı durdur');
+		await s.paylas('Ekransız paylaş');
+		s.oc.ekranIzleri[1].bitir();
+		await bekle(20);
+		denetle('ekransızda sesi kesilince paylaşım biter', bildirilen(s) === '' && !benimKart(s) && s.oc.ekranIzleri[0].readyState === 'ended');
+
 		s.oc.ekranSesiVer = false;
 		const once = s.say('yayin');
 		await s.paylas('Ekransız paylaş');
@@ -155,7 +160,7 @@ module.exports = {
 	},
 
 	'Windows programına ekranın seçilmekte olduğu, bitince ya da vazgeçilince de bittiği haber verilir': async () => {
-		const s = await girisli({ program: true });
+		const s = await girisli({ program: 'windows' });
 		await s.seseGir([]);
 		const haberler = async (tur) => {
 			s.oc.programa.length = 0;
@@ -169,226 +174,11 @@ module.exports = {
 		denetle('vazgeçilince', (await haberler('Ekransız paylaş')) === beklenen && !yayinVar(s), s.oc.programa.join());
 	},
 
-	'ses aygıtının seçimi (ekranın sesini vermeyen Firefox, Safari)': async () => {
-		const s = await kanalda([MIK, MONITOR, MONITOR2]);
-		const secim = s.id('ses-kaynagi-aygit');
-		const secenekler = () => [...secim.options].map((o) => o.textContent).join(' | ');
-		s.tikla('yayin-ac');
-		const menu = s.id('yayin-menu');
-		denetle('menü sesin aygıttan alınacağını söyler', /ses aygıtından/.test(s.dugme('Ekransız paylaş', menu).textContent) && /Monitor of/.test(menu.querySelector('p').textContent), menu.textContent);
-		await s.paylas('Ekransız paylaş');
-		denetle('hangi çıkışa çalındığı belli değilse sorulur; ekran seçtirilmez', s.gorunur('ses-kaynagi') && !s.oc.ekranSayisi);
-		denetle('bilgisayarın sesleri başta, ilki seçili; mikrofon işaretli', secim.value === 'monitor-1' && /^Bilgisayarın sesi · Monitor of Built.* \| Bilgisayarın sesi · Monitor of HDMI.* \| Dahili Mikrofon · mikrofonun/.test(secenekler()) && !s.gorunur('ses-kaynagi-ipucu'), secenekler());
-		s.d.querySelector('#ses-kaynagi [data-kapat]').click();
-		await bekle(10);
-		denetle('vazgeçilince başlamaz', !s.gorunur('ses-kaynagi') && !yayinVar(s) && !s.oc.aygitKisit);
-
-		s.oc.aygitlar = [MIK, MONITOR, MONITOR2, CIKIS, CIKIS2];
-		s.oc.aygitHata = 'NotAllowedError';
-		await s.paylas('Ekransız paylaş');
-		await bekle(40);
-		denetle('aygıta izin verilmezse başlamaz, söylenir', !yayinVar(s) && /izin verilmedi/.test(s.durum()), s.durum());
-		s.oc.aygitHata = '';
-
-		s.oc.aygitlar = [MIK, { kind: 'audioinput', deviceId: 'usb-1', label: 'USB Ses Kartı', groupId: 'c' }];
-		s.oc.etiketGizli = true;
-		await s.paylas('Ekransız paylaş');
-		await bekle(520); // izin için açılan giriş kapansın
-		denetle('aygıt adları gizliyse bir kez izin istenir', s.oc.izinIstegi === 1 && /USB Ses Kartı/.test(secenekler()), secenekler());
-		denetle('bilgisayarın sesi yoksa ipucu görünür, mikrofon olmayan seçilir', s.gorunur('ses-kaynagi-ipucu') && secim.value === 'usb-1', secim.value);
-		s.esc();
-		await bekle(10);
-		denetle('Escape vazgeçer', !s.gorunur('ses-kaynagi') && !yayinVar(s));
-		await s.paylas('Ekransız paylaş');
-		s.tikla('ses-kaynagi-paylas');
-		await bekle(40);
-		denetle('seçilen aygıt paylaşılır, hatırlanır', bildirilen(s) === 'ses' && s.ayarlar().yayinAygitId === 'usb-1', JSON.stringify(s.ayarlar()));
-	},
-
-	// Bilgisayarın sesi, bu sayfanın çaldığı konuşmaları da içerir. Süzgeç: AudioWorklet + tahmin işçisi (web/yanki.js).
-	'ses aygıtından paylaşım: kanaldakilerin sesi çıkarılıp gönderilir': async () => {
-		const s = await kanalda([MIK, MONITOR, MONITOR2, CIKIS, CIKIS2]);
-		const { w, oc } = s;
-		const [bora, zeynep] = [s.es('bora'), s.es('zeynep')];
-		const seviye = async (es, x) => {
-			Object.assign(es.mik, x);
-			w.eval('esSesUygula')(es);
-			await bekle(10);
-		};
-		await seviye(bora, { seviye: 37 });
-		await s.paylas('Ekransız paylaş');
-		await bekle(40);
-		const k = oc.aygitKisit;
-		denetle('sayfanın çaldığı çıkışın sesi sorulmadan alınır: stereo, işlenmeden', !s.gorunur('ses-kaynagi') && k.deviceId.exact === 'monitor-1' && k.channelCount.ideal === 2 && !k.echoCancellation && !k.noiseSuppression && !k.autoGainControl, JSON.stringify(k));
-		const [worklet, isci, cikis] = [oc.workletler.at(-1), oc.isciler.at(-1), oc.hedefIzleri.at(-1)];
-		denetle('çıkarıcı kurulur: yakalanan ve 20 yuva girer, stereo çıkar', oc.workletModulu === '/yanki.js' && worklet.ad === 'yanki-cikarici' && worklet.secenek.numberOfInputs === 21 && worklet.secenek.outputChannelCount[0] === 2 && isci.adres === '/yanki.js' && isci.gelen[0].tur === 'kur' && isci.gelen[0].hiz === 48000);
-		denetle('herkese çıkarıcının çıkışı gider, ekran gitmez', bildirilen(s) === 'ses' && herkese(s, gidenSes, cikis) && herkese(s, gidenEkran, null) && w.eval('yayin.hamSes') === oc.aygitIzi);
-		denetle('kaynağı yazar, uyarı yok', /Monitor of/.test(s.durum()) && !/çıkarılamıyor/.test(s.durum()) && /Monitor of/.test(benimKart(s).querySelector('.yayin-metin').title), s.durum());
-
-		// Referans: çalınan her ses, <audio>'su ne çalıyorsa o seviyede, kendi yuvasında (gecikmeleri ayrı olabilir).
-		for (const { pc } of [bora, zeynep]) pc.ontrack({ transceiver: pc.tr[0], track: pc.tr[0].receiver.track });
-		zeynep.pc.ontrack({ transceiver: zeynep.pc.tr[1], track: zeynep.pc.tr[1].receiver.track });
-		await bekle(10);
-		const { referans } = w.eval('yayin.cikarici');
-		const yuvalar = () => [...referans.values()];
-		const kazanc = (es) => referans.get(es.mik.oge.srcObject).kazanc.gain.value;
-		denetle('üç ses (iki konuşma, bir paylaşım) ayrı yuvalarda, worklet\'in kendi girişinde', referans.size === 3 && new Set(yuvalar().map((r) => r.yuva)).size === 3 && yuvalar().every((r) => r.kazanc.baglanti.hedef === worklet && r.kazanc.baglanti.giris === 1 + r.yuva));
-		denetle('çalındıkları seviyede', kazanc(bora) === 0.37 && kazanc(zeynep) === 1, `${kazanc(bora)} ${kazanc(zeynep)}`);
-		await seviye(zeynep, { seviye: 40 });
-		denetle('seviye değişince', kazanc(zeynep) === 0.4, String(kazanc(zeynep)));
-		await seviye(zeynep, { susturuldu: true });
-		denetle('susturulunca 0', kazanc(zeynep) === 0, String(kazanc(zeynep)));
-		await seviye(zeynep, { susturuldu: false, seviye: 100 });
-		bora.mik.oge.pause();
-		denetle('durunca 0, susturma kalkınca eski seviyesi', kazanc(bora) === 0 && kazanc(zeynep) === 1, `${kazanc(bora)} ${kazanc(zeynep)}`);
-		bora.mik.oge.play();
-		denetle('yeniden çalınca döner', kazanc(bora) === 0.37, String(kazanc(bora)));
-
-		// Sayfa, worklet ile işçinin arasında iletir.
-		const ornek = { tur: 'ornek', m: new w.Float32Array(8), r: {} };
-		worklet.port.onmessage({ data: ornek });
-		denetle('worklet\'in örnekleri işçiye gider', isci.gelen.at(-1) === ornek);
-		const suzgec = { tur: 'suzgec', yuva: 2, D0: 3500, w: new w.Float32Array(48), azalmaDb: 21.3 };
-		isci.onmessage({ data: suzgec });
-		const [tani] = s.tanilar('yayin-yanki');
-		denetle('işçinin süzgeci worklet\'e gider, ilki teşhise yazılır', worklet.giden.at(-1) === suzgec && tani.yuva === 2 && tani.gecikmeMs === 73.4, JSON.stringify(tani));
-		w.eval('sondaCal(yayin.cikarici)');
-		denetle('yakalama gecikmesi sondayla ölçülür: ne zaman çalındığı worklet\'e söylenir', worklet.giden.at(-1).tur === 'sonda' && typeof worklet.giden.at(-1).t0 === 'number', JSON.stringify(worklet.giden.at(-1)));
-		worklet.port.onmessage({ data: { tur: 'sonda', gecikme: 0.2154 } });
-		denetle('ölçülen teşhise yazılır', s.tanilar('yakalama-gecikmesi')[0].ms === 215);
-
-		const akis = bora.mik.oge.srcObject;
-		const { yuva, kazanc: dugum } = referans.get(akis);
-		bora.mik.oge.srcObject = null;
-		w.eval('yankiReferansGuncelle()');
-		const birakildi = (giden) => giden.some((v) => v.tur === 'yuva-bos' && v.yuva === yuva);
-		denetle('giden sesin yuvası boşalır; worklet de işçi de unutur', referans.size === 2 && !dugum.baglanti && birakildi(worklet.giden) && birakildi(isci.gelen));
-		bora.mik.oge.srcObject = akis;
-		w.eval('yankiReferansGuncelle()');
-		denetle('dönen ses boş bir yuva alır', referans.size === 3 && new Set(yuvalar().map((r) => r.yuva)).size === 3);
-
-		const baglam = w.eval('baglam');
-		const baglamOlsun = async (state) => {
-			baglam.state = state;
-			baglam.onstatechange();
-			await bekle(10);
-		};
-		await baglamOlsun('suspended');
-		denetle('ses bağlamı durunca aygıtın ham sesi gider (çıkarıcı susar)', herkese(s, gidenSes, oc.aygitIzi));
-		await baglamOlsun('running');
-		denetle('dönünce yine çıkarıcının çıkışı', herkese(s, gidenSes, cikis));
-		oc.aygitIzi.bitir();
-		await bekle(30);
-		denetle('aygıt kapanınca paylaşım biter, söylenir', bildirilen(s) === '' && herkese(s, gidenSes, null) && !benimKart(s) && /Ses aygıtı kapandı/.test(s.durum()), s.durum());
-		denetle('çıkarıcı da kapanır', isci.bitti && worklet.koptu && worklet.giden.some((v) => v.tur === 'bitir') && cikis.readyState === 'ended' && !w.eval('yayin.cikarici || yayin.hamSes'));
-	},
-
-	'ses aygıtı ve ekran birbirine sonradan eklenir, ayrı ayrı biter': async () => {
-		const s = await kanalda([MIK, MONITOR, MONITOR2, CIKIS, CIKIS2]);
-		await s.paylas('Ekransız paylaş');
-		await bekle(40);
-		const ses = gidenSes(s, 'bora');
-		denetle('ses varken "Ses ekle" yok', dugmeGorunur(s, 'Ekranı göster') && !dugmeGorunur(s, 'Ses ekle'));
-		await kartDugmesi(s, 'Ekranı göster');
-		const [ekran] = s.oc.ekranIzleri;
-		denetle('ekran bir kez, sessiz seçtirilir; ses değişmez', s.oc.ekranSayisi === 1 && s.oc.ekranSecenek.audio === false && bildirilen(s) === 'ekran+ses' && herkese(s, gidenEkran, ekran) && herkese(s, gidenSes, ses));
-		await kartDugmesi(s, 'Ekranı gizle');
-		denetle('gizlenince yakalama sürer', bildirilen(s) === 'ses' && herkese(s, gidenEkran, null) && ekran.readyState === 'live');
-		await kartDugmesi(s, 'Ekranı göster');
-		denetle('yeniden seçtirilmeden döner', s.oc.ekranSayisi === 1 && herkese(s, gidenEkran, ekran));
-		ekran.bitir();
-		await bekle(30);
-		denetle('ekran tarayıcıdan durdurulunca ses sürer', bildirilen(s) === 'ses' && herkese(s, gidenEkran, null) && herkese(s, gidenSes, ses) && s.oc.aygitIzi.readyState === 'live');
-		await kartDugmesi(s, 'Durdur');
-
-		await s.paylas('Ekranını paylaş');
-		const [ekran2] = s.oc.ekranIzleri;
-		denetle('sessiz başlayan ekranda "Ses ekle" önerilir', bildirilen(s) === 'ekran' && dugmeGorunur(s, 'Ses ekle') && /Ses ekle/.test(s.durum()), s.durum());
-		s.w.eval("ayar.cikisId = 'cikis-2'; yankiModulu = null");
-		s.oc.workletYok = true;
-		await s.paylas('Ses ekle');
-		await bekle(20);
-		denetle('ses ayarlarında seçili hoparlörünki sorulmadan alınır', !s.gorunur('ses-kaynagi') && s.oc.aygitKisit.deviceId.exact === 'monitor-2', JSON.stringify(s.oc.aygitKisit));
-		denetle('AudioWorklet yoksa ham ses gider, kanaldakilerin çıkarılamadığı söylenir', bildirilen(s) === 'ekran+ses' && herkese(s, gidenSes, s.oc.aygitIzi) && herkese(s, gidenEkran, ekran2) && /çıkarılamıyor/.test(s.durum()) && s.id('durum').classList.contains('hata'), s.durum());
-		denetle('ses gelince "Ses ekle" kalkar, "Ekranı gizle" gelir', !dugmeGorunur(s, 'Ses ekle') && dugmeGorunur(s, 'Ekranı gizle'));
-		await kartDugmesi(s, 'Durdur');
-		denetle('durdurunca ikisi de bırakılır', bildirilen(s) === '' && ekran2.readyState === 'ended' && s.oc.aygitIzi.readyState === 'ended' && !benimKart(s));
-	},
-
-	'ses aygıtı açılırken ya da tazelenirken durdurulan paylaşım sonradan başlamaz': async () => {
-		const s = await girisli({ firefox: true });
-		s.oc.ekranSesiYok = true;
-		s.oc.ekranSesiVer = false;
-		await s.seseGir();
-		s.w.eval("aygitSesiniPaylas({ id: 'mon', ad: 'Monitor of X' })");
-		await bekle(700);
-		denetle('ses aygıtından paylaşılıyor', s.w.eval('yayin.aygit.id') === 'mon' && s.oc.aygitIzi.readyState === 'live');
-		s.w.eval('yakalamayiTazele(900)');
-		await bekle(50);
-		s.w.eval('yayinDurdur()');
-		await bekle(800);
-		denetle('tazelenirken durdurulan paylaşım geri gelmez', !yayinVar(s) && s.oc.aygitIzi.readyState === 'ended');
-		denetle('mikrofon yine açılır', s.oc.sonIz.readyState === 'live' && !!s.w.eval('mikrofon'));
-		await s.w.eval('yayinBaslat(false)');
-		s.w.eval("aygitSesiniPaylas({ id: 'mon', ad: 'Monitor of X' })");
-		await bekle(50);
-		s.w.eval('yayinDurdur()');
-		await bekle(800);
-		denetle('ses eklenirken durdurulan ekran paylaşımı sesle sürmez', !yayinVar(s) && s.oc.aygitIzi.readyState === 'ended');
-	},
-
 	'ekran paylaşımı sunmayan tarayıcıda (çoğu telefon) düğmesi ve ayarları gizli': async () => {
 		const [yok, var_] = [await girisli({ ekranYok: true }), await girisli()];
 		denetle('ekran paylaşamayan tarayıcıda paylaş düğmesi gizli', !yok.gorunur('yayin-ac') && var_.gorunur('yayin-ac'));
 		yok.tikla('ben-ayarlar');
 		var_.tikla('ben-ayarlar');
 		denetle('ayarlarında paylaşım seçenekleri de', !yok.gorunur('ayar-paylasim') && var_.gorunur('ayar-paylasim'));
-	},
-
-	'Firefox: paylaşılan ses aygıtı mikrofondan önce açılır, gecikirse tazelenir': async () => {
-		const s = await girisli({ firefox: true });
-		const { oc, w } = s;
-		await s.seseGir();
-		const [konusma, paylasim] = s.es('bora').pc.tr.map((tr) => tr.sender);
-		const ilkMik = oc.sonIz;
-		oc.ekranSesiYok = true;
-		oc.ekranSesiVer = false;
-		// Ses FiiO'dan çıkıyor (varsayılan çıkış), mikrofon anakartta.
-		oc.aygitlar = [
-			{ kind: 'audioinput', deviceId: 'mik-1', label: 'Starship/Matisse HD Audio Controller Analog Stereo', groupId: 'a' },
-			{ kind: 'audioinput', deviceId: 'monitor-1', label: 'Monitor of FIIO KA13 Pro', groupId: 'b' },
-			{ kind: 'audioinput', deviceId: 'monitor-2', label: 'Monitor of Starship/Matisse HD Audio Controller Analog Stereo', groupId: 'a' },
-			{ kind: 'audiooutput', deviceId: 'cikis-fiio', label: 'FIIO KA13 Pro', groupId: 'b' },
-			{ kind: 'audiooutput', deviceId: 'cikis-dahili', label: 'Starship/Matisse HD Audio Controller Analog Stereo', groupId: 'a' },
-		];
-		// Aygıt, mikrofon kapalıyken açıldı; mikrofon ondan sonra geri alındı.
-		const siraliAcildi = () => oc.gumSirasi.length === 2 && oc.gumSirasi[0].tur === 'aygit' && !oc.gumSirasi[0].mikAcik && oc.gumSirasi[1].tur === 'mik';
-		const gidiyorlar = () => oc.aygitIzi.readyState === 'live' && oc.sonIz.readyState === 'live' && konusma.track === oc.sonIz && paylasim.track === oc.hedefIzleri.at(-1);
-		oc.gumSirasi = [];
-		await s.paylas('Ekransız paylaş');
-		denetle('varsayılan çıkışın "Monitor"u sorulmadan seçilir; mikrofon önce bırakılır', !s.gorunur('ses-kaynagi') && ilkMik.readyState === 'ended' && konusma.track === null);
-		await bekle(800);
-		denetle('aygıt mikrofon kapalıyken açılır, mikrofon sonra geri alınır', siraliAcildi() && oc.aygitKisit.deviceId.exact === 'monitor-1' && gidiyorlar(), JSON.stringify(oc.gumSirasi));
-		denetle('mikrofon susturulmuş görünmez', !s.gidenler('sessiz').some((m) => m.sessiz));
-
-		const olc = (gecikme) => oc.workletler.at(-1).port.onmessage({ data: { tur: 'sonda', gecikme } });
-		const ilkAygit = oc.aygitIzi;
-		const yayinlar = s.say('yayin');
-		oc.gumSirasi = [];
-		olc(0.85);
-		await bekle(860);
-		denetle('yakalama gecikmesi yüksekse aynı sırayla yeniden açılır', ilkAygit.readyState === 'ended' && siraliAcildi() && gidiyorlar(), JSON.stringify(oc.gumSirasi));
-		denetle('tazelenirken paylaşım bitmiş görünmez; teşhise yazılır', s.gidenler('yayin').slice(yayinlar).every((m) => m.yayin?.ses) && s.tanilar('yakalama-tazele')[0]?.ms === 850 && s.tanilar('yayin-aygit').map((v) => v.tazele).join() === 'false,true');
-		olc(0.9);
-		await bekle(700);
-		denetle('2 dakika dolmadan yeniden tazelenmez', s.tanilar('yakalama-tazele').length === 1 && oc.aygitIzi.readyState === 'live');
-
-		w.eval('yayinDurdur()');
-		s.tikla('ben-mikrofon');
-		await bekle(40);
-		oc.gumSirasi = [];
-		await s.paylas('Ekransız paylaş');
-		await bekle(150);
-		denetle('susturulmuşken beklemeden aygıt açılır, mikrofon alınmaz', oc.gumSirasi.map((x) => x.tur).join() === 'aygit' && w.eval('!!yayin.ses'), JSON.stringify(oc.gumSirasi));
 	},
 };

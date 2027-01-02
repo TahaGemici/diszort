@@ -1,6 +1,6 @@
 # Eski GitHub sürümlerini (release) ve etiketlerini siler; en yeni N sürüm kalır.
 # Elle çalıştırılır: Actions → eski-surumleri-sil → Run workflow (birak: kaç sürüm kalsın).
-# Sürümün dosyaları da silinir; çalışan sunucular ve terminal istemcileri etkilenmez.
+# Sürümün dosyaları da silinir; çalışan sunucular ve programlar etkilenmez.
 name: eski-surumleri-sil
 
 on:

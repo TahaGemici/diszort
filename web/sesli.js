@@ -68,7 +68,6 @@ function sesKapat(bildir = true) {
 	sesIsleri.splice(0).forEach(clearInterval);
 	if (vardi) sesCal('cikis');
 	yayinDurdur();
-	pencereKapat('ses-kaynagi');
 	mikrofonuUydur();
 	dene(() => ekranKilidi.release());
 	arkaPlaniBirak();
@@ -220,7 +219,6 @@ function pcKapat(es) {
 		Object.assign(ses, { tr: null, olcum: null, pencere: [], sayac: {} });
 	}
 	olcerleriUydur(es);
-	yankiReferansGuncelle();
 }
 
 function pcAyari() {
@@ -307,7 +305,7 @@ async function teklifiYanitla(es, sdp, oturum) {
 	adaylariUygula(es);
 	kanallariTani(es);
 	for (const { tr } of [es.mik, es.yayin, es.goruntu]) tr.direction = 'sendrecv';
-	await izleriBagla(es); // yanıttan önce: Firefox izsiz kanala "yalnızca alırım" der, ses tek yöne düşer
+	await izleriBagla(es);
 	await pc.setLocalDescription(yerelAciklama(await pc.createAnswer()));
 	es.sonTeklif = sdp;
 	aciklamaGonder(es);
