@@ -279,7 +279,7 @@ module.exports = {
 		denetle('grubun içinden de açılır; sunucunun adresi yazar', s.gorunur('uygulamalar') && s.metin('sunucu-adresi') === 'https://chat.deneme' && s.metin('linux-komutu').endsWith('./diszort https://chat.deneme'), s.metin('linux-komutu'));
 	},
 
-	'Chrome tabanlı olmayan tarayıcı geri çevrilir: programı, programı olmayana Chrome önerilir': async () => {
+	'Firefox geri çevrilir: programı, programı olmayana Chrome önerilir; Edge, Safari, iPhone girer': async () => {
 		const firefox = (sistem) => ({ userAgent: `Mozilla/5.0 (${sistem}; rv:153.0) Gecko/20100101 Firefox/153.0`, vendor: '' });
 		const safari = (sistem) => ({ userAgent: `Mozilla/5.0 (${sistem}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15`, vendor: 'Apple Computer, Inc.' });
 		for (const [tarayici, program] of [
@@ -287,7 +287,6 @@ module.exports = {
 			[firefox('X11; Linux x86_64'), 'chmod +x diszort'],
 			[firefox('Android 16; Mobile')],
 			[firefox('Macintosh; Intel Mac OS X 10.15')],
-			[safari('Macintosh; Intel Mac OS X 10_15_7')],
 		]) {
 			const s = kur({ tarayici, depo: GIRILMIS });
 			await bekle(40);
@@ -296,10 +295,10 @@ module.exports = {
 			denetle('programı varsa önerilir', kart.querySelectorAll('[data-sistem]').length === (program ? 1 : 0) && (!program || (kart.textContent.includes(program) && /Uygulamayı indir/.test(kart.textContent))), kart.textContent);
 		}
 		const edge = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0' };
-		// Orada her tarayıcı Safari'nin motorudur; iPad kendini Mac diye tanıtır.
+		const mac = safari('Macintosh; Intel Mac OS X 10_15_7'); // iPad de kendini böyle tanıtır
 		const iphone = { ...safari('iPhone; CPU iPhone OS 26_0 like Mac OS X'), maxTouchPoints: 5 };
-		const ipad = { ...safari('Macintosh; Intel Mac OS X 10_15_7'), maxTouchPoints: 5 };
-		for (const tarayici of [edge, iphone, ipad]) {
+		const iphoneFirefox = { ...iphone, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/153.0 Mobile/15E148 Safari/605.1.15' };
+		for (const tarayici of [edge, mac, iphone, iphoneFirefox]) {
 			const s = kur({ tarayici });
 			await bekle(20);
 			denetle('girer: ' + tarayici.userAgent, s.gorunur('grup-secimi') && !s.gorunur('tarayici-olmaz'));

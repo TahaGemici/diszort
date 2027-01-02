@@ -1,5 +1,4 @@
-// Windows ve Linux programları (gui/): web istemcisi, kendi penceresinde. Chrome tabanlı olmayan tarayıcıdan gelen de
-// bunlara yönlenir.
+// Windows ve Linux programları (gui/): web istemcisi, kendi penceresinde. Firefox'tan gelen de bunlara yönlenir.
 'use strict';
 
 const program = window.chrome?.webview ?? window.diszort; // bu sayfa programlardan birinin penceresindeyse ona ileti yolu
@@ -29,11 +28,10 @@ $('linux-kopyala').addEventListener('click', async () => {
 	durum('Komut kopyalandı.');
 });
 
-// Yalnızca Chrome tabanlı tarayıcılar (Edge, Brave, Opera… ve programların kendisi). iPhone ve iPad'de başka motor
-// yoktur: geri çevrilmez.
-const tarayiciOlur = /Chrome\//.test(navigator.userAgent) || (/Apple/.test(navigator.vendor) && navigator.maxTouchPoints > 1);
+// Firefox kayıplara karşı yedeği (RED) bilmez: desteklenmez. (iPhone ve iPad'dekinin motoru Safari'ninkidir, adı da başka.)
+const tarayiciOlur = !/Firefox\//.test(navigator.userAgent);
 function geriCevir() {
-	$('tarayici-olmaz-metin').textContent = `Bu tarayıcı desteklenmiyor. ${sistemBolumu ? 'Uygulamayı indir ya da bu sayfayı' : 'Bu sayfayı'} Chrome'da aç (Edge, Brave, Opera da olur).`;
+	$('tarayici-olmaz-metin').textContent = `Firefox desteklenmiyor. ${sistemBolumu ? 'Uygulamayı indir ya da bu sayfayı' : 'Bu sayfayı'} Chrome'da aç (Edge, Brave, Opera, Safari de olur).`;
 	if (sistemBolumu) $('tarayici-olmaz').append(sistemBolumu);
 	$('tarayici-olmaz').hidden = false;
 }

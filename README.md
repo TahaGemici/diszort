@@ -1,6 +1,6 @@
 # Diszort
 
-Arkadaş grupları için Discord benzeri küçük bir sohbet. Chrome tabanlı bir tarayıcıdan ya da [Windows ve Linux
+Arkadaş grupları için Discord benzeri küçük bir sohbet. Tarayıcıdan (Chrome, Edge, Safari…) ya da [Windows ve Linux
 programından](#istemciler) girilir. Ses, ekran ve dosyalar kişiler arasında doğrudan (P2P) akar; yazılı mesajlar
 sunucuda bir hafta durur. Sunucu tek dosyadır: kurulmaz, [indirilip çalıştırılır](#sunucu).
 
@@ -120,9 +120,9 @@ Sürümlerin adı çıktıkları dakikadır (`v26.12.25_18_30`).
 
 ## İstemciler
 
-Site Chrome tabanlı tarayıcılarda çalışır (Chrome, Edge, Brave, Opera…), bir şey kurmak gerekmez. Firefox ve Safari
-desteklenmez: Windows ve Linux'ta programı indirmeye, Mac'te ve Android'de Chrome'a yönlendirilir. iPhone ve iPad'de
-bütün tarayıcılar Safari'nin motorunu kullanır; oradan girilebilir ama denenmiyor.
+Site Chrome tabanlı tarayıcılarda (Chrome, Edge, Brave, Opera…) ve Safari'de çalışır, bir şey kurmak gerekmez. Firefox
+desteklenmez, çünkü kayba karşı yedeği ([RED](#ses)) bilmez: Windows ve Linux'ta programı indirmeye, başka yerde Chrome'a
+yönlendirilir. Safari ekranı sessiz paylaşır; sesiyle paylaşmak için Mac'te de Chrome gerekir.
 
 Programlar sitenin aynısını kendi pencerelerinde açar; sitedeki **Uygulamayı indir**'den iner. Tarayıcıdan farkları:
 izin ve ilk tıklama istemezler, https olmayan sunucuda da mikrofonu açarlar, arka planda yavaşlatılmazlar, önde

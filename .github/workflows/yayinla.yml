@@ -240,6 +240,6 @@ jobs:
             "**Windows programı** (Windows 10/11 x64): [diszort-windows-x64.exe]($INDIR/diszort-windows-x64.exe). İndir, bir klasöre koy, çift tıkla. İmzasız olduğu için tarayıcı ve Windows uyarabilir: dosyayı sakla, ilk açılışta Ek bilgi → Yine de çalıştır." "" \
             "**Linux programı** (x64). Bir klasöre indir, çalıştır; ilk açılışta 118 MB indirir, sonra uygulama menüsünden açılır:" "" \
             "    wget -O diszort $INDIR/diszort-linux-x64 && chmod +x diszort && ./diszort" "" \
-            "**Mac ve telefon:** program yok; siteyi Chrome'da aç.")
+            "**Mac ve telefon:** program yok; siteyi Chrome'da ya da Safari'de aç.")
           gh release create "$SURUM" cikti/diszort-sunucu-linux-x64 cikti/diszort-linux-x64 cikti/diszort-windows-x64.exe cikti/surum.json \
             --target "$GITHUB_SHA" --title "Diszort $SURUM" --notes "$NOTLAR" --latest
