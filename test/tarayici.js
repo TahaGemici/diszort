@@ -139,6 +139,39 @@ const ekraniGorunsun = (k, ad) =>
 	}, { arg: ad, ms: 20000 });
 const gonderdigi = (k, ses, goruntu) =>
 	k.olsun(`gönderdiği ses: ${ses}, görüntü: ${goruntu}`, ([ses, goruntu]) => [...esler.values()].every((es) => es.yayin.tr.sender.track === (ses ? yayin.ses : null) && es.goruntu.tr.sender.track === (goruntu ? yayin.goruntu : null)), { arg: [ses, goruntu] });
+// k'nin paylaşılan ses kanalından kime solda 440, sağda 880 Hz çalınır; onun iki kulağında duyulanlar.
+async function ikiKulak(k, kime) {
+	await k.oku((ad) => {
+		const ac = sesBaglami();
+		const [birlestir, hedef] = [ac.createChannelMerger(2), ac.createMediaStreamDestination()];
+		[440, 880].forEach((frequency, i) => {
+			const o = new OscillatorNode(ac, { frequency });
+			o.connect(birlestir, 0, i);
+			o.start();
+		});
+		birlestir.connect(hedef);
+		return esler.get(ad).yayin.tr.sender.replaceTrack(hedef.stream.getAudioTracks()[0]);
+	}, kime.ad);
+	await bekle(700);
+	const duyulan = await kime.oku(async (ad) => {
+		const ac = sesBaglami();
+		const ayir = ac.createChannelSplitter(2);
+		ac.createMediaStreamSource(esler.get(ad).yayin.oge.srcObject).connect(ayir);
+		const kulaklar = [0, 1].map((i) => {
+			const analiz = new AnalyserNode(ac, { fftSize: 8192 });
+			ayir.connect(analiz, i);
+			return analiz;
+		});
+		await bekle(500);
+		return kulaklar.map((analiz) => {
+			const d = new Float32Array(analiz.frequencyBinCount);
+			analiz.getFloatFrequencyData(d);
+			return 440 * Math.round((d.indexOf(Math.max(...d)) * ac.sampleRate) / analiz.fftSize / 440);
+		});
+	}, k.ad);
+	await k.oku((ad) => esler.get(ad).yayin.tr.sender.replaceTrack(yayin.ses), kime.ad);
+	return duyulan;
+}
 const paylasimBitsin = () => Promise.all([...kisiler].map((k) => k.olsun('kart kalktı', () => !document.querySelector('.yayin-kart'))));
 
 // ---------------------------------------------------------------- denemeler
@@ -279,23 +312,23 @@ calistir(async () => {
 		await taha.olsun('kapandı', () => $('buyutec').hidden);
 	});
 
-	await dene('kalite ve kayıplara karşı yedek (RED): 96 kbps Opus, iki kanalda ve iki yönde yedekli', async () => {
+	await dene('kalite ve kayıplara karşı yedek (RED): iki kanalda ve iki yönde yedekli; seçilen kalite hemen uygulanır', async () => {
 		for (const k of ucu) {
-			const anlasilan = await k.oku(() =>
-				[...esler.values()].map((es) => ({
-					ad: es.ad,
-					kodekler: [es.mik, es.yayin].map(({ tr }) => tr.sender.getParameters().codecs[0].mimeType),
-					fmtp: es.pc.remoteDescription.sdp.match(/a=fmtp:\d+ .*maxaveragebitrate=\d+.*/)?.[0],
-				})),
-			);
-			for (const x of anlasilan) {
-				assert.deepEqual(x.kodekler, ['audio/red', 'audio/red'], `${k.ad} → ${x.ad}`);
-				assert.ok(['useinbandfec=1', 'maxaveragebitrate=96000'].every((ayar) => x.fmtp.includes(ayar)), `${k.ad} → ${x.ad}: ${x.fmtp}`);
-			}
+			const kodekler = await k.oku(() => [...esler.values()].flatMap((es) => [es.mik, es.yayin].map(({ tr }) => tr.sender.getParameters().codecs[0].mimeType)));
+			assert.deepEqual(kodekler, Array(4).fill('audio/red'), k.ad);
 		}
+		const sec = async (kalite) => {
+			await zeynep.tikla('#ben-ayarlar');
+			await zeynep.sayfa.selectOption('#ayar-kalite', kalite);
+			await zeynep.sayfa.keyboard.press('Escape');
+		};
+		await sec('48');
+		await bekle(500);
 		const { mik } = await akan(taha, 'zeynep', 4000);
-		assert.ok(mik.giden > 130 && mik.gelen > 130, `Opus'un yaklaşık iki katı gitmeli: ${JSON.stringify(mik)}`); // yedeksiz ~96, tarayıcının seçimi ~30
-		return `taha ↔ zeynep giden ${mik.giden.toFixed(0)}, gelen ${mik.gelen.toFixed(0)} kbps`;
+		await sec('96');
+		const ozet = `taha ↔ zeynep giden ${mik.giden.toFixed(0)}, gelen ${mik.gelen.toFixed(0)} kbps`;
+		assert.ok(Math.abs(mik.giden - 2 * 96) < 30 && Math.abs(mik.gelen - 2 * 48) < 20, `Opus'un iki katı gitmeli: ${ozet}`);
+		return ozet;
 	});
 
 	await dene('susturunca mikrofon aygıtı bırakılır (telefonda görüşme kipi biter), açınca yeniden alınır; sağırken gelen de susar', async () => {
@@ -397,11 +430,8 @@ calistir(async () => {
 		await Promise.all([taha, zeynep].map((k) => ekransizGorunsun(k, 'mert')));
 		await akmaya(taha, 'mert', 'yayin');
 		await kosul('kart ses geldikçe ışıyor', async () => (await kart(taha, 'mert')).isik);
-		// Dinleyen de iki kanal çözmeli: Chrome bunu ancak kendi açıklamasında stereo=1 yazıyorsa yapar.
-		for (const [k, ad, taraf] of [[mert, 'taha', 'remoteDescription'], [taha, 'mert', 'localDescription'], [zeynep, 'mert', 'localDescription']]) {
-			const stereo = await k.oku(([ad, taraf]) => esler.get(ad).pc[taraf].sdp.split('m=audio').slice(1).map((bolum) => /stereo=1/.test(bolum)), [ad, taraf]);
-			assert.deepEqual(stereo, [false, true], `${k.ad} ${taraf}: mikrofon tek kanal, paylaşılan ses stereo`);
-		}
+		// Sol ve sağ ayrı ulaşır, teklifi kim verirse versin.
+		assert.deepEqual([await ikiKulak(mert, taha), await ikiKulak(taha, mert)], [[440, 880], [440, 880]]);
 		const o = await akan(mert, 'taha', 3000);
 		assert.ok(o.yayin.giden > 48 && o.goruntu.giden === 0, JSON.stringify(o));
 		await duyuyor(taha, 'mert', 'paylaşırken mikrofon');

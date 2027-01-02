@@ -10,10 +10,10 @@ const AYARLAR = [
 	['ayar-esik', 'esik', gidenIzKur],
 	['ayar-yanki', 'yankiEngel', mikrofonuYenile],
 	['ayar-cikis', 'cikisId', cikisSecildi],
-	['ayar-kalite', 'kalite', opusHedefleriniYenile],
-	['ayar-mik-red', 'mikRed', opusHedefleriniYenile],
-	['ayar-yayin-kalite', 'yayinSes', opusHedefleriniYenile],
-	['ayar-yayin-red', 'yayinRed', opusHedefleriniYenile],
+	['ayar-kalite', 'kalite', bitHizlariniAyarla],
+	['ayar-mik-red', 'mikRed', kodekleriYenile],
+	['ayar-yayin-kalite', 'yayinSes', kodekleriYenile],
+	['ayar-yayin-red', 'yayinRed', kodekleriYenile],
 	['ayar-sesler', 'sesler'],
 ];
 for (const [id, ad, degisince] of AYARLAR) {

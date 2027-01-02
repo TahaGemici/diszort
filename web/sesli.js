@@ -301,7 +301,7 @@ async function teklifiYanitla(es, sdp, oturum) {
 	const { pc } = es;
 	// Aynı teklif yinelendi (yanıtımız kaybolmuş): yanıt da yinelenir. Yeniden uygulansa ses akmıyordu.
 	if (es.sonTeklif === sdp) return aciklamaGonder(es);
-	await pc.setRemoteDescription({ type: 'offer', sdp: opusAyarla(sdp, es) });
+	await pc.setRemoteDescription(uzakAciklama('offer', sdp, es));
 	adaylariUygula(es);
 	kanallariTani(es);
 	for (const { tr } of [es.mik, es.yayin, es.goruntu]) tr.direction = 'sendrecv';
@@ -315,7 +315,7 @@ async function yanitiUygula(es, sdp, oturum) {
 	const { pc } = es;
 	if (es.oturum !== oturum || pc?.signalingState !== 'have-local-offer') return;
 	try {
-		await pc.setRemoteDescription({ type: 'answer', sdp: opusAyarla(sdp, es) });
+		await pc.setRemoteDescription(uzakAciklama('answer', sdp, es));
 	} catch (h) {
 		if (es.pc === pc) pcKur(es); // ör. karşı taraf bağlantısını sıfırdan kurmuş
 		throw h;
@@ -353,7 +353,7 @@ function iceYenile(es) {
 	taniGonder({ olay: 'ice-yenile', es: es.ad, deneme: es.kurtarma });
 	teklifVer(es, true);
 }
-// ek: { tam: true } → baştan kur (bkz. sesGozcusu); { teklif: true } → yalnızca yeni teklif (bkz. opusHedefleriniYenile).
+// ek: { tam: true } → baştan kur (bkz. sesGozcusu); { teklif: true } → yalnızca yeni teklif (bkz. kodekleriYenile).
 function yenileIste(es, ek) {
 	es.sonYenile = Date.now();
 	gonder({ type: 'yenile', to: es.ad, oturum: es.oturum, ...ek });

@@ -79,6 +79,9 @@ process.on('exit', () => {
 });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(1));
 
+// Google'ın uzaktan açabileceği denetimler, açık: bağlantıdaki ses bölümlerinin kodek ayarları aynı olmalı; kendi
+// açıklamamızda stereo=1 (68) dışında bir şey değiştirilemez.
+const DENETIMLER = '--force-fieldtrials=WebRTC-SdpBundlePayloadTypeCollisionCheck/Enabled/WebRTC-NoSdpMangleAllowForTesting/Enabled,68/';
 // Mikrofonu ses dosyasını çalan Chromium.
 function chromiumAc(ses, { arg = [], ...secenek } = {}) {
 	let chromium;
@@ -88,7 +91,7 @@ function chromiumAc(ses, { arg = [], ...secenek } = {}) {
 		atla('playwright kurulu değil (cd test && npm install && npx playwright install chromium)');
 	}
 	const izinler = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + ses, '--autoplay-policy=no-user-gesture-required'];
-	return chromium.launch({ args: [...izinler, ...arg], ...secenek });
+	return chromium.launch({ args: [...izinler, DENETIMLER, ...arg], ...secenek });
 }
 
 // ---------------------------------------------------------------- sunucu

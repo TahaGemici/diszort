@@ -12,6 +12,7 @@ const yayinSesHizi = () => Math.round(Math.min(ayar.yayinSes, Math.max(64, 3000 
 const goruntuHizi = (es) => (es.yol?.turn ? 3000 : 100000);
 const GORUNTU_KARE = 120; // tarayıcıların ekran yakalama sınırı
 
+// Ses, tavanının hızında gider (verilmezse 64 kbps).
 async function bitHiziAyarla(es) {
 	const tavanlar = [
 		[es.mik.tr, { maxBitrate: gonderimHizi() * 1000 }],
@@ -27,13 +28,13 @@ async function bitHiziAyarla(es) {
 }
 const bitHizlariniAyarla = () => esler.forEach(bitHiziAyarla);
 
-// Sesin kalitesi ya da yedeği (RED) değişti. Hız hemen, yedek yeniden anlaşınca uygulanır: teklifi veren yeniler,
+// Paylaşılan sesin kalitesi ya da yedek (RED) değişti. Hız hemen, yedek yeniden anlaşınca uygulanır: teklifi veren yeniler,
 // yanıtlayan ondan ister. Art arda değişirse sonuncusundan sonra bir kez.
-let opusYenileme = null;
-function opusHedefleriniYenile() {
+let kodekYenileme = null;
+function kodekleriYenile() {
 	bitHizlariniAyarla();
-	clearTimeout(opusYenileme);
-	opusYenileme = setTimeout(() => {
+	clearTimeout(kodekYenileme);
+	kodekYenileme = setTimeout(() => {
 		for (const es of esler.values()) {
 			if (es.teklifci) teklifVer(es);
 			else yenileIste(es, { teklif: true });
@@ -72,50 +73,21 @@ function redBirak(es) {
 }
 
 // ---------------------------------------------------------------- SDP
-//
-// Ses bölümleri (m=audio) sırayla mikrofon ve paylaşılan sestir.
 
-const sesBolumleri = (sdp, degistir) => {
-	let sira = 0;
-	return sdp
-		.split(/^(?=m=)/m)
-		.map((bolum) => (bolum.startsWith('m=audio') ? degistir(bolum, sira++) : bolum))
-		.join('');
-};
-// Bölümdeki Opus'un ayarlarına (fmtp) ekle.
-function opusAyari(bolum, ek) {
-	const [satir, pt] = /^a=rtpmap:(\d+) opus\/.*$/im.exec(bolum) || [];
-	if (!satir) return bolum;
-	const fmtp = new RegExp(`^a=fmtp:${pt} (.*)$`, 'm');
-	const eski = (fmtp.exec(bolum)?.[1] || '').split(';').filter(Boolean);
-	const hepsi = { ...Object.fromEntries(eski.map((x) => x.trim().split('='))), ...ek };
-	const yeni = `a=fmtp:${pt} ` + Object.entries(hepsi).map((x) => x.join('=')).join(';');
-	return fmtp.test(bolum) ? bolum.replace(fmtp, yeni) : bolum.replace(satir, `${satir}\r\n${yeni}`);
-}
-// RED'i m= satırında Opus'un önüne ya da arkasına al.
-function redSirasi(bolum, red) {
-	const [redPt, opusPt] = ['red', 'opus'].map((ad) => new RegExp(`^a=rtpmap:(\\d+) ${ad}/`, 'im').exec(bolum)?.[1]);
-	if (!redPt || !opusPt) return bolum;
-	return bolum.replace(/^m=.*$/m, (satir) => {
-		const p = satir.split(' ').filter((x, i) => i < 3 || x !== redPt);
-		p.splice(p.indexOf(opusPt, 3) + (red ? 0 : 1), 0, redPt);
-		return p.join(' ');
-	});
-}
+// Kendi açıklamamız. Opus ancak stereo=1 yazılırsa iki kanallıdır: paylaşılan ses için gerekir. Mikrofona da yazılır
+// (kalitesi değişmez): iki ses aynı bağlantıdan aynı kodek numarasıyla geçer, ayarları ayrı olursa Chrome'un denetimi
+// (WebRTC-SdpBundlePayloadTypeCollisionCheck) anlaşmayı reddeder.
+const yerelAciklama = ({ type, sdp }) => ({ type, sdp: sdp.replace(/^a=fmtp:(?!.*stereo=1).*useinbandfec=1.*$/gm, '$&;stereo=1') });
 
-// Karşının açıklaması bizim kodlayıcımızı ayarlar. maxaveragebitrate verilmezse tarayıcılar ~32 kbps'de kalır; usedtx=0:
-// sessizlikte gönderim kesilmez (cızırtı olmasın). RED'i, Opus'tan önce geliyorsa kullanırız.
-function opusAyarla(sdp, es) {
-	return sesBolumleri(sdp, (bolum, sira) => {
-		const yayinMi = sira > 0;
-		const hiz = 1000 * (yayinMi ? yayinSesHizi() : gonderimHizi());
-		const kanal = yayinMi ? { stereo: 1, 'sprop-stereo': 1 } : { stereo: 0 };
-		const red = yayinMi ? ayar.yayinRed && yayinRedSigar() : ayar.mikRed;
-		return redSirasi(opusAyari(bolum, { minptime: 10, useinbandfec: 1, usedtx: 0, maxplaybackrate: 48000, maxaveragebitrate: hiz, ...kanal }), red && !es.redKapali);
-	});
+// Karşının açıklaması. Gönderdiğimiz sesin kodeği, orada ilk yazandır: yedek (RED) isteniyorsa başa, istenmiyorsa sona
+// alınır. Ses bölümleri (m=audio) sırayla mikrofon ve paylaşılan sestir.
+function uzakAciklama(type, sdp, es) {
+	const red = /^a=rtpmap:(\d+) red\/48000/im.exec(sdp)?.[1]; // görüntünün yedeği 90000'dir
+	const istenen = [ayar.mikRed, ayar.yayinRed && yayinRedSigar()];
+	const sirala = (satir) => {
+		const p = satir.split(' ');
+		const kodekler = p.splice(3).filter((k) => k !== red);
+		return [...p, ...(istenen.shift() && !es.redKapali ? [red, ...kodekler] : [...kodekler, red])].join(' ');
+	};
+	return { type, sdp: red ? sdp.replace(/^m=audio.*$/gm, sirala) : sdp };
 }
-// Kendi açıklamamız: paylaşılan ses ancak burada stereo=1 yazıyorsa iki kanal çözülür.
-const yerelAciklama = ({ type, sdp }) => ({
-	type,
-	sdp: sesBolumleri(sdp, (bolum, sira) => (sira === 1 ? opusAyari(bolum, { stereo: 1, 'sprop-stereo': 1 }) : bolum)),
-});

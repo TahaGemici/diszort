@@ -3,7 +3,6 @@
 
 const { GIRILMIS, KANALLAR, RED_ONDE, UC_KANALLI, bekle, denetle, girisli, kur, saat } = require('./sahte');
 
-const bolumler = (sdp) => sdp.split('m=').slice(1); // konuşma, paylaşılan ses, görüntü
 const icerir = (metin, ...parcalar) => parcalar.every((x) => metin.includes(x));
 // Ses kanallarının kodek sırası (yük numaraları).
 const sesSiralari = (sdp) => [...sdp.matchAll(/m=audio \S+ \S+ ([\d ]+)/g)].map(([, x]) => x).join(' | ');
@@ -46,13 +45,11 @@ module.exports = {
 		denetle('TURN bağlantıya verilir', pc.ayar.iceServers.length === 2);
 		const teklif = s.son('sdp');
 		denetle('teklif bağlantının kimliğiyle gider', teklif.to === 'bora' && teklif.sdp.type === 'offer' && /^[a-z0-9]{12}$/.test(teklif.oturum), JSON.stringify(teklif));
-		let [mik, yayin, goruntu] = bolumler(teklif.sdp.sdp);
-		denetle('açıklamamızda yalnızca paylaşılan ses stereo (Chrome ancak öyle stereo çözer)', icerir(yayin, 'stereo=1', 'sprop-stereo=1') && !/stereo/.test(mik) && !/fmtp/.test(goruntu), teklif.sdp.sdp);
+		const fmtp = [...teklif.sdp.sdp.matchAll(/^a=fmtp:.*$/gm)].join('|');
+		denetle('açıklamamızda iki ses de stereo, ayarları aynı; görüntüye dokunulmaz', fmtp === Array(2).fill('a=fmtp:111 minptime=10;useinbandfec=1;stereo=1').join('|'), fmtp);
 
 		await s.yanitla('bora');
-		[mik, yayin, goruntu] = bolumler(pc.remoteDescription.sdp);
-		denetle('konuşma: tek kanal, 96 kbps, FEC, kesintisiz', icerir(mik, 'maxaveragebitrate=96000', ';stereo=0', 'useinbandfec=1', 'usedtx=0') && !/sprop-stereo/.test(mik) && konusma.parametreler.encodings[0].maxBitrate === 96000, mik);
-		denetle('paylaşılan ses: stereo, 192 kbps; görüntüye dokunulmaz', icerir(yayin, 'maxaveragebitrate=192000', ';stereo=1', 'sprop-stereo=1') && !/fmtp/.test(goruntu), yayin);
+		denetle('konuşma 96 kbps', konusma.parametreler.encodings[0].maxBitrate === 96000);
 
 		s.w.eval("iceYenile(esler.get('bora'))");
 		await bekle(30);
@@ -511,7 +508,7 @@ module.exports = {
 		denetle('karşı tarafın "baştan kur" isteğine uyulur', yeniPc.kapandi && bora.pc !== yeniPc);
 	},
 
-	"kalite: tavan hemen, Opus hedefi yeniden anlaşınca değişir; TURN'den giden ekran 3 Mbit/s": async () => {
+	"kalite: tavan hemen değişir, yedeği etkileyebilen yeniden anlaştırır; TURN'den giden ekran 3 Mbit/s": async () => {
 		const s = await girisli();
 		const { oc, w } = s;
 		await s.seseGir(['bora', 'zeynep']);
@@ -519,9 +516,7 @@ module.exports = {
 		await s.yanitla('bora');
 		const [bora, zeynep] = [s.es('bora'), s.es('zeynep')];
 		const kisiler = [bora, zeynep];
-		const hedef = ({ pc }) => Number(/maxaveragebitrate=(\d+);stereo=1;sprop-stereo=1/.exec(pc.remoteDescription.sdp.split('m=')[2])?.[1]) / 1000;
 		const tavan = ({ pc }, kanal) => pc.tr[kanal].parametreler.encodings[0];
-		denetle('paylaşılan ses varsayılan 192 kbps, stereo', kisiler.every((es) => hedef(es) === 192), bora.pc.remoteDescription.sdp);
 		await w.eval('yayinBaslat(false)');
 		await bekle(60);
 		const { video } = oc.ekranSecenek;
@@ -533,6 +528,9 @@ module.exports = {
 		await bekle(30);
 		const [teklifler, istekler] = [() => s.say('sdp', 'bora') - ilkTeklif, () => s.say('yenile', 'zeynep')];
 		const ilkTeklif = s.say('sdp', 'bora');
+		s.sec('ayar-kalite', 48);
+		await bekle(800);
+		denetle('mikrofonun kalitesi yeniden anlaşmadan değişir', kisiler.every((es) => tavan(es, 0).maxBitrate === 48000) && !teklifler() && !istekler());
 		s.sec('ayar-yayin-kalite', 320);
 		await bekle(30);
 		denetle('seçilen kalitenin tavanı hemen uygulanır, seçim saklanır', kisiler.every((es) => tavan(es, 1).maxBitrate === 320000) && s.ayarlar().yayinSes === 320 && !teklifler() && !istekler());
@@ -544,7 +542,7 @@ module.exports = {
 		denetle('art arda seçimden sonra bir kez yeniden anlaşılır', teklifler() === 1 && s.son('sdp', 'bora').oturum === bora.oturum && istekler() === 1 && istek.teklif === true && !istek.tam && istek.oturum === 'zoturum12345', JSON.stringify(istek));
 		await s.yanitla('bora');
 		await s.teklifEt('zeynep', UC_KANALLI.replace('v=0', 'v=0\r\no=- 1 2 IN IP4 127.0.0.1'));
-		denetle('yeni açıklamalarla Opus hedefi son seçim', kisiler.every((es) => hedef(es) === 256), String(hedef(zeynep)));
+		denetle('tavan son seçim', kisiler.every((es) => tavan(es, 1).maxBitrate === 256000), String(tavan(zeynep, 1).maxBitrate));
 
 		const pc = bora.pc;
 		const verilenler = [];
@@ -580,7 +578,7 @@ module.exports = {
 	"RED'i gönderen seçer: istenmeyen ya da paket sığmayan yerde Opus öne alınır": async () => {
 		const s = await girisli();
 		const { w } = s;
-		const siralar = (sdp, es = {}) => sesSiralari(w.eval('opusAyarla')(sdp, es));
+		const siralar = (sdp, es = {}) => sesSiralari(w.eval('uzakAciklama')('offer', sdp, es).sdp);
 		const OPUS_ONDE = RED_ONDE.replace(/SAVPF 63 111/g, 'SAVPF 111 63');
 		denetle('varsayılan: iki ses kanalında da RED önde', siralar(RED_ONDE) === '63 111 | 63 111' && siralar(OPUS_ONDE) === '63 111 | 63 111', siralar(OPUS_ONDE));
 		denetle('onunla RED bırakıldıysa Opus önde', siralar(RED_ONDE, { redKapali: true }) === '111 63 | 111 63');

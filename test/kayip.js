@@ -41,7 +41,7 @@ async function olc(tarayici, { kanal, hiz, red, obek = 1 }) {
 	const araci = await araciKur(obek);
 	const sonuc = await sayfa.evaluate(
 		async ({ kanal, hiz, red, X, Y, SURE }) => {
-			Object.assign(window, { ayar: { kalite: hiz, yayinSes: hiz }, esSayisi: () => 1 });
+			Object.assign(window, { ayar: { mikRed: red, yayinRed: red, yayinSes: 0 }, esSayisi: () => 1 });
 			const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
 			const [A, B] = [new RTCPeerConnection(), new RTCPeerConnection()];
 			// Adayların kapısı aracınınkiyle değiştirilir.
@@ -67,8 +67,10 @@ async function olc(tarayici, { kanal, hiz, red, obek = 1 }) {
 			kodekler(B);
 			await B.setLocalDescription(yerelAciklama(await B.createAnswer()));
 			// Opus'un kendi yedeği (FEC) kapalı: kayıp bildirilince rastgele anlarda devreye girer, RED'in etkisine karışırdı.
-			const yanit = opusAyarla(B.localDescription.sdp, {}).replaceAll('useinbandfec=1', 'useinbandfec=0');
-			await A.setRemoteDescription({ type: 'answer', sdp: sesBolumleri(yanit, (bolum) => redSirasi(bolum, red)) });
+			await A.setRemoteDescription(uzakAciklama('answer', B.localDescription.sdp.replaceAll('useinbandfec=1', 'useinbandfec=0'), {}));
+			Object.assign(ayar, { kalite: hiz, yayinSes: hiz }); // sonradan: yedek, sığmadığı hızda da denenir
+			const [mik, yayin] = A.getTransceivers();
+			await bitHiziAyarla({ mik: { tr: mik }, yayin: { tr: yayin }, goruntu: {} });
 			const alici = B.getTransceivers()[kanal].receiver;
 			const oge = new Audio();
 			oge.srcObject = new MediaStream([alici.track]);
