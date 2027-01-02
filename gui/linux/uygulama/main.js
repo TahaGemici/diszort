@@ -140,7 +140,7 @@ function disaridaAc(adres) {
 }
 
 function oturumuKur(oturum) {
-	oturum.setSpellCheckerEnabled(false); // açıkken sözlüğünü Google'dan indirir
+	oturum.setSpellCheckerLanguages([]); // yoksa her dil için Google'dan sözlük indirir
 	// Mikrofon gibi izinler sorulmadan: sunucu kullanıcının seçtiği.
 	oturum.setPermissionRequestHandler((_, izin, yanitla, { requestingUrl }) => yanitla(bizim(requestingUrl)));
 	oturum.setPermissionCheckHandler((_, izin, kaynak) => bizim(kaynak));

@@ -277,6 +277,19 @@ calistir(async () => {
 		await kosul('kanaldan çıktı', async () => !(await kanalda()), 3000);
 	});
 
+	// Motor indi; bundan sonra açılan programın dışarıya (sunucudan başka yere) istekleri bu vekil sunucuya gelir.
+	const disari = [];
+	const vekil = http.createServer((istek, yanit) => {
+		disari.push(istek.url);
+		yanit.writeHead(403).end();
+	});
+	vekil.on('connect', (istek, soket) => {
+		disari.push(istek.url);
+		soket.on('error', () => {}).end('HTTP/1.1 403 Forbidden\r\n\r\n');
+	});
+	await new Promise((coz) => vekil.listen(0, '127.0.0.1', coz));
+	for (const ad of ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY']) ortam[ad] = `http://127.0.0.1:${vekil.address().port}`;
+
 	await dene('pencere bıraktığı boyda açılır; sunucu kapalıysa bekler, sunucu dönünce sormadan gruba girer', async () => {
 		await sunucu.kapat();
 		guiAc();
@@ -286,6 +299,13 @@ calistir(async () => {
 		await sayfaAcilsin(adres);
 		await gorunsun(sayfa, '#uygulama');
 		assert.deepEqual(await sayfa.evaluate(() => [innerWidth, innerHeight]), [900, 600]);
+	});
+
+	await dene('dışarıya güncelleme denetiminden başka istek gitmez', async () => {
+		await sayfa.click('#metin');
+		await sayfa.keyboard.type('yanlş yazlmş'); // yazım denetimi için sözlük de istenmez
+		await bekle(1000);
+		assert.deepEqual(disari.filter((adres) => adres !== 'github.com:443'), []);
 	});
 
 	const surum = x(PROGRAM, '--surum');
