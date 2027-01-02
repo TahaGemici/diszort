@@ -1,6 +1,6 @@
 // Paket kaybında RED'in (yedekli ses) etkisi, gerçek Chromium'la ve sunucusuz: aynı sayfada iki bağlantı, aralarında ses
-// paketlerinin onda birini düşüren bir UDP aracısı. Ölçülen, alıcının kaybın yerine uydurduğu sesin oranı. Kodek anlaşması
-// uygulamanınkidir (web/kodek.js); oradaki RED_SIGAN_HIZ bu ölçümlere dayanır.
+// paketlerinin on birde birini düşüren bir UDP aracısı. Ölçülen, alıcının kaybın yerine uydurduğu sesin oranı. Kodek
+// anlaşması uygulamanınkidir (web/kodek.js); oradaki RED_SIGAN_HIZ bu ölçümlere dayanır.
 //
 //   node test/kayip.js           (gerekenler: test/package.json)
 'use strict';
@@ -13,8 +13,9 @@ const { konusma, muzik, wavYaz } = require('./sesler');
 
 const SURE = 12000; // ölçüm (ms), 3 sn ısınmadan sonra
 
-// A'nın gönderdikleri (Y kapısına gelir) B'ye X'ten, B'ninkiler A'ya Y'den gider. A → B yönündeki ses paketlerinin onda
-// biri düşer: `obek` tanesi art arda (gerçek ağda da çoğu zaman öbek öbek kaybolur).
+// A'nın gönderdikleri (Y kapısına gelir) B'ye X'ten, B'ninkiler A'ya Y'den gider. A → B yönündeki ses paketlerinin on birde
+// biri düşer: `obek` tanesi art arda (gerçek ağda da çoğu zaman öbek öbek kaybolur). On birde bir, müziğin vuruşuyla (25
+// paket) kilitlenmesin diye: onda birde düşenler hep vuruşun aynı yerine gelirdi, sonucu başlangıç anı belirlerdi.
 async function araciKur(obek) {
 	const ac = () => new Promise((coz) => dgram.createSocket('udp4').bind(0, function () { coz(this); }));
 	const [X, Y] = [await ac(), await ac()];
@@ -22,7 +23,7 @@ async function araciKur(obek) {
 	let [A, B, sira] = [null, null, 0];
 	Y.on('message', (m, kimden) => {
 		A = kimden;
-		if (B && !(sesMi(m) && sira++ % (10 * obek) < obek)) X.send(m, B.port, B.address);
+		if (B && !(sesMi(m) && sira++ % (11 * obek) < obek)) X.send(m, B.port, B.address);
 	});
 	X.on('message', (m, kimden) => {
 		B = kimden;
@@ -65,7 +66,9 @@ async function olc(tarayici, { kanal, hiz, red, obek = 1 }) {
 			await B.setRemoteDescription(A.localDescription);
 			kodekler(B);
 			await B.setLocalDescription(yerelAciklama(await B.createAnswer()));
-			await A.setRemoteDescription({ type: 'answer', sdp: sesBolumleri(opusAyarla(B.localDescription.sdp, {}), (bolum) => redSirasi(bolum, red)) });
+			// Opus'un kendi yedeği (FEC) kapalı: kayıp bildirilince rastgele anlarda devreye girer, RED'in etkisine karışırdı.
+			const yanit = opusAyarla(B.localDescription.sdp, {}).replaceAll('useinbandfec=1', 'useinbandfec=0');
+			await A.setRemoteDescription({ type: 'answer', sdp: sesBolumleri(yanit, (bolum) => redSirasi(bolum, red)) });
 			const alici = B.getTransceivers()[kanal].receiver;
 			const oge = new Audio();
 			oge.srcObject = new MediaStream([alici.track]);
@@ -109,11 +112,15 @@ calistir(async () => {
 	const [konusan, calan] = tarayicilar;
 	// Kopya bir sonraki pakettedir: ikisi birden düşmedikçe hiçbir şey uydurulmaz.
 	const tekTek = (duz, red) => ({
-		'düz Opus uydurmalı': duz.uydurulan > 0.03,
+		'düz Opus uydurmalı': duz.uydurulan > 0.07,
 		'RED uydurmamalı': red.uydurulan < duz.uydurulan / 3,
 		'yedek bit hızını artırmalı': red.kbps > duz.kbps * 1.5,
 	});
-	const obekli = (duz, red) => ({ 'RED kötüleştirmemeli': red.uydurulan <= duz.uydurulan * 1.15 });
+	// Yalnızca üçünden sonuncusunun kopyası gelir.
+	const obekli = (duz, red) => ({
+		'RED biraz azaltmalı': red.uydurulan < duz.uydurulan * 0.85,
+		'RED bu kadar kurtarmamalı': red.uydurulan > duz.uydurulan / 2,
+	});
 	return {
 		'konuşma (96 kbps), tek tek kayıp: RED uydurulan sesi kat kat azaltır': () => karsilastir(konusan, { kanal: 0, hiz: 96 }, tekTek),
 		'müzik (192 kbps), tek tek kayıp: RED uydurulan sesi kat kat azaltır': () => karsilastir(calan, { kanal: 1, hiz: 192 }, tekTek),
@@ -122,9 +129,9 @@ calistir(async () => {
 		// RED paketi 1200 baytı geçemez: 320 kbps'nin 20 ms'lik çerçevesi ~800 bayttır, kopyası sığmaz.
 		'müzik (320 kbps), tek tek kayıp: yedek çoğu pakete sığmaz, RED az işe yarar': () =>
 			karsilastir(calan, { kanal: 1, hiz: 320 }, (duz, red) => ({
-				"bit hızı 192'dekinden yüksek olmalı": Math.min(duz.kbps, red.kbps) > 170,
-				'yedek tam gitmemeli': red.kbps < duz.kbps * 1.6,
-				'RED bu kadar kurtarmamalı': red.uydurulan > duz.uydurulan / 4,
+				'hız düşmemeli': Math.min(duz.kbps, red.kbps) > 250,
+				'yedek çoğu pakette olmamalı': red.kbps < duz.kbps * 1.2,
+				'RED bu kadar kurtarmamalı': red.uydurulan > duz.uydurulan * 0.75,
 			})),
 	};
 });
