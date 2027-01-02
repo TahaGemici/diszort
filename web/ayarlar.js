@@ -31,7 +31,7 @@ function cikisSecildi() {
 }
 
 function ayarlarAc() {
-	$('ayar-paylasim').hidden = !yayinVar() && !ekranPaylasilabilir();
+	$('ayar-paylasim').hidden = !yayin.ses && !sesPaylasilabilir();
 	$('ayar-mik-dene').hidden = !!sesKanal; // kanaldayken mikrofon zaten açık
 	ayarlariCiz();
 	gurultuCiz(mikYolu?.olcum);

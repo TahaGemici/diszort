@@ -181,4 +181,15 @@ module.exports = {
 		var_.tikla('ben-ayarlar');
 		denetle('ayarlarında paylaşım seçenekleri de', !yok.gorunur('ayar-paylasim') && var_.gorunur('ayar-paylasim'));
 	},
+
+	'ekranı sessiz paylaşan tarayıcıda (Safari) ekransız paylaşım ve sesin kalitesi sunulmaz': async () => {
+		const s = await girisli({ ekranSessiz: true });
+		await s.seseGir([]);
+		s.tikla('yayin-ac');
+		denetle('ekransız paylaşım yok, ekranın sessiz gideceği yazar', !s.dugme('Ekransız paylaş', s.id('yayin-menu')) && /sessiz paylaşır/.test(s.id('yayin-menu').textContent), s.id('yayin-menu').textContent);
+		await s.paylas('Ekranını paylaş');
+		denetle('ekran paylaşılır', bildirilen(s) === 'ekran' && /bu tarayıcıda sessiz/.test(s.durum()), s.durum());
+		s.tikla('ben-ayarlar');
+		denetle('paylaşılan sesin kalitesi ayarlarda yok', !s.gorunur('ayar-paylasim'));
+	},
 };

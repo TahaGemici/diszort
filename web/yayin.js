@@ -17,6 +17,8 @@ const gidenGoruntu = (es) => (yayin.ekransiz || !es.izliyor ? null : yayin.gorun
 
 let yayinDesteklenmiyor = false; // tarayıcı seçim penceresini açmadan reddetti (ör. "masaüstü sitesi" kipindeki telefon)
 const ekranPaylasilabilir = () => !yayinDesteklenmiyor && !!navigator.mediaDevices?.getDisplayMedia;
+// Safari ekranı sessiz verir; paylaşılan sesin kısıtlarını da tanımaz.
+const sesPaylasilabilir = () => ekranPaylasilabilir() && !!navigator.mediaDevices.getSupportedConstraints().suppressLocalAudioPlayback;
 const SESI_NASIL = 'sekmenin sesi her bilgisayarda gider, bütün bilgisayarın sesi Windows ve Mac\'te "Tüm ekran" seçilince, Linux\'ta Linux programıyla';
 
 const TAM_KARE = { frameRate: { ideal: GORUNTU_KARE, max: GORUNTU_KARE } };
@@ -77,7 +79,7 @@ async function yayinBaslat(ekransiz) {
 	}
 	yayinDegisti();
 	if (ekransiz) durum('Ekransız paylaşıyorsun: yalnızca ses gidiyor. Hoparlörden dinliyorsan mikrofonun da bu sesi alır; kulaklık kullan.');
-	else durum(ses ? 'Ekranın ve sesi paylaşılıyor.' : 'Ekranın paylaşılıyor (ses yok: seçerken sesi de paylaşabilirsin).');
+	else durum(ses ? 'Ekranın ve sesi paylaşılıyor.' : `Ekranın paylaşılıyor (${sesPaylasilabilir() ? 'ses yok: seçerken sesi de paylaşabilirsin' : 'bu tarayıcıda sessiz'}).`);
 }
 // Tarayıcının "Paylaşımı durdur"u ya da paylaşılan pencerenin kapanması paylaşımı bitirir. Yalnızca sesi kesildiyse
 // gösterilen ekran sürer.

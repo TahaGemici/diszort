@@ -106,9 +106,9 @@ function zamaniKur(w) {
 
 // Sayfayı Chrome'da açar. depo, oturumDepo: localStorage, sessionStorage; gruplar: sunucunun listesi (null: ulaşılamıyor);
 // sistem: Chrome'un kendini tanıttığı işletim sistemi; tarayici: Chrome değilse navigator'ının özellikleri; program: sayfa
-// 'windows' ya da 'linux' programının penceresinde; ekranYok: tarayıcı ekran paylaşımı sunmuyor; rnnoise: rnnoise.wasm
-// geliyor (yoksa 404).
-function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar = GRUPLAR, dokunmatik = false, sistem = 'X11; Linux x86_64', tarayici = {}, program = '', ekranYok = false, rnnoise = false } = {}) {
+// 'windows' ya da 'linux' programının penceresinde; ekranYok: tarayıcı ekran paylaşımı sunmuyor; ekranSessiz: sesini
+// vermiyor (Safari); rnnoise: rnnoise.wasm geliyor (yoksa 404).
+function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar = GRUPLAR, dokunmatik = false, sistem = 'X11; Linux x86_64', tarayici = {}, program = '', ekranYok = false, ekranSessiz = false, rnnoise = false } = {}) {
 	const { window: w } = new JSDOM(HTML, { url, pretendToBeVisual: true, runScripts: 'dangerously' });
 	const d = w.document;
 	const tanimla = (nesne, ozellikler) => {
@@ -128,7 +128,7 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar
 	};
 	zamaniKur(w);
 	agiKur(w, oc, rnnoise);
-	medyaKur(w, oc, tanimla, ekranYok);
+	medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz });
 	rtcKur(w, oc);
 	sesiKur(w, oc);
 	// <script> öğesiyle: üst düzey let/const genel kapsamda olur, deneme w.eval('esler') gibi iç duruma bakabilir.
@@ -216,7 +216,7 @@ class Iz extends EventTarget {
 	}
 }
 
-function medyaKur(w, oc, tanimla, ekranYok) {
+function medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz }) {
 	const Akis = (w.MediaStream = class {
 		constructor(izler = []) {
 			this.izler = izler;
@@ -235,7 +235,7 @@ function medyaKur(w, oc, tanimla, ekranYok) {
 		mikrofon: 0, // kaç kez alındı; micKisit, sonIz: son istenen ve alınan
 		aygitlar: [], // enumerateDevices
 		acilislar: [], // mikrofon her alınırken öncekisi açık mıydı
-		ekranSesiVer: true, // seçilen ekranın sesi de gelir
+		ekranSesiVer: !ekranSessiz, // seçilen ekranın sesi de gelir
 		ekranReddet: false, // seçim penceresi açılmadan reddeden tarayıcı
 		ekranSayisi: 0, // kaç kez seçtirildi; ekranSecenek, ekranIzleri: son istenen ve alınan
 	});
@@ -254,6 +254,7 @@ function medyaKur(w, oc, tanimla, ekranYok) {
 			oc.ekranIzleri = [new Iz('video'), ...(oc.ekranSesiVer ? [new Iz()] : [])];
 			return new Akis(oc.ekranIzleri);
 		},
+		getSupportedConstraints: () => (ekranSessiz ? {} : { suppressLocalAudioPlayback: true }),
 		enumerateDevices: async () => oc.aygitlar,
 		addEventListener: (_, fn) => dinleyiciler.push(fn),
 	};
