@@ -53,10 +53,14 @@ function esSesUygula(es) {
 	for (const { oge, seviye, susturuldu } of [es.mik, es.yayin]) {
 		oge.muted = ayar.sagir || susturuldu;
 		oge.volume = seviye / 100;
-		if (oge.setSinkId && oge.sinkId !== ayar.cikisId) oge.setSinkId(ayar.cikisId).catch(() => {});
 	}
+	hoparloruUygula(es);
 	esKutusuCiz(es);
 	yayinlarCiz();
+}
+// Safari hoparlörü ancak sayfaya dokunulunca seçtirir: kanala sonradan girenin sesi, sonraki dokunuşta (sesleriAc) geçer.
+function hoparloruUygula(es) {
+	for (const { oge } of [es.mik, es.yayin]) if (oge.setSinkId && oge.sinkId !== ayar.cikisId) oge.setSinkId(ayar.cikisId).catch(() => {});
 }
 
 // Konuşurken kişi, ses geldikçe paylaşımının kartı ışır. Paylaşımınki yalnızca paylaşım sürerken ölçülür.
@@ -103,6 +107,7 @@ function sesleriAc() {
 	if (!sesKanal) return;
 	sesBaglami();
 	sesleriCal();
+	esler.forEach(hoparloruUygula);
 	ekraniAcikTut();
 	arkaPlandaTut();
 }

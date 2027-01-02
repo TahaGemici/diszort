@@ -36,6 +36,35 @@ module.exports = {
 		denetle('kanal silinince çıkılır', !s.gorunur('ses-karti') && !s.oc.acikPc());
 	},
 
+	'seçilen hoparlör herkesin sesine uygulanır; dokunmadan izin vermeyen tarayıcıda (Safari) sonraki dokunuşta': async () => {
+		const s = await girisli();
+		s.oc.aygitlar = ['hoparlor', 'kulaklik'].map((deviceId) => ({ kind: 'audiooutput', deviceId, label: deviceId }));
+		await s.seseGir(['bora']);
+		const calan = (ad) => [s.es(ad).mik, s.es(ad).yayin].map(({ oge }) => oge.sinkId).join();
+		const sec = async (deger) => {
+			s.sec('ayar-cikis', deger);
+			await bekle(20);
+		};
+		s.tikla('ben-ayarlar');
+		await bekle(30);
+		await sec('kulaklik');
+		denetle('seçilince konuşması da paylaşımı da geçer', calan('bora') === 'kulaklik,kulaklik', calan('bora'));
+
+		s.oc.hoparlorHatasi = 'NotAllowedError';
+		s.seslidekiler({ taha: {}, bora: {}, zeynep: {} });
+		s.sesGirdi(['bora', 'zeynep']);
+		await sec('hoparlor');
+		denetle('izin verilmeyince hata gösterilmez', calan('zeynep') === ',' && !/seçilemedi/.test(s.durum()), s.durum());
+		s.oc.hoparlorHatasi = '';
+		s.d.body.dispatchEvent(new s.w.Event('pointerup', { bubbles: true }));
+		await bekle(20);
+		denetle('dokununca sonradan gelen de ötekiler de geçer', calan('zeynep') === 'hoparlor,hoparlor' && calan('bora') === 'hoparlor,hoparlor', calan('zeynep') + ' ' + calan('bora'));
+
+		s.oc.hoparlorHatasi = 'NotFoundError';
+		await sec('kulaklik');
+		denetle('aygıt yoksa söylenir', /seçilemedi/.test(s.durum()), s.durum());
+	},
+
 	'teklif eden: üç kanalı baştan açar, sesi karşının açıklamasıyla ayarlar': async () => {
 		const s = await girisli();
 		await s.seseGir();

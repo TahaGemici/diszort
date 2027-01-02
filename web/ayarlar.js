@@ -27,7 +27,8 @@ for (const [id, ad, degisince] of AYARLAR) {
 }
 function cikisSecildi() {
 	esler.forEach(esSesUygula);
-	new Audio().setSinkId(ayar.cikisId).catch(() => durum('Bu çıkış aygıtı seçilemedi.', true));
+	// NotAllowedError: Safari, liste birkaç saniyeden uzun açık kaldıysa; sonraki dokunuşta seçilir (bkz. hoparloruUygula).
+	new Audio().setSinkId(ayar.cikisId).catch((h) => h.name !== 'NotAllowedError' && durum('Bu çıkış aygıtı seçilemedi.', true));
 }
 
 function ayarlarAc() {

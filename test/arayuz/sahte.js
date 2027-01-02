@@ -238,6 +238,7 @@ function medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz }) {
 		ekranSesiVer: !ekranSessiz, // seçilen ekranın sesi de gelir
 		ekranReddet: false, // seçim penceresi açılmadan reddeden tarayıcı
 		ekranSayisi: 0, // kaç kez seçtirildi; ekranSecenek, ekranIzleri: son istenen ve alınan
+		hoparlorHatasi: '', // hoparlör seçtirmeyen tarayıcının verdiği hata
 	});
 	const dinleyiciler = [];
 	oc.aygitDegisti = () => dinleyiciler.forEach((fn) => fn());
@@ -296,6 +297,11 @@ function medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz }) {
 	};
 	oge.pause = function () {
 		if (caliyor.delete(this)) this.dispatchEvent(new w.Event('pause'));
+	};
+	oge.sinkId = '';
+	oge.setSinkId = async function (id) {
+		if (oc.hoparlorHatasi) throw Object.assign(new Error('olmaz'), { name: oc.hoparlorHatasi });
+		this.sinkId = id;
 	};
 }
 
