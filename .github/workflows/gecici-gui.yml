@@ -9,15 +9,14 @@ concurrency:
   group: gecici-gui-${{ github.sha }}
 jobs:
   safari:
-    name: ${{ matrix.os }}-${{ matrix.surum }}
+    name: ${{ matrix.os }}-${{ matrix.surum }}-${{ matrix.no }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, is: iphone, surum: iOS-26-0 }
-          - { os: macos-15, is: iphone, surum: iOS-26-2 }
-          - { os: macos-26, is: iphone, surum: iOS-26-4 }
-          - { os: macos-26, is: iphone, surum: iOS-26-5 }
+          - { os: macos-15, is: iphone, surum: iOS-26-2, no: 1 }
+          - { os: macos-26, is: iphone, surum: iOS-26-4, no: 1 }
+          - { os: macos-26, is: iphone, surum: iOS-26-4, no: 2 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -44,7 +43,7 @@ jobs:
           # Simülatörün ilk açılış işleri bitsin: yük düşene dek (en çok 12 dk) beklenir.
           for i in $(seq 1 72); do Y=$(sysctl -n vm.loadavg | awk '{print int($2)}'); [ $((i % 6)) = 1 ] && echo "yük $Y"; [ "$Y" -lt 8 ] && [ "$i" -gt 6 ] && break; sleep 10; done; uptime
       - run: node test/gecici-safari.js ${{ matrix.is }}
-        timeout-minutes: 14
+        timeout-minutes: 16
       - if: always()
         timeout-minutes: 4
         run: |

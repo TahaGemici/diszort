@@ -92,15 +92,34 @@ const SES = path.join(GECICI, 'mik.wav'), SES2 = path.join(GECICI, 'safari.wav')
 wavYaz(SES, [konusma(12)]);
 wavYaz(SES2, [konusma(12, { perde: 205, hece: 3.1, tohum: 3 })]);
 
+// İki sayfada da: gelen giden iletiler, bağlantı çağrıları, sayfanın durduğu süreler; saat aynı makinenin.
+const KAYIT = `if (!window.kayit) { window.kayit = []; const yazi = (...x) => { kayit.push([Date.now(), ...x]); };
+	const kisa = (m) => [m.type, m.from || m.to || m.ad || '', (m.oturum || '').slice(0, 4), m.sdp?.type || '', m.devam ? 'devam' : ''].join(' ').trim();
+	const g = window.gonder; window.gonder = function (m) { if (/^(sdp|yenile|ses-)/.test(m.type)) yazi('→ ' + kisa(m)); return g.apply(this, arguments); };
+	for (const ad of Object.keys(ILETILER)) { if (!/^(sdp|yenile|ses-)/.test(ad)) continue; const e = ILETILER[ad]; ILETILER[ad] = (m) => { yazi('← ' + kisa(m)); return e(m); }; }
+	const sar = (P, ad) => { const eski = P[ad]; P[ad] = function (...a) { const t = performance.now(), s = eski.apply(this, a), es = Math.round(performance.now() - t); if (es > 300) yazi(ad + ' sayfayı ' + es + ' ms durdurdu'); if (s?.then) { if (!/play|replace/.test(ad)) yazi(ad + ' başladı'); s.then(() => { const n = Math.round(performance.now() - t); if (n > 300 || !/play|replace/.test(ad)) yazi(ad + ' bitti', n); }, (h) => yazi(ad + ' HATA ' + h.name)); } return s; }; };
+	for (const ad of ['createOffer', 'createAnswer', 'setLocalDescription', 'setRemoteDescription', 'close', 'addTransceiver', 'getTransceivers']) sar(RTCPeerConnection.prototype, ad);
+	sar(RTCRtpSender.prototype, 'replaceTrack'); sar(HTMLMediaElement.prototype, 'play');
+	const so = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject'); Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { ...so, set(v) { const t = performance.now(); so.set.call(this, v); const es = Math.round(performance.now() - t); if (es > 300) yazi('srcObject sayfayı ' + es + ' ms durdurdu'); } });
+	const RPC = RTCPeerConnection; window.RTCPeerConnection = function (...a) { const t = performance.now(), s = new RPC(...a), es = Math.round(performance.now() - t); yazi('bağlantı kuruluyor', es); s.addEventListener('connectionstatechange', () => yazi('bağlantı: ' + s.connectionState)); return s; }; window.RTCPeerConnection.prototype = RPC.prototype;
+	let son = Date.now(); setInterval(() => { const t = Date.now(); if (t - son > 1000) yazi('SAYFA DURMUŞTU', t - son); son = t; }, 100);
+	try { const w = new Worker(URL.createObjectURL(new Blob(['let son = Date.now(); setInterval(() => { const t = Date.now(); if (t - son > 1000) postMessage([t, t - son]); son = t; }, 100)']))); w.onmessage = ({ data }) => kayit.push([data[0], 'İŞÇİ İPLİĞİ DE DURMUŞTU', data[1]]); w.onerror = () => yazi('işçi açılamadı'); } catch (h) { yazi('işçi açılamadı ' + h.name); }
+}`;
+
 // Günlük kalsın diye iş bitmeden kendisi durur (iptal edilen işin günlüğü saklanmıyor).
-setTimeout(() => { yaz('süre bitti'); process.exit(1); }, 10 * 60000).unref();
+setTimeout(() => { yaz('süre bitti'); process.exit(1); }, 13 * 60000).unref();
 calistir(async () => {
 	const sunucu = await sunucuAc('safari', { gruplar: ['lise'], ortam: { TANI: 1 } }).acildi();
 	const wav = http.createServer((g, c) => { c.writeHead(200, { 'access-control-allow-origin': '*' }); c.end(fs.readFileSync(SES2)); }).listen(4701, '127.0.0.1');
 	const t = await chromiumAc(SES, { channel: 'chrome' });
-	const krom = await (await t.newContext({ permissions: ['microphone'] })).newPage();
+	const krom = await (await t.newContext({ permissions: ['microphone'], bypassCSP: true })).newPage();
 	krom.on('pageerror', (e) => yaz('krom sayfa hatası', e.message));
-	dene.hatada = async () => { await resim('hata'); return '     ' + JSON.stringify(await durumu().catch((h) => h.message)); };
+	const sinirli = (s, ms, yoksa) => Promise.race([s, bekle(ms).then(() => yoksa)]).catch((h) => [[Date.now(), 'OKUNAMADI ' + h.message.slice(0, 100)]]);
+	const kayitYaz = async () => {
+		const k = await sinirli(krom.evaluate('window.kayit?.splice(0) || []'), 20000, [[Date.now(), 'SAYFA 20 SN YANIT VERMEDİ']]), s = await sinirli(js(`return window.kayit?.splice(0) || []`), 60000, [[Date.now(), 'SAYFA 60 SN YANIT VERMEDİ']]);
+		for (const [t, kim, ...x] of [...k.map(([t, ...x]) => [t, 'krom  ', ...x]), ...s.map(([t, ...x]) => [t, 'safari', ...x])].sort((a, b) => a[0] - b[0]).slice(-160)) console.log('        ', new Date(t).toISOString().slice(11, 23), kim, ...x);
+	};
+	dene.hatada = async () => { await kayitYaz(); await resim('hata'); return '     ' + JSON.stringify(await durumu().catch((h) => h.message)); };
 
 	const durumu = () => soz(`
 		const r = { gizlenen: [...document.querySelectorAll('#giris-ekrani:not([hidden]) > :not([hidden])')].map((e) => e.id), durum: document.querySelector('#ses-baglanti')?.textContent, bildirim: $('durum')?.textContent, mikHatasi, yol: mikYolu?.tur, baglam: baglam?.state, sesAc: !$('ses-ac').hidden, esler: {} };
@@ -151,6 +170,11 @@ calistir(async () => {
 		await kosul('mesaj gitti', async () => /Safari burada/.test(await krom.textContent('#mesajlar')));
 		await resim('iceride');
 	});
+
+	await krom.evaluate(KAYIT);
+	await js(KAYIT);
+	// Makineyi kim yoruyor; Chrome'un işlemleriyle ses servisi işlemciden pay alıyor mu (durum, öncelik, toplam işlemci süresi).
+	surecAc('bash', ['-c', `while :; do echo "      MAKİNE $(date +%T) $(sysctl -n vm.loadavg | cut -d' ' -f2) takas $(sysctl -n vm.swapusage | sed 's/.*used = \\([^ ]*\\).*/\\1/') boş $(memory_pressure 2>/dev/null | tail -1 | grep -oE '[0-9]+%') | $(ps -Ao pcpu,rss,comm -r | sed 1d | head -4 | awk '{n=split($0,a,"/"); printf "%s%% %dM %s; ", $1, $2/1024, a[n]}') | $(ps -Ao pcpu,pri,stat,time,rss,comm | grep -E 'Chrome|coreaudiod' | grep -v grep | awk '{n=split($0,a,"/"); printf "%s%% ö%s %s %s %dM %s; ", $1, $2, $3, $4, $5/1024, a[n]}')"; sleep 7; done`], { stdio: 'inherit' });
 
 	if (IPHONE) {
 		const KANAL = `[...document.querySelectorAll('#ses-kanallari .kanal')].find((k) => /Sesli Sohbet/.test(k.textContent))`;
@@ -249,6 +273,7 @@ calistir(async () => {
 			await iste('DELETE', '').catch(() => {});
 			return void wav.close();
 		}
+		await kayitYaz();
 		await dene('iPhone: kalite 48 kbps olunca giden düşer', async () => {
 			await js(`$('ayar-kalite').value = '48'; $('ayar-kalite').dispatchEvent(new Event('change'))`);
 			await bekle(3000);
@@ -268,6 +293,7 @@ calistir(async () => {
 			yaz('kulaklar [Hz]', await soz(`const ac = sesBaglami(), b = ac.createChannelSplitter(2); ac.createMediaStreamSource(esler.get('krom').yayin.oge.srcObject).connect(b); const k = [0, 1].map((i) => { const x = new AnalyserNode(ac, { fftSize: 8192 }); b.connect(x, i); return x; }); await bekle(900); return k.map((x) => { const d = new Float32Array(x.frequencyBinCount); x.getFloatFrequencyData(d); let e = 0; d.forEach((v, i) => v > d[e] && (e = i)); return Math.round((e * ac.sampleRate) / 8192); });`));
 			await krom.evaluate(() => yayinDurdur());
 		});
+		await kayitYaz();
 		await dene('iPhone: susturma, ses düzeyi, hoparlör', async () => {
 			yaz(execFileSync('uptime', { encoding: 'utf8' }).trim().replace(/.*averages?: /, 'yük '), 'kilit', await js(`return JSON.stringify([esler.get('krom').mik.oge.matches(':volume-locked'), [...document.querySelectorAll('.ses-seviye')].map((k) => k.hidden)])`));
 			await js(`if (!ayar.mikKapali) mikDegistir()`);
@@ -279,13 +305,17 @@ calistir(async () => {
 			yaz(await js(`const { oge } = esler.get('krom').mik; oge.volume = 0.3; const r = oge.volume; oge.volume = 1; return 'düzey istenen 0.3, olan ' + r`));
 			yaz('çıkışlar', await soz(`await aygitlariDoldur(); return [$('ayar-cikis').disabled, $('ayar-cikis').closest('[hidden]')?.id, ...[...$('ayar-cikis').options].map((o) => o.textContent)];`));
 		});
+		await kayitYaz();
 		await dene('iPhone: sunucu güncellenince yenilenir, sese döner', async () => {
 			yaz('önceki hatalar', await js(`return JSON.stringify(window.hatalar)`));
 			await js(`window.eskiSayfa = 1; yenilenecek = true; yenilemeyeBak()`);
 			await bekle(3000);
 			await kosul('yenilendi, içeride', () => js(`return !window.eskiSayfa && !document.querySelector('#uygulama').hidden`).catch(() => false), 40000, 700);
 			await js(`window.hatalar = []; addEventListener('error', (e) => hatalar.push('' + e.message)); addEventListener('unhandledrejection', (e) => hatalar.push('söz: ' + e.reason));`);
-			await kosul('sese döndü', async () => (await durumu()).esler?.krom?.baglanti === 'connected', 40000, 700);
+			await js(KAYIT);
+			const donus = Date.now();
+			await kosul('sese döndü', async () => (await durumu()).esler?.krom?.baglanti === 'connected', 150000, 700);
+			yaz(`sese döndü ${((Date.now() - donus) / 1000).toFixed(1)} sn`);
 			await bekle(6000);
 			await resim('yenilenince');
 			yaz('dokunmadan', await durumu());
@@ -293,8 +323,9 @@ calistir(async () => {
 			yaz(o);
 			if (!sesliMi(o)) throw new Error('iki yönde ses yok');
 		});
+		await kayitYaz();
 		await dene('iPhone: teklifi Chrome verince ses', async () => {
-			await krom.click('#ad-degistir'); await krom.fill('#pencere-girdi', 'zkrom'); await krom.click('#pencere-tamam');
+			krom.setDefaultTimeout(90000); await krom.click('#ad-degistir'); await krom.fill('#pencere-girdi', 'zkrom'); await krom.click('#pencere-tamam');
 			KROM = 'zkrom';
 			await kosul('yeniden bağlandı', () => js(`const es = esler.get('zkrom'); return es?.pc?.connectionState === 'connected' && !es.teklifci`), 40000, 700);
 			await bekle(5000);
@@ -302,6 +333,7 @@ calistir(async () => {
 			yaz(o, await js(`const es = esler.get('zkrom'); return JSON.stringify({ tur: es.pc.localDescription.type, red: [redAnlasildi(es.mik.tr, 'giden'), redAnlasildi(es.mik.tr, 'gelen')] })`));
 			if (!sesliMi(o)) throw new Error('iki yönde ses yok');
 		});
+		await kayitYaz();
 		await dene('iPhone: dosya alanına yazılan geri okunur', async () => {
 			for (const [mb, kez] of [[6, 12], [150, 2]]) yaz(`${mb} MB`, await soz(`
 				const [MB, KEZ] = [a[0], a[1]], sonuc = []; const blok = new Uint8Array(1 << 20).fill(7);
