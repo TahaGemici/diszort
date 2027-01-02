@@ -239,6 +239,7 @@ function medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz }) {
 		ekranReddet: false, // seçim penceresi açılmadan reddeden tarayıcı
 		ekranSayisi: 0, // kaç kez seçtirildi; ekranSecenek, ekranIzleri: son istenen ve alınan
 		hoparlorHatasi: '', // hoparlör seçtirmeyen tarayıcının verdiği hata
+		duzeyKilitli: false, // iPhone: sayfa sesin düzeyini ayarlayamaz
 	});
 	const dinleyiciler = [];
 	oc.aygitDegisti = () => dinleyiciler.forEach((fn) => fn());
@@ -297,6 +298,9 @@ function medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz }) {
 	};
 	oge.pause = function () {
 		if (caliyor.delete(this)) this.dispatchEvent(new w.Event('pause'));
+	};
+	oge.matches = function (secici) {
+		return secici === ':volume-locked' ? oc.duzeyKilitli : w.Element.prototype.matches.call(this, secici);
 	};
 	oge.sinkId = '';
 	oge.setSinkId = async function (id) {

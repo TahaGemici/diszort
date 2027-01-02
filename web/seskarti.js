@@ -63,6 +63,7 @@ function sesDenetimleri(es, ses, kimin) {
 	});
 	const seviye = el('input', 'ses-seviye');
 	Object.assign(seviye, { type: 'range', min: 0, max: 100, value: ses.seviye, title: 'Ses seviyesi (yalnızca sende)' });
+	seviye.hidden = !!dene(() => ses.oge.matches(':volume-locked')); // iPhone'da düzeyi yalnızca telefonun tuşları ayarlar
 	seviye.oninput = () => {
 		ses.seviye = Number(seviye.value);
 		degisti();

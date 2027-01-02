@@ -65,6 +65,20 @@ module.exports = {
 		denetle('aygıt yoksa söylenir', /seçilemedi/.test(s.durum()), s.durum());
 	},
 
+	'ses düzeyi kilitliyse (iPhone) kaydırıcı görünmez, susturma çalışır': async () => {
+		const s = await girisli();
+		const kaydirici = () => s.kutu('bora').querySelector('input.ses-seviye');
+		await s.seseGir(['bora']);
+		denetle('kilitli değilse görünür', !kaydirici().hidden);
+		s.tikla('ben-kapat');
+		await bekle(30);
+		s.oc.duzeyKilitli = true;
+		await s.seseGir(['bora']);
+		denetle('kilitliyse gizli', kaydirici().hidden);
+		kaydirici().previousElementSibling.click();
+		denetle('susturma çalışır', s.es('bora').mik.oge.muted);
+	},
+
 	'teklif eden: üç kanalı baştan açar, sesi karşının açıklamasıyla ayarlar': async () => {
 		const s = await girisli();
 		await s.seseGir();
