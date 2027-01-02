@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -104,6 +105,15 @@ func webDosyalari() map[string]*webDosyasi {
 	return sonuc
 }
 
+// betikOzeti: index.html'in içine yazılı tek betik (gerisi dosyalarda). Tarayıcı onu ancak özeti CSP'deyse çalıştırır.
+func betikOzeti() string {
+	sayfa, _ := web.Dosyalar.ReadFile("index.html")
+	_, betik, _ := bytes.Cut(sayfa, []byte("<script>"))
+	betik, _, _ = bytes.Cut(betik, []byte("</script>"))
+	ozet := sha256.Sum256(betik)
+	return "'sha256-" + base64.StdEncoding.EncodeToString(ozet[:]) + "'"
+}
+
 var guvenlikBasliklari = map[string]string{
 	"X-Content-Type-Options": "nosniff",
 	"Referrer-Policy":        "no-referrer",
@@ -112,7 +122,7 @@ var guvenlikBasliklari = map[string]string{
 	"Permissions-Policy": "microphone=(self), display-capture=(self), geolocation=()",
 	// 'wasm-unsafe-eval': yalnızca WebAssembly derlemesine izin verir (mikrofonun gürültü bastırması RNNoise,
 	// web/gurultu.js); JavaScript eval'i yine kapalı.
-	"Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+	"Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' " + betikOzeti() + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
 		"media-src 'self' blob:; connect-src 'self' wss: ws:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 }
 

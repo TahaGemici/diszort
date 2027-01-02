@@ -162,6 +162,14 @@ calistir(async () => {
 	const ucu = [taha, zeynep, mert];
 	dene.hatada = async () => (await Promise.all([...kisiler].map(async (k) => `     [${k.ad}] ${JSON.stringify(await durumu(k).catch((h) => h.message))}`))).join('\n');
 
+	await dene('açılırken betiklerden biri inemezse sayfa boş kalmaz, kendini yeniler', async () => {
+		const sayfa = await tarayici.newPage();
+		await sayfa.route('**/dosya.js', (r) => r.abort(), { times: 1 });
+		await sayfa.goto(sunucu.adres);
+		await sayfa.locator('#gruplar .grup-satir').first().waitFor({ timeout: 10000 });
+		await sayfa.close();
+	});
+
 	await dene('giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul', async () => {
 		await taha.sayfa.goto(sunucu.adres);
 		await ilkGiren(taha, 'lise');

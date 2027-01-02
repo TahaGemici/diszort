@@ -8,6 +8,8 @@
 <title>Diszort</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
+<!-- Aşağıdakilerden biri inemezse (ağ koptu, sunucu güncelleniyor) sayfa boş kalmasın: kendini yeniler. -->
+<script>addEventListener('error', (e) => e.target.matches?.('script, [rel=stylesheet]') && setTimeout(() => location.reload(), 2000), true)</script>
 <link rel="stylesheet" href="/stil.css">
 <script src="/temel.js" defer></script>
 <script src="/baglanti.js" defer></script>
