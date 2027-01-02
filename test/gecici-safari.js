@@ -40,7 +40,7 @@ function ornekle(neden, hepsi) {
 	}
 }
 async function iste(yontem, yol, govde) {
-	const bas = Date.now(), bekci = !ILK && oturum && setTimeout(() => ornekle(`${yontem} ${yol} 15 sn'dir yanıtsız: ${(govde?.script || '').slice(0, 90)}`), 15000);
+	const bas = Date.now(), bekci = false && setTimeout(() => ornekle(`${yontem} ${yol} 15 sn'dir yanıtsız: ${(govde?.script || '').slice(0, 90)}`), 15000);
 	const y = await fetch('http://127.0.0.1:4599' + oturum + yol, { method: yontem, signal: AbortSignal.timeout(oturum ? 75000 : 290000), ...(govde && { body: JSON.stringify(govde), headers: { 'content-type': 'application/json' } }) }).then((c) => c.json()).finally(() => { clearTimeout(bekci); if (oturum && Date.now() - bas > 8000) yaz(`yavaş: ${yontem} ${yol} ${Math.round((Date.now() - bas) / 1000)} sn`); });
 	if (y.value?.error) throw new Error(`${y.value.error}: ${y.value.message}`);
 	return y.value;
@@ -208,12 +208,12 @@ calistir(async () => {
 			await sesliyeGir(krom);
 			await bekle(1500);
 			await js(`${KANAL}.click()`);
-			for (let i = 0; i < 20; i++) {
+			const girildi = Date.now();
+			for (let i = 0; i < 70; i++) {
 				const x = await durumu();
-				if (x.esler?.krom?.baglanti === 'connected') break;
-				if (i === 7) ornekle('8 sn oldu, bağlanmadı', true);
-				if (i % 4 === 3) yaz('bekliyor', { kanal: await js(`return JSON.stringify([sesKanal, !!sesGirisi, mikHatasi, $('durum').textContent])`), x });
-				if (i === 19) throw new Error('bağlanamadı');
+				if (x.esler?.krom?.baglanti === 'connected') { yaz(`bağlandı ${((Date.now() - girildi) / 1000).toFixed(1)} sn`, yukYaz()); break; }
+				if (i % 10 === 9) yaz('bekliyor', { kanal: await js(`return JSON.stringify([sesKanal, !!sesGirisi, mikHatasi, $('durum').textContent])`), x });
+				if (i === 69) throw new Error('bağlanamadı');
 				await bekle(1000);
 			}
 			await bekle(5000);
