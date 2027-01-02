@@ -164,8 +164,8 @@ güvendiğin sunucuya bağlan.
   açmalı, yoksa ötekiler kendini duyar. Susturunca mikrofon tamamen bırakılır.
 - **Paylaşılan ses** işlenmeden, stereo gider (varsayılan 192, en çok 320 kbps); kanaldakilerin konuşması ona karışmaz.
 - **Yedek (RED):** her paket bir öncekinin kopyasını taşır, tek tük kaybolan paket duyulmaz. Bedeli iki kat veri.
-  %10 kayıpta uydurulan ses (`make kayip`): konuşmada %10'dan, müzikte (192 kbps) %5'ten %0'a iner; paketler üçer üçer
-  kaybolursa kazanç üçte bir kadardır. 192 kbps'nin üstünde pakete sığmaz, orada kapalıdır.
+  Paketlerin %9'u kaybolurken uydurulan ses (`make kayip`) konuşmada %9'dan %0'a, müzikte (192 kbps) %1'e iner; paketler
+  üçer üçer kaybolursa kazanç üçte bir kadardır. 192 kbps'nin üstünde pakete sığmaz, orada kapalıdır.
 - **Ekran** kendi çözünürlüğünde gider; hızı ve niteliği ağa göre tarayıcı ayarlar. İzlemeyene gönderilmez.
 - **Telefon:** sesli kanaldayken ekran kapanmaz; Android'de sayfa arka planda da çalar. Bluetooth kulaklıkla telefonun
   kendi mikrofonu kullanılır: kulaklığınki açılırsa bütün sesler tek kanallı görüşme sesine düşer. Ayarlardan mikrofon
