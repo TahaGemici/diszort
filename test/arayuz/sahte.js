@@ -310,10 +310,12 @@ function medyaKur(w, oc, tanimla, { ekranYok, ekranSessiz }) {
 }
 
 function rtcKur(w, oc) {
+	const hazirlan = () => oc.hazirlikMs && new Promise((bitti) => w.setTimeout(bitti, oc.hazirlikMs));
 	Object.assign(oc, {
 		pcler: [],
 		uzaklar: [], // uygulanan uzak açıklamalar
 		adayTuru: 'srflx', // 'relay': bağlantı sunucu (TURN) üzerinden
+		hazirlikMs: 0, // teklifi ya da yanıtı hazırlamak ne kadar sürer (yavaş cihaz)
 		// Açık bağlantılar kurulur (ilk saniyelerde ölçülmez).
 		async baglansin() {
 			for (const pc of oc.pcler.filter((x) => !x.kapandi)) {
@@ -397,9 +399,11 @@ function rtcKur(w, oc) {
 			return k;
 		}
 		async createOffer() {
+			await hazirlan();
 			return { type: 'offer', sdp: UC_KANALLI };
 		}
 		async createAnswer() {
+			await hazirlan();
 			this.yanitKodekleri = this.tr.map((t) => t.kodekler?.[0]?.mimeType); // yanıt üretilirkenki sıra
 			return { type: 'answer', sdp: UC_KANALLI };
 		}
