@@ -105,10 +105,9 @@ function zamaniKur(w) {
 // ---------------------------------------------------------------- sayfa
 
 // Sayfayı açar. depo, oturumDepo: localStorage, sessionStorage; gruplar: sunucunun listesi (null: ulaşılamıyor);
-// sistem: tarayıcının kendini tanıttığı işletim sistemi; kurulu: sayfa uygulama olarak kurulmuş; program: sayfa Windows
-// programının penceresinde; ekranYok: tarayıcı ekran paylaşımı sunmuyor; red: RED'i biliyor; rnnoise: rnnoise.wasm
-// geliyor (yoksa 404).
-function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar = GRUPLAR, dokunmatik = false, sistem = '', firefox = false, kurulu = false, program = false, ekranYok = false, red = false, rnnoise = false } = {}) {
+// sistem: tarayıcının kendini tanıttığı işletim sistemi; program: sayfa Windows programının penceresinde; ekranYok:
+// tarayıcı ekran paylaşımı sunmuyor; red: RED'i biliyor; rnnoise: rnnoise.wasm geliyor (yoksa 404).
+function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar = GRUPLAR, dokunmatik = false, sistem = '', firefox = false, program = false, ekranYok = false, red = false, rnnoise = false } = {}) {
 	const { window: w } = new JSDOM(HTML, { url, pretendToBeVisual: true, runScripts: 'dangerously' });
 	const d = w.document;
 	const tanimla = (nesne, ozellikler) => {
@@ -121,7 +120,7 @@ function kur({ url = 'https://chat.deneme/', depo = {}, oturumDepo = {}, gruplar
 	if (firefox) tanimla(w.navigator, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0' });
 	if (sistem) tanimla(w.navigator, { userAgent: `Mozilla/5.0 (${sistem}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` });
 	if (program) w.chrome = { webview: { postMessage: (m) => oc.programa.push(m) } };
-	w.matchMedia = (q) => ({ matches: (dokunmatik && /pointer: coarse/.test(q)) || (kurulu && /standalone/.test(q)) });
+	w.matchMedia = (q) => ({ matches: dokunmatik && /pointer: coarse/.test(q) });
 	w.ResizeObserver = class {
 		observe() {}
 	};

@@ -3,10 +3,9 @@
 'use strict';
 
 const windowsProgrami = window.chrome?.webview; // bu sayfa Windows programının penceresindeyse
-const uygulamada = windowsProgrami || medyaSorgu('(display-mode: standalone)');
 
 for (const d of document.querySelectorAll('.uygulamalar-ac')) {
-	d.hidden = uygulamada;
+	d.hidden = windowsProgrami; // kurulan uygulamada: stil.css
 	d.addEventListener('click', () => pencereAc('uygulamalar'));
 }
 $('sunucu-degistir').hidden = !windowsProgrami;
@@ -34,4 +33,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 	$('sayfayi-kur').hidden = false;
 	$('sayfayi-kur').onclick = () => e.prompt();
 });
-window.addEventListener('appinstalled', () => ($('sayfayi-kur').hidden = true));
+window.addEventListener('appinstalled', () => {
+	$('sayfayi-kur').hidden = true;
+	pencereKapat('uygulamalar');
+});

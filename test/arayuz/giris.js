@@ -281,19 +281,19 @@ module.exports = {
 		denetle('kurabiliyorsa düğme çıkar; basılmadan sorulmaz', s.gorunur('sayfayi-kur') && olay.defaultPrevented && !soruldu);
 		s.tikla('sayfayi-kur');
 		s.w.dispatchEvent(new s.w.Event('appinstalled'));
-		denetle('basınca tarayıcı sorar; kurulunca düğme kalkar', soruldu === 1 && !s.gorunur('sayfayi-kur'));
+		denetle('basınca tarayıcı sorar; kurulunca pencere kapanır, düğme kalkar', soruldu === 1 && !s.gorunur('uygulamalar') && !s.gorunur('sayfayi-kur'));
 	},
 
-	'uygulamanın içinde indirme düğmesi yok; Windows programında sunucu değiştirilir, yeniler haber verilir': async () => {
-		const kurulu = await girisli({ kurulu: true });
-		const program = await girisli({ program: true });
-		for (const s of [kurulu, program]) denetle('indirme düğmesi yok', s.hepsi('.uygulamalar-ac').every((d) => d.hidden));
-		denetle('sunucu yalnızca programda değiştirilir', !kurulu.gorunur('sunucu-degistir') && program.gorunur('sunucu-degistir'));
-		program.tikla('sunucu-degistir');
-		program.yazi(1);
-		program.yazi(2, 'benimki', { ad: 'taha' });
-		program.gelsin({ type: 'giris-istegi', id: 'i1', ad: 'ali' });
-		denetle('programa söylenir', program.oc.programa.join() === 'sunucu-degistir,haber,haber', program.oc.programa.join());
+	'Windows programında: indirme düğmesi yok, sunucu değiştirilir, yeniler haber verilir': async () => {
+		const sekme = await girisli();
+		const s = await girisli({ program: true });
+		denetle('indirme düğmesi yalnızca sekmede', s.hepsi('.uygulamalar-ac').every((d) => d.hidden) && sekme.hepsi('.uygulamalar-ac').every((d) => !d.hidden));
+		denetle('sunucu yalnızca programda değiştirilir', !sekme.gorunur('sunucu-degistir') && s.gorunur('sunucu-degistir'));
+		s.tikla('sunucu-degistir');
+		s.yazi(1);
+		s.yazi(2, 'benimki', { ad: 'taha' });
+		s.gelsin({ type: 'giris-istegi', id: 'i1', ad: 'ali' });
+		denetle('programa söylenir', s.oc.programa.join() === 'sunucu-degistir,haber,haber', s.oc.programa.join());
 	},
 
 	'karşıdan ses çıkmayan bağlantı bırakılıp yeniden denenir': async () => {

@@ -4,8 +4,8 @@
 // "Ekransız paylaşım" da bir ekran paylaşımıdır: yakalama sürer, yalnızca sesi gönderilir. Görüntü izi durdurulmaz
 // (tarayıcı sesi de kesebilir), saniyede bir kareye iner; ekran böylece yeniden seçilmeden gösterilip gizlenir.
 //
-// Ekranla birlikte sesi yalnızca Chrome ve Edge verir: sekmenin sesi, Windows'ta "Tüm ekran" ile bilgisayarınki. Firefox
-// ve Safari'de paylaşılan ses bir ses aygıtından alınır (aygitsesi.js).
+// Ekranla birlikte sesi yalnızca Chrome ve Edge verir: sekmenin sesi, Windows ve Mac'te "Tüm ekran" ile bilgisayarınki.
+// Firefox ve Safari'de paylaşılan ses bir ses aygıtından alınır (aygitsesi.js).
 //
 // Ses herkese, görüntü yalnızca izleyene gönderilir.
 const yayin = {
@@ -77,7 +77,7 @@ async function yayinBaslat(ekransiz) {
 	if (!sesKanal) return akisiDurdur(akis);
 	if (ekransiz && !ses) {
 		akisiDurdur(akis);
-		return durum('Ses gelmedi: seçim penceresinde sesi paylaşma seçeneğini aç (sekmenin sesi her bilgisayarda; tüm bilgisayarın sesi Windows\'ta "Tüm ekran" ile).', true);
+		return durum('Ses gelmedi: seçim penceresinde sesi paylaşma seçeneğini aç (sekmenin sesi her bilgisayarda; tüm bilgisayarın sesi Windows ve Mac\'te "Tüm ekran" ile).', true);
 	}
 	yayiniBirak(); // süren paylaşım yerini buna bırakır
 	goruntuTak(akis.getVideoTracks()[0], ekransiz);

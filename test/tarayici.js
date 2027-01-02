@@ -170,6 +170,17 @@ calistir(async () => {
 		await sayfa.close();
 	});
 
+	await dene('uygulama olarak kurulan sayfada indirme düğmesi yok', async () => {
+		const ctx = await tarayici.browserType().launchPersistentContext('', { channel: 'chromium', args: ['--app=' + sunucu.adres] });
+		const sekme = await ctx.newPage();
+		await sekme.goto(sunucu.adres);
+		for (const sayfa of ctx.pages()) {
+			await sayfa.locator('#gruplar .grup-satir').first().waitFor();
+			assert.equal(await sayfa.locator('#grup-secimi .uygulamalar-ac').isVisible(), sayfa === sekme);
+		}
+		await ctx.close();
+	});
+
 	await dene('giriş: grup listesi, kapıyı çalma, terminalden ve içeriden kabul', async () => {
 		await taha.sayfa.goto(sunucu.adres);
 		await ilkGiren(taha, 'lise');

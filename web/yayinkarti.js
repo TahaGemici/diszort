@@ -133,7 +133,7 @@ function yayinMenusuCiz() {
 				['dur', 'Paylaşımı durdur', null, yayinDurdur],
 			];
 	const not = sesli
-		? 'Ses için seçim penceresinde sesi paylaşma seçeneğini aç: sekmenin sesi her bilgisayarda gider, tüm bilgisayarın sesi Windows\'ta "Tüm ekran" seçilince.'
+		? 'Ses için seçim penceresinde sesi paylaşma seçeneğini aç: sekmenin sesi her bilgisayarda gider, tüm bilgisayarın sesi Windows ve Mac\'te "Tüm ekran" seçilince.'
 		: 'Bu tarayıcı ekranla birlikte ses paylaşamaz; ses bir ses aygıtından alınır: tarayıcının çaldığı hoparlörün "Monitor of …" aygıtı kendiliğinden seçilir (bulunamazsa sorulur).';
 	menu.replaceChildren(
 		...ogeler.filter(Boolean).map(([simge, baslik, aciklama, is]) => {

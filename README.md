@@ -142,7 +142,7 @@ anahtarların `%LOCALAPPDATA%\Diszort`'tadır.
 
 Site uygulama olarak kurulur: kendi simgesi ve penceresi olur, hep sunucunun sürümüdür.
 
-- **Mac:** Safari'de Dosya → Dock'a Ekle; Chrome ve Edge'de adres çubuğundaki yükleme simgesi.
+- **Mac:** Chrome ve Edge'de adres çubuğundaki yükleme simgesi; Safari'de Dosya → Dock'a Ekle (ekranla ses paylaşamaz).
 - **iPhone, iPad:** Safari'de Paylaş → Ana Ekrana Ekle.
 - **Android:** Chrome'un menüsünde Ana ekrana ekle.
 
@@ -211,9 +211,9 @@ değilse program satır satır okur ve yazar (betikler için).
 
 - Herkes herkese ayrı akış gönderir: kalabalık kanal ve ekran paylaşımı gönderenin yükleme hızını zorlar.
 - Ekran ve ses paylaşımı tarayıcıya bağlıdır. En iyisi Chrome, Edge ve Windows programı: sekmenin sesi her yerde, bütün
-  bilgisayarın sesi Windows'ta. Firefox ve Safari ekranla ses vermez; ses bir aygıttan alınır (Linux'ta "Monitor of …",
-  Windows'ta "Stereo Karışımı", Mac'te BlackHole gibi bir sanal aygıt). Telefonların çoğu paylaşamaz; izlemek ve
-  dinlemek her yerde olur.
+  bilgisayarın sesi Windows'ta ve Mac'te (macOS 14.2+). Firefox ve Safari ekranla ses vermez; ses bir aygıttan alınır
+  (Linux'ta "Monitor of …", Windows'ta "Stereo Karışımı", Mac'te BlackHole gibi bir sanal aygıt). Telefonların çoğu
+  paylaşamaz; izlemek ve dinlemek her yerde olur.
 - Doğrudan bağlanamayanların akışı sunucudan (TURN) geçer ve onun bant genişliğini kullanır: ekran en çok 3 Mbit/s, dosya
   ~0,5 MB/sn. Yalnızca IPv4.
 - Konuşma algılayan kulaklıklar (AirPods, Sony, Pixel Buds, Galaxy Buds) sen konuşunca çalan sesi kısar; kulaklığın

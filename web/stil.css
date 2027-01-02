@@ -264,6 +264,10 @@ input[type="range"] { margin: 0; accent-color: var(--vurgu); }
 .kanal .etiket { margin-left: auto; }
 .kanal .rozet { background: var(--tehlike); color: #fff; font-weight: 700; }
 .kanal.uygulamalar-ac { width: 100%; margin-top: 20px; font-size: 13px; }
+/* Kurulan uygulamanın içinde. Chrome ve Edge kurunca açık sekmeyi, sayfayı yenilemeden uygulamaya çevirir. */
+@media (display-mode: standalone) {
+	.uygulamalar-ac { display: none; }
+}
 /* Silme ve atma düğmeleri fareyle üzerine gelince (dokunmatikte her zaman) görünür. */
 .kanal-sil { position: absolute; right: 4px; }
 .kanal-sil, .uye-at { opacity: 0; }
