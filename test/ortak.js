@@ -110,7 +110,7 @@ function derle(cikti, surum = 'yerel', commit = '', ek = '') {
 	return cikti;
 }
 let derlenen = process.env.SUNUCU && path.resolve(process.env.SUNUCU);
-const sunucuProgrami = () => (derlenen ||= derle(path.join(GECICI, 'diszort-sunucu')));
+const sunucuProgrami = () => (derlenen ||= derle(path.join(GECICI, 'diszort-sunucu' + (process.platform === 'win32' ? '.exe' : ''))));
 
 // Makinenin kendi adresi: mikrofon izni olan Chromium 127.0.0.1'deki STUN/TURN'ü kullanmaz.
 const MAKINE_IP = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address || '127.0.0.1';

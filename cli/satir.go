@@ -94,7 +94,7 @@ func (y *yaziSatiri) ciz(renk renkler, istem string, g int) (string, int) {
 	goster := func(r rune) (string, int) {
 		switch {
 		case r == '\n':
-			return renk.Soluk(satirIsareti), 1
+			return renk.Soluk("↵"), 1
 		case r < 32:
 			return "^" + string(r+64), 2
 		}

@@ -258,6 +258,44 @@ module.exports = {
 		denetle('adresteki grup yoksa liste ve nedeni', t.gorunur('grup-secimi') && /artık yok/.test(t.metin('gruplar-durum')) && !t.oc.ws);
 	},
 
+	'uygulamalar: ziyaretçinin sistemi en üstte; sayfayı kurma, Linux komutu': async () => {
+		for (const [sistem, ilk] of [
+			['Windows NT 10.0; Win64; x64', 'windows'],
+			['X11; Linux x86_64', 'linux'],
+			['Macintosh; Intel Mac OS X 10_15_7', 'sayfa'],
+			['Linux; Android 14; Pixel 8', 'sayfa'],
+		]) {
+			const s = kur({ sistem });
+			await bekle(20);
+			s.dugme('Uygulamayı indir', s.id('grup-secimi')).click();
+			const bolumler = s.hepsi('#uygulamalar [data-sistem]').map((b) => b.dataset.sistem);
+			denetle(sistem, s.gorunur('uygulamalar') && bolumler[0] === ilk && bolumler.length === 3, bolumler.join());
+		}
+		const s = await girisli();
+		s.dugme('Uygulamayı indir', s.id('kanal-panosu')).click();
+		denetle('grubun içinden de açılır; sunucunun adresi yazar', s.gorunur('uygulamalar') && s.metin('sunucu-adresi') === 'https://chat.deneme');
+		denetle('tarayıcı kuramıyorsa düğme yok, adımlar yazar', !s.gorunur('sayfayi-kur') && /Dock'a Ekle/.test(s.metin('uygulamalar')));
+		let soruldu = 0;
+		const olay = Object.assign(new s.w.Event('beforeinstallprompt', { cancelable: true }), { prompt: () => soruldu++ });
+		s.w.dispatchEvent(olay);
+		denetle('kurabiliyorsa düğme çıkar; basılmadan sorulmaz', s.gorunur('sayfayi-kur') && olay.defaultPrevented && !soruldu);
+		s.tikla('sayfayi-kur');
+		s.w.dispatchEvent(new s.w.Event('appinstalled'));
+		denetle('basınca tarayıcı sorar; kurulunca düğme kalkar', soruldu === 1 && !s.gorunur('sayfayi-kur'));
+	},
+
+	'uygulamanın içinde indirme düğmesi yok; Windows programında sunucu değiştirilir, yeniler haber verilir': async () => {
+		const kurulu = await girisli({ kurulu: true });
+		const program = await girisli({ program: true });
+		for (const s of [kurulu, program]) denetle('indirme düğmesi yok', s.hepsi('.uygulamalar-ac').every((d) => d.hidden));
+		denetle('sunucu yalnızca programda değiştirilir', !kurulu.gorunur('sunucu-degistir') && program.gorunur('sunucu-degistir'));
+		program.tikla('sunucu-degistir');
+		program.yazi(1);
+		program.yazi(2, 'benimki', { ad: 'taha' });
+		program.gelsin({ type: 'giris-istegi', id: 'i1', ad: 'ali' });
+		denetle('programa söylenir', program.oc.programa.join() === 'sunucu-degistir,haber,haber', program.oc.programa.join());
+	},
+
 	'karşıdan ses çıkmayan bağlantı bırakılıp yeniden denenir': async () => {
 		const s = await girisli();
 		await s.kopsun();

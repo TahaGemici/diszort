@@ -1,0 +1,15 @@
+{
+	"id": "/",
+	"start_url": "/",
+	"name": "Diszort",
+	"short_name": "Diszort",
+	"description": "Arkadaş grupları için sohbet",
+	"lang": "tr",
+	"display": "standalone",
+	"background_color": "#1e1f22",
+	"theme_color": "#1e1f22",
+	"icons": [
+		{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+		{ "src": "/simge.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+	]
+}

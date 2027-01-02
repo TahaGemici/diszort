@@ -1,8 +1,9 @@
 # Diszort
 
-Arkadaş grupları için tarayıcıdan ya da [terminalden](#terminal-istemcisi) girilen, Discord benzeri küçük bir sohbet.
-Ses, ekran ve dosyalar kişiler arasında doğrudan (P2P) akar; yazılı mesajlar sunucuda bir hafta durur. Sunucu tek
-dosyadır: kurulmaz, [indirilip çalıştırılır](#sunucu).
+Arkadaş grupları için Discord benzeri küçük bir sohbet. Tarayıcıdan girilir; isteyene [Windows
+programı](#windows-programı), [Mac ve telefon uygulaması](#mac-ve-telefon) ve Linux'ta [terminal
+istemcisi](#terminal-istemcisi) de var. Ses, ekran ve dosyalar kişiler arasında doğrudan (P2P) akar; yazılı mesajlar
+sunucuda bir hafta durur. Sunucu tek dosyadır: kurulmaz, [indirilip çalıştırılır](#sunucu).
 
 - **Gruplar:** bir sunucuda birden çok grup olur; her birinin kanalları, mesajları ve beyaz listesi ayrıdır. Yeni gelen
   adını yazıp kapıyı çalar; içeridekilerden biri (ya da sunucuyu çalıştıran) kabul edince cihazına bir anahtar
@@ -118,23 +119,43 @@ Sürümlerin adı çıktıkları dakikadır (`v26.12.25_18_30`).
   kaybı, tamponu; mikrofonunun yolu). Ses sorununda iki tarafın satırlarına birlikte bakılır; alanlar
   `web/debug.js`'te.
 
-## Terminal istemcisi
+## Uygulamalar
 
-Aynı sunucuya tarayıcı açmadan bağlanır; web'dekilerin hepsi vardır, yalnızca başkalarının ekranını göstermez (sesi
-gelir). Tek dosya, kurulum yok.
+Siteyi açan tarayıcıdan girer, bir şey kurması gerekmez. Uygulama isteyen sitedeki **Uygulamayı indir**'e basar.
+Tarayıcının anahtarı Chrome ve Edge'in kurduğu uygulamada geçerlidir; ötekilerde kapı yeniden çalınır ve aynı adla
+girilince tarayıcıdaki anahtar geçersiz olur.
 
-**Linux** (x64, glibc 2.34+; PulseAudio ya da PipeWire):
+### Windows programı
+
+Windows 10 ve 11 (x64), kurulum yok:
+[diszort-windows-x64.exe](https://github.com/TahaGemici/diszort/releases/latest/download/diszort-windows-x64.exe)
+dosyasını bir klasöre koy, çift tıkla. İmzasız olduğu için tarayıcı ve Windows uyarabilir: dosyayı sakla, ilk açılışta
+**Ek bilgi → Yine de çalıştır**.
+
+Sitenin aynısını kendi penceresinde açar (Microsoft Edge WebView2 ile; bilgisayarda yoksa indirmeyi önerir). Tarayıcıdan
+farkı: izin ve ilk tıklama istemez, https olmayan sunucuda da mikrofonu açar, arka planda yavaşlatılmaz, önde değilken gelen
+mesajda görev çubuğunda yanıp söner. Sunucunun adresi bir kez sorulur, siteden indirildiyse hazır gelir; değiştirmek için
+grup listesinde **Sunucuyu değiştir**. Kendini arka planda günceller, yenisi sonraki açılışta çalışır. Ayarları ve
+anahtarların `%LOCALAPPDATA%\Diszort`'tadır.
+
+### Mac ve telefon
+
+Site uygulama olarak kurulur: kendi simgesi ve penceresi olur, hep sunucunun sürümüdür.
+
+- **Mac:** Safari'de Dosya → Dock'a Ekle; Chrome ve Edge'de adres çubuğundaki yükleme simgesi.
+- **iPhone, iPad:** Safari'de Paylaş → Ana Ekrana Ekle.
+- **Android:** Chrome'un menüsünde Ana ekrana ekle.
+
+### Terminal istemcisi
+
+Linux'ta tarayıcı açmadan, terminalden; web'dekilerin hepsi vardır, yalnızca başkalarının ekranını göstermez (sesi
+gelir). Tek dosya, kurulum yok (x64, glibc 2.34+; PulseAudio ya da PipeWire):
 
 ```sh
 curl -fsSLo diszort https://github.com/TahaGemici/diszort/releases/latest/download/diszort-linux-x64
 chmod +x diszort
 ./diszort
 ```
-
-**Windows 10 ve 11** (x64):
-[diszort-windows-x64.exe](https://github.com/TahaGemici/diszort/releases/latest/download/diszort-windows-x64.exe)
-dosyasını kendi klasörüne koy, çift tıkla. İmzasız olduğu için Windows ilk açılışta uyarabilir: **Ek bilgi → Yine de
-çalıştır**.
 
 İlk açılışta sunucunun adresi sorulur, sonra gruplar listelenir. Ayarlar ve anahtarların programın yanındaki
 `diszort.json`'dadır; klasörü taşıyınca kimliğin de taşınır, başka bir yere bir şey yazılmaz. Program her açılışta
@@ -166,9 +187,9 @@ listeler, `Tab` komutları, adları ve dosya yollarını tamamlar. Pencere 90 s�
 | `ayar` · `ayar mikrofon 2` · `ayar yankı açık` · `aygıtlar` · `dene` | ayarlar, mikrofonu dene |
 | `durum` · `debug` · `güncelle` | bağlantılar, kayıp ve ping, yeni sürüm |
 
-Bilgisayarın sesi paylaşılırken Diszort'un kendi çaldıkları karışmaz: kimse kendini duymaz (Windows'ta 10'un 2004
-sürümünden beri). Ekran 1920×1080'e kadar, 30 kare/sn (`ayar kare 60`) gider; Wayland'de masaüstü hangi ekran olduğunu
-bir kez sorar. Girdi ya da çıktı terminal değilse program satır satır okur ve yazar (betikler için).
+Bilgisayarın sesi paylaşılırken Diszort'un kendi çaldıkları karışmaz: kimse kendini duymaz. Ekran 1920×1080'e kadar, 30
+kare/sn (`ayar kare 60`) gider; Wayland'de masaüstü hangi ekran olduğunu bir kez sorar. Girdi ya da çıktı terminal
+değilse program satır satır okur ve yazar (betikler için).
 
 ## Ses
 
@@ -189,9 +210,10 @@ bir kez sorar. Girdi ya da çıktı terminal değilse program satır satır okur
 ## Sınırlar
 
 - Herkes herkese ayrı akış gönderir: kalabalık kanal ve ekran paylaşımı gönderenin yükleme hızını zorlar.
-- Ekran ve ses paylaşımı tarayıcıya bağlıdır. En iyisi Chrome ve Edge: sekmenin sesi her yerde, bütün bilgisayarın sesi
-  Windows'ta. Firefox ve Safari ekranla ses vermez; ses bir aygıttan alınır (Linux'ta "Monitor of …", Windows'ta "Stereo
-  Karışımı", Mac'te BlackHole gibi bir sanal aygıt). Telefonların çoğu paylaşamaz; izlemek ve dinlemek her yerde olur.
+- Ekran ve ses paylaşımı tarayıcıya bağlıdır. En iyisi Chrome, Edge ve Windows programı: sekmenin sesi her yerde, bütün
+  bilgisayarın sesi Windows'ta. Firefox ve Safari ekranla ses vermez; ses bir aygıttan alınır (Linux'ta "Monitor of …",
+  Windows'ta "Stereo Karışımı", Mac'te BlackHole gibi bir sanal aygıt). Telefonların çoğu paylaşamaz; izlemek ve
+  dinlemek her yerde olur.
 - Doğrudan bağlanamayanların akışı sunucudan (TURN) geçer ve onun bant genişliğini kullanır: ekran en çok 3 Mbit/s, dosya
   ~0,5 MB/sn. Yalnızca IPv4.
 - Konuşma algılayan kulaklıklar (AirPods, Sony, Pixel Buds, Galaxy Buds) sen konuşunca çalan sesi kısar; kulaklığın
@@ -210,18 +232,21 @@ bir kez sorar. Girdi ya da çıktı terminal değilse program satır satır okur
 ```sh
 make        # sunucuyu depodan çalıştır → http://127.0.0.1:8080 (verisi veri/ klasöründe)
 make derle  # sunucu → cikti/diszort-sunucu-linux-x64 (yalnızca Go gerekir)
-make cli    # terminal istemcisi → cikti/diszort-linux-x64 (gerekenler: cli/derle.sh; Windows: make cli-windows)
+make cli    # terminal istemcisi → cikti/diszort-linux-x64 (gerekenler: cli/derle.sh)
+make gui    # Windows programı → cikti/diszort-windows-x64.exe (gerekenler: gui/derle.sh)
 ```
 
-Denemeler (Node 22+): `make sunucu`, `arayuz`, `tarayici`, `cli-dene`, `yanki`, `kayip`; ne denedikleri `Makefile`'da.
+Denemeler (Node 22+): `make sunucu`, `arayuz`, `tarayici`, `cli-dene`, `gui-dene`, `yanki`, `kayip`; ne denedikleri
+`Makefile`'da.
 
 - `sunucu/` Go: web, gruplar, sohbet, signaling, STUN/TURN (Pion), SQLite; çökünce açan, güncelleyen bekçi. WebSocket
   protokolü `sunucu/protokol.go`'da anlatılır.
 - `web/` düz HTML, CSS, JS; derleme adımı yok, sunucuya gömülür.
-- `cli/` Go: uygulama; `ses/` ses motoru, `pulse/` ve `wasapi/` Linux'un ve Windows'un sesi, `gurultu/` RNNoise, `ekran/`
-  ekran yakalama ve VP8.
-- `yenisurum/` sunucuyla terminal istemcisinin ortak güncelleyicisi; `test/` denemeler.
+- `gui/` Go: Windows programı; pencere (Win32) ve içinde sunucunun web arayüzü (WebView2).
+- `cli/` Go: terminal istemcisi; `ses/` ses motoru, `pulse/` ses sunucusu, `gurultu/` RNNoise, `ekran/` ekran yakalama ve
+  VP8.
+- `yenisurum/` sunucunun ve istemcilerin ortak güncelleyicisi; `test/` denemeler.
 
-`main`'e her gönderimde (yalnızca `.md` değişmediyse) GitHub Actions ikisini de derler, bütün denemeleri derlenen
-dosyalarla, Windows sürümünü Windows'ta çalıştırır; hepsi geçerse yeni sürüm çıkar, çalışan sunucular ve istemciler ona
-geçer.
+`main`'e her gönderimde (yalnızca `.md` değişmediyse) GitHub Actions hepsini derler, bütün denemeleri derlenen
+dosyalarla, Windows programınınkileri Windows'ta çalıştırır; hepsi geçerse yeni sürüm çıkar, çalışan sunucular ve
+istemciler ona geçer.

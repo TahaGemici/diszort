@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/TahaGemici/diszort/cli/ekran"
-	"github.com/TahaGemici/diszort/cli/ses"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -65,7 +64,7 @@ func (u *Uygulama) paylasSes(aygit string) {
 	u.motor.Paylasim(true, aygit)
 	u.yayinDegisti()
 	if aygit != "" {
-		u.durum("Ses aygıtı paylaşılıyor: "+ses.AygitAdi(aygit)+" (hoparlöründe çalanlarsa kanaldakiler kendi sesini duyabilir).", false)
+		u.durum("Ses aygıtı paylaşılıyor: "+aygit+" (hoparlöründe çalanlarsa kanaldakiler kendi sesini duyabilir).", false)
 		return
 	}
 	u.durum("Bilgisayarının sesi paylaşılıyor (Diszort'un çaldıkları hariç: kanaldakiler kendi sesini duymaz).", false)
@@ -330,7 +329,7 @@ func (u *Uygulama) kEkranlar(string) {
 	switch ekran.Oturum() {
 	case "wayland":
 		u.ui.Yaz("Wayland: paylaşılacak ekranı (ya da pencereyi) masaüstünün seçim penceresi sorar; seçim hatırlanır." + u.ui.Soluk(" (başka bir ekran seçmek için: /ayar ekran-seçimi sıfırla)"))
-	case "x11", "windows":
+	case "x11":
 		ml, err := ekran.Monitorler()
 		if err != nil {
 			u.durum("Monitörler okunamadı: "+err.Error(), true)

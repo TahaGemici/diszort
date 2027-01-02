@@ -8,8 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// Tuş okuma: terminalden gelen baytlar tuş adlarına, harflere ve yapıştırılan metne çevrilir (Windows'ta
-// tuş olayları: wintus.go).
+// Tuş okuma: terminalden gelen baytlar tuş adlarına, harflere ve yapıştırılan metne çevrilir.
 //
 // Tuş adları: enter, tab, shift+tab, esc, geri, sil, sol, sag, yukari, asagi, bas, son, sayfa-yukari,
 // sayfa-asagi, f6; değiştiriciyle alt+, ctrl+, shift+ önekli (ör. alt+yukari, alt+m, ctrl+c);

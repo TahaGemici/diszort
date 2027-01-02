@@ -7,11 +7,6 @@ import (
 	"syscall"
 )
 
-// İşletim sistemine bağlı küçük işler, Linux (Windows'unkiler: sistem_windows.go).
-
-// programAdi: programı kullanıcı nasıl çağırır (iletilerde).
-func programAdi() string { return "./diszort" }
-
 // tekKopya: aynı klasörde ikinci bir Diszort açılmasın (ikisi de aynı ayar dosyasına yazardı). Kilit süreç
 // bitince kendiliğinden kalkar; dönen işlev daha önce bırakır.
 func tekKopya(ayarDosyasi string) (func(), error) {
@@ -25,10 +20,6 @@ func tekKopya(ayarDosyasi string) (func(), error) {
 	}
 	return func() { d.Close() }, nil
 }
-
-func kapanmadanBekle() {} // Windows'ta programla birlikte penceresi de kapanabilir
-
-func eskileriSil() {} // Windows'ta güncellemeden sonra eski program dosyası kalır
 
 // indirmeKlasoru: XDG İndirilenler klasörü (~/Downloads, ~/İndirilenler…).
 func indirmeKlasoru() string {
@@ -55,24 +46,6 @@ func indirmeKlasoru() string {
 	}
 	return "."
 }
-
-// indirilenIsareti: Linux'ta indirilen dosyaya işaret konmaz (Windows: internetten geldiği yazılır).
-func indirilenIsareti(yol string) {}
-
-// gizliYaz: yalnızca bu kullanıcının okuyabildiği dosya.
-func gizliYaz(yol string, veri []byte) error {
-	if err := os.WriteFile(yol, veri, 0o600); err != nil {
-		return err
-	}
-	os.Chmod(yol, 0o600)
-	return nil
-}
-
-// adDegistir: dosyayı yeni adına taşı (varsa üstüne).
-func adDegistir(eski, yeni string) error { return os.Rename(eski, yeni) }
-
-// yerineKoy: indirilen yeni sürümü program dosyasının yerine koy.
-func yerineKoy(yeni, program string) error { return os.Rename(yeni, program) }
 
 // yenidenBaslat: güncellenen programı aynı terminalde, aynı argümanlarla yeniden başlat. Yeni süreç
 // açılışta yeniden güncellemeye bakmaz (bir şey ters giderse döngüye girmesin).

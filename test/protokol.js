@@ -306,14 +306,18 @@ const DENEMELER = {
 		const sayfa = await fetch(s.adres + '/');
 		assert.match(sayfa.headers.get('content-type'), /text\/html/);
 		assert.match(sayfa.headers.get('content-security-policy'), /default-src 'self'/);
-		// Sayfadaki betik ve stiller gerçekten sunulur; değişmediyse yeniden indirilmez.
-		const dosyalar = [...(await sayfa.text()).matchAll(/(?:src|href)="\/?([\w.]+\.(?:js|css|svg))"/g)].map((x) => '/' + x[1]);
+		// Sayfadaki betik, stil ve simgeler gerçekten sunulur; değişmediyse yeniden indirilmez.
+		const dosyalar = [...(await sayfa.text()).matchAll(/(?:src|href)="(\/[\w.]+)"/g)].map((x) => x[1]);
 		assert.ok(dosyalar.length > 10, String(dosyalar));
-		for (const d of [...dosyalar, '/favicon.ico']) assert.equal((await fetch(s.adres + d)).status, 200, d);
+		for (const d of dosyalar) assert.equal((await fetch(s.adres + d)).status, 200, d);
 		const etag = sayfa.headers.get('etag');
 		assert.equal((await fetch(s.adres + '/', { headers: { 'If-None-Match': etag } })).status, 304);
 		for (const d of ['/../../etc/passwd', '/yok.html']) assert.equal((await fetch(s.adres + d)).status, 404);
 		assert.equal((await fetch(s.adres + '/', { method: 'POST' })).status, 405);
+		// Programlar son sürümden iner; Windows programı indiği sunucuyu tanısın diye adres de gönderilir.
+		const indir = await fetch(s.adres + '/indir/windows', { redirect: 'manual' });
+		assert.match(indir.headers.get('location'), /^https:\/\/github\.com\/.+\/releases\/latest\/download\/diszort-windows-x64\.exe$/);
+		assert.deepEqual([indir.status, indir.headers.get('referrer-policy')], [302, 'origin']);
 		assert.deepEqual(await s.saglik(), { durum: 'tamam', surum: (await s.saglik()).surum, grup: 1, cevrimici: 1, seste: 0, disIp: MAKINE_IP });
 	},
 

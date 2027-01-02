@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/TahaGemici/diszort/web"
+	"github.com/TahaGemici/diszort/yenisurum"
 	"github.com/gorilla/websocket"
 )
 
@@ -86,8 +87,17 @@ var turler = map[string]string{
 	".css":  "text/css; charset=utf-8",
 	".svg":  "image/svg+xml",
 	".ico":  "image/x-icon",
+	".png":  "image/png",
 	".txt":  "text/plain; charset=utf-8",
 	".wasm": "application/wasm",
+
+	".webmanifest": "application/manifest+json",
+}
+
+// programlar: sayfadaki indirme bağlantıları (web/uygulamalar.js). Sunucunun kendini güncellediği yayına yönlenir.
+var programlar = map[string]string{
+	"/indir/linux":   "diszort-linux-x64",
+	"/indir/windows": "diszort-windows-x64.exe",
 }
 
 func webDosyalari() map[string]*webDosyasi {
@@ -150,6 +160,13 @@ func (s *sunucu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		govde := s.saglik()
 		s.kilit.Unlock()
 		jsonYanit(w, govde)
+		return
+	}
+	if dosya := programlar[r.URL.Path]; dosya != "" {
+		// Windows, inen dosyanın yanına geldiği siteyi yazar; program hangi sunucuya bağlanacağını ondan anlar
+		// (gui/sunucu.go).
+		w.Header().Set("Referrer-Policy", "origin")
+		http.Redirect(w, r, yenisurum.Calisan{Depo: depo}.Adres()+"/"+dosya, http.StatusFound)
 		return
 	}
 	d := s.dosyalar[r.URL.Path]

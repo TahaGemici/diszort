@@ -8,6 +8,8 @@
 <title>Diszort</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/simge.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <!-- Aşağıdakilerden biri inemezse (ağ koptu, sunucu güncelleniyor) sayfa boş kalmasın: kendini yeniler. -->
 <script>addEventListener('error', (e) => e.target.matches?.('script, [rel=stylesheet]') && setTimeout(() => location.reload(), 2000), true)</script>
 <link rel="stylesheet" href="/stil.css">
@@ -30,6 +32,7 @@
 <script src="/olcum.js" defer></script>
 <script src="/debug.js" defer></script>
 <script src="/ayarlar.js" defer></script>
+<script src="/uygulamalar.js" defer></script>
 <script src="/ana.js" defer></script>
 </head>
 <body>
@@ -44,6 +47,8 @@
 		<h2 id="gruplar-baslik" class="baslik">Gruplar</h2>
 		<div id="gruplar" class="grup-listesi"></div>
 		<p id="gruplar-durum" class="durum" role="status" aria-live="polite"></p>
+		<button class="dugme genis ikincil uygulamalar-ac" type="button">Uygulamayı indir</button>
+		<button id="sunucu-degistir" class="dugme genis ikincil" type="button">Sunucuyu değiştir</button>
 	</section>
 	<form id="giris" class="giris-kart" hidden>
 		<button id="gruplara-don" class="ikon-dugme kart-kose" type="button" aria-label="Gruplara dön" title="Gruplara dön" data-ikon="geri"></button>
@@ -83,6 +88,7 @@
 				<button id="ses-ekle" class="ikon-dugme kucuk" type="button" title="Sesli kanal ekle" aria-label="Sesli kanal ekle" data-ikon="arti"></button>
 			</div>
 			<div id="ses-kanallari"></div>
+			<button class="kanal uygulamalar-ac" type="button"><span data-ikon="indir"></span>Uygulamayı indir</button>
 		</div>
 
 		<!-- Sesli kanaldayken: bağlantının durumu, ayrılma -->
@@ -205,6 +211,38 @@
 				<option value="1">1 günden eski</option>
 			</select>
 			<button id="temizle" class="dugme genis tehlike" type="button">Sohbeti temizle</button>
+		</section>
+	</div>
+</div>
+
+<!-- Tarayıcı sekmesi dışında Diszort; ziyaretçinin sistemi en üste alınır (uygulamalar.js) -->
+<div id="uygulamalar" class="pencere" hidden>
+	<div class="pencere-kart" role="dialog" aria-modal="true" aria-labelledby="uygulamalar-baslik">
+		<header class="pencere-ust">
+			<h2 id="uygulamalar-baslik">Uygulamalar</h2>
+			<button class="ikon-dugme" type="button" aria-label="Kapat" data-ikon="x" data-kapat></button>
+		</header>
+		<section class="pencere-bolum" data-sistem="windows">
+			<h3>Windows 10 ve 11</h3>
+			<p class="not">Tek dosya, kurulum yok: bir klasöre koy, çift tıkla. Kendini günceller. Sunucunun adresini sorarsa: <b id="sunucu-adresi" class="tek-secim"></b></p>
+			<a class="dugme genis" href="/indir/windows" referrerpolicy="origin">Windows programını indir</a>
+			<p class="not">İmzasız olduğu için tarayıcı ve Windows uyarabilir: dosyayı sakla, ilk açılışta Ek bilgi → Yine de çalıştır.</p>
+		</section>
+		<section class="pencere-bolum" data-sistem="sayfa">
+			<h3>Mac ve telefon</h3>
+			<p class="not">Bu sayfa uygulama olarak kurulur: kendi simgesi ve penceresi olur.</p>
+			<button id="sayfayi-kur" class="dugme genis" type="button" hidden>Bu cihaza kur</button>
+			<dl class="bilgi-listesi">
+				<dt>Mac (Safari)</dt><dd>Dosya → Dock'a Ekle</dd>
+				<dt>iPhone, iPad</dt><dd>Paylaş → Ana Ekrana Ekle</dd>
+				<dt>Chrome, Edge</dt><dd>adres çubuğundaki ya da menüdeki yükleme simgesi</dd>
+			</dl>
+		</section>
+		<section class="pencere-bolum" data-sistem="linux">
+			<h3>Linux (terminal)</h3>
+			<p class="not">Tek dosya, kurulum yok; kendini günceller. Buradakilerin hepsi vardır, yalnızca başkalarının ekranı görünmez (sesi gelir).</p>
+			<pre id="linux-komutu" class="komut tek-secim"></pre>
+			<div class="pencere-dugmeler"><button id="linux-kopyala" class="dugme ikincil" type="button">Kopyala</button></div>
 		</section>
 	</div>
 </div>

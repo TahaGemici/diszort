@@ -154,6 +154,21 @@ module.exports = {
 		denetle('seçtirmeden reddeden tarayıcıda (masaüstü kipindeki telefon) söylenir, düğme gizlenir', !s.gorunur('yayin-ac') && /izin vermiyor/.test(s.durum()), s.durum());
 	},
 
+	'Windows programına ekranın seçilmekte olduğu, bitince ya da vazgeçilince de bittiği haber verilir': async () => {
+		const s = await girisli({ program: true });
+		await s.seseGir([]);
+		const haberler = async (tur) => {
+			s.oc.programa.length = 0;
+			await s.paylas(tur);
+			return s.oc.programa.join();
+		};
+		const beklenen = 'ekran-seciliyor,ekran-secildi';
+		denetle('seçilince', (await haberler('Ekranını paylaş')) === beklenen && yayinVar(s), s.oc.programa.join());
+		await kartDugmesi(s, 'Durdur');
+		s.oc.ekranReddet = true;
+		denetle('vazgeçilince', (await haberler('Ekransız paylaş')) === beklenen && !yayinVar(s), s.oc.programa.join());
+	},
+
 	'ses aygıtının seçimi (ekranın sesini vermeyen Firefox, Safari)': async () => {
 		const s = await kanalda([MIK, MONITOR, MONITOR2]);
 		const secim = s.id('ses-kaynagi-aygit');

@@ -82,6 +82,8 @@ button:disabled { cursor: not-allowed; }
 .dugme.tehlike { background: var(--tehlike); }
 .dugme.tehlike:enabled:hover { background: var(--tehlike-koyu); }
 .dugme.genis { width: 100%; margin-top: 12px; padding: 11px; font-size: 15px; }
+a.dugme { display: block; text-align: center; text-decoration: none; }
+a.dugme:hover { background: var(--vurgu-koyu); }
 .dugme:disabled { opacity: 0.5; }
 
 .ikon-dugme {
@@ -261,6 +263,7 @@ input[type="range"] { margin: 0; accent-color: var(--vurgu); }
 .kanal .ikon { width: 18px; height: 18px; opacity: 0.75; }
 .kanal .etiket { margin-left: auto; }
 .kanal .rozet { background: var(--tehlike); color: #fff; font-weight: 700; }
+.kanal.uygulamalar-ac { width: 100%; margin-top: 20px; font-size: 13px; }
 /* Silme ve atma düğmeleri fareyle üzerine gelince (dokunmatikte her zaman) görünür. */
 .kanal-sil { position: absolute; right: 4px; }
 .kanal-sil, .uye-at { opacity: 0; }
@@ -506,6 +509,10 @@ audio.onizleme { width: min(400px, 100%); }
 
 .bilgi-listesi { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin-top: 0; font-size: 14px; color: var(--soluk); }
 .bilgi-listesi dd { margin: 0; color: var(--parlak); font-variant-numeric: tabular-nums; }
+
+/* Terminale yapıştırılacak komut; bir tıklamayla bütünü seçilir. */
+.komut { margin-top: 0; padding: 10px 12px; border-radius: 8px; background: var(--zemin); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tek-secim { user-select: all; }
 
 .debug-tablo { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .debug-tablo :is(th, td) { padding: 7px 0 7px 12px; text-align: right; vertical-align: top; white-space: nowrap; }

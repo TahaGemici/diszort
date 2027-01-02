@@ -32,12 +32,12 @@ func surumVer(t *testing.T, s, c, indirme string) {
 func TestGuncelleme(t *testing.T) {
 	yeniIcerik := []byte("#!/bin/sh\necho yeni surum\n")
 	ozet := sha256.Sum256(yeniIcerik)
-	bilgi := yenisurum.Bilgi{Surum: "v99.01.01_10_00", Commit: "bbbbbbb", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
+	bilgi := yenisurum.Bilgi{Surum: "v99.01.01_10_00", Commit: "bbbbbbb", Sha256: map[string]string{yayinDosyasi: hex.EncodeToString(ozet[:])}}
 	sunucu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch filepath.Base(r.URL.Path) {
 		case "surum.json":
 			json.NewEncoder(w).Encode(bilgi)
-		case varlikAdi():
+		case yayinDosyasi:
 			w.Write(yeniIcerik)
 		default:
 			http.NotFound(w, r)
@@ -58,12 +58,12 @@ func TestGuncelleme(t *testing.T) {
 	if b, _ := os.ReadFile(program); string(b) != string(yeniIcerik) {
 		t.Fatalf("dosya değişmedi: %q", b)
 	}
-	if fi, _ := os.Stat(program); !windowsMu && fi.Mode().Perm()&0o100 == 0 {
+	if fi, _ := os.Stat(program); fi.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("çalıştırılabilir değil: %v", fi.Mode())
 	}
 	// Özet tutmazsa: eski dosya kalır, geçici dosya silinir.
 	os.WriteFile(program, []byte("eski"), 0o755)
-	bilgi.Sha256[varlikAdi()] = "00"
+	bilgi.Sha256[yayinDosyasi] = "00"
 	s, _ = calisan().Son(5 * time.Second)
 	if err := dosyayiGuncelle(s, program); err == nil {
 		t.Fatal("özet tutmadığı hâlde güncellendi")
@@ -93,7 +93,7 @@ func TestGuncelleme(t *testing.T) {
 func TestAyniAndaIkiGuncelleme(t *testing.T) {
 	icerik := bytes.Repeat([]byte("yeni sürüm\n"), 10000)
 	ozet := sha256.Sum256(icerik)
-	s := &yenisurum.Bilgi{Surum: "v99.01.01_10_00", Sha256: map[string]string{varlikAdi(): hex.EncodeToString(ozet[:])}}
+	s := &yenisurum.Bilgi{Surum: "v99.01.01_10_00", Sha256: map[string]string{yayinDosyasi: hex.EncodeToString(ozet[:])}}
 	var kacinci atomic.Int32
 	geldi := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
 	birak := [2]chan struct{}{make(chan struct{}), make(chan struct{})}

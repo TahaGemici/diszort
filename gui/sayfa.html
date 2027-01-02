@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Diszort</title>
+<style>
+	/* Web arayüzünün giriş ekranıyla aynı görünüm (web/stil.css). */
+	* { box-sizing: border-box; }
+	body {
+		min-height: 100vh;
+		margin: 0;
+		display: grid;
+		place-items: center;
+		background:
+			radial-gradient(900px 600px at 15% 10%, rgba(88, 101, 242, 0.35), transparent 60%),
+			radial-gradient(700px 500px at 90% 90%, rgba(35, 165, 90, 0.18), transparent 60%),
+			#1e1f22;
+		color: #dbdee1;
+		font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+	}
+	form { width: min(400px, 92vw); padding: 28px; border-radius: 14px; background: #2b2d31; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55); }
+	svg { display: block; width: 56px; margin: auto; }
+	h1 { margin: 10px 0 18px; color: #f2f3f5; font-size: 22px; text-align: center; }
+	label { display: block; margin-bottom: 8px; color: #949ba4; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+	input { width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; outline: none; background: #1e1f22; color: inherit; font: inherit; }
+	input:focus { border-color: #5865f2; }
+	button { width: 100%; margin-top: 12px; padding: 11px; border: 0; border-radius: 7px; background: #5865f2; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+	button:hover { background: #4752c4; }
+	p { min-height: 19px; margin: 12px 0 0; color: #949ba4; font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+</style>
+<form>
+	<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6.5" fill="#5865f2"/><g transform="translate(12 12.3) scale(0.84) translate(-12 -12)"><path fill="#fff" fill-rule="evenodd" d="M6.6 4.9C9.6 5.9 14.4 5.9 17.4 4.9C19.4 5.6 20.6 7.2 21.2 9.6C22 12.6 21.9 15.4 21.2 17.3C20 18.4 18.6 19.1 17.3 19.4L16.3 17.9C13.5 18.6 10.5 18.6 7.7 17.9L6.7 19.4C5.4 19.1 4 18.4 2.8 17.3C2.1 15.4 2 12.6 2.8 9.6C3.4 7.2 4.6 5.6 6.6 4.9ZM7.35 12.5a1.65 1.85 0 1 0 3.3 0a1.65 1.85 0 1 0 -3.3 0ZM13.35 12.5a1.65 1.85 0 1 0 3.3 0a1.65 1.85 0 1 0 -3.3 0Z"/></g><path d="M5.6 5.6 18.4 18.4M18.4 5.6 5.6 18.4" stroke="#5865f2" stroke-width="3" stroke-linecap="round"/><path d="M5.6 5.6 18.4 18.4M18.4 5.6 5.6 18.4" stroke="#f23f43" stroke-width="1.75" stroke-linecap="round"/></svg>
+	<h1>Diszort</h1>
+	<label for="adres">Sunucu adresi</label>
+	<input id="adres" value="{{adres}}" placeholder="https://chat.ornek.com" spellcheck="false" required autofocus>
+	<button>Bağlan</button>
+	<p role="status">{{ileti}}</p>
+</form>
+<script>
+	document.querySelector('form').onsubmit = (e) => {
+		e.preventDefault();
+		const ileti = (s) => (document.querySelector('p').textContent = s);
+		const adres = document.querySelector('input').value.trim();
+		try {
+			const { origin } = new URL(adres.includes('://') ? adres : 'https://' + adres);
+			if (!/^https?:[^%]+$/.test(origin)) throw 0; // "a b" https://a%20b olur
+			chrome.webview.postMessage('baglan ' + origin);
+			ileti('Bağlanılıyor…');
+		} catch {
+			ileti('Adres anlaşılmadı. Örnek: https://chat.ornek.com');
+		}
+	};
+</script>

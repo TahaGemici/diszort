@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// Tam ekranın çizimi kendi goroutine'inde yazılır: terminal bir süre yazdırmazsa (Windows konsolunda
-// fareyle yazı seçilirken, tıkanan bir ssh'ta) olay döngüsü, yani ses ve bağlantı, onu beklemez.
-// Yazılamamış kare yenisiyle değişir; yalnızca değişen satırlar yazılır.
+// Tam ekranın çizimi kendi goroutine'inde yazılır: terminal bir süre yazdırmazsa (tıkanan ssh, Ctrl+S) olay
+// döngüsü, yani ses ve bağlantı, onu beklemez. Yazılamamış kare yenisiyle değişir; yalnızca değişen
+// satırlar yazılır.
 
 type ekranKaresi struct {
 	satirlar       []string

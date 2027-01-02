@@ -3,9 +3,8 @@ package ses
 // Opus kodlayıcı ve çözücü (libopus, programa gömülü).
 
 /*
-#cgo linux CFLAGS: -I/usr/include/opus
-#cgo linux LDFLAGS: -Wl,-Bstatic -lopus -Wl,-Bdynamic -lm
-#cgo windows LDFLAGS: -lopus -lm
+#cgo CFLAGS: -I/usr/include/opus
+#cgo LDFLAGS: -Wl,-Bstatic -lopus -Wl,-Bdynamic -lm
 #include <opus.h>
 
 // Tarayıcıların (libwebrtc) ayarları: değişken bit hızı, kayba karşı kendi yedeği (FEC) açık, sessizlikte

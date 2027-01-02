@@ -161,10 +161,10 @@ func (a *Ayar) Kaydet() error {
 		return err
 	}
 	gecici := a.yol + ".yeni"
-	if err := gizliYaz(gecici, append(b, '\n')); err != nil {
+	if err := os.WriteFile(gecici, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return adDegistir(gecici, a.yol)
+	return os.Rename(gecici, a.yol)
 }
 
 // adresDuzelt: "chat.ornek.com" → "https://chat.ornek.com". Tarayıcının adres çubuğundan kopyalanan

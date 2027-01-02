@@ -37,7 +37,7 @@ func TestAyarKaydi(t *testing.T) {
 	if ham, _ := os.ReadFile(yol); strings.Contains(string(ham), "geçilen") || strings.Contains(string(ham), "öntanımlı") {
 		t.Fatalf("boş kayıtlar da yazıldı: %s", ham)
 	}
-	if bilgi, _ := os.Stat(yol); !windowsMu && bilgi.Mode().Perm() != 0o600 {
+	if bilgi, _ := os.Stat(yol); bilgi.Mode().Perm() != 0o600 {
 		t.Fatalf("izin %v", bilgi.Mode().Perm())
 	}
 }

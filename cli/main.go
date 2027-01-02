@@ -1,7 +1,6 @@
 // Diszort terminal istemcisi (CLI): tarayıcı açmadan Diszort. Tek dosya, kurulum yok; ayarlar programın
 // yanındaki diszort.json'da. Web istemcisiyle aynı protokolü konuşur. Solda sohbet, sağda komutlar
-// (tamekran.go, bolme.go); terminal değilken (betik, deneme) satır satır okur ve yazar. İşletim
-// sistemine göre değişenler: *_linux.go, *_windows.go.
+// (tamekran.go, bolme.go); terminal değilken (betik, deneme) satır satır okur ve yazar.
 package main
 
 import (
@@ -23,17 +22,17 @@ var (
 	depo   = "TahaGemici/diszort"
 )
 
-const yardimMetni = `%[1]s — terminalden Diszort
+const yardimMetni = `%s — terminalden Diszort
 
-  %[2]s                      ayar dosyasındaki sunucuya bağlanır (ilk açılışta sorulur)
-  %[2]s https://sunucu/…     o sunucuya bağlanır (grubun adresi, …/#grup da olur)
-  %[2]s --guncelle           son sürüme günceller (açılışta zaten kendiliğinden güncellenir)
-  %[2]s --surum              sürümü yazar
+  ./diszort                      ayar dosyasındaki sunucuya bağlanır (ilk açılışta sorulur)
+  ./diszort https://sunucu/…     o sunucuya bağlanır (grubun adresi, …/#grup da olur)
+  ./diszort --guncelle           son sürüme günceller (açılışta zaten kendiliğinden güncellenir)
+  ./diszort --surum              sürümü yazar
 
 Solda sohbet (yazdığın mesaj olarak gider), sağda komutlar; aralarında Alt+←/→ ya da F6. Komut
 bölmesinde "yardım" komutları listeler. Sohbette: Alt+↑/↓ kanal, ↑/↓ ve PgUp/PgDn kaydır, Esc en alta,
 Alt+M mikrofon, Alt+D sağırlaştır. Ctrl+C: kapatır.
-Ayarlar: %[3]s
+Ayarlar: %s
 `
 
 func surumYazisi() string {
@@ -53,7 +52,6 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		kapanmadanBekle()
 		os.Exit(1)
 	}
 }
@@ -71,7 +69,7 @@ func calistir(argv []string, ayarDosyasi string) error {
 			fmt.Println(surumYazisi())
 			return nil
 		case "--yardim", "-h", "--help":
-			fmt.Printf(yardimMetni, surumYazisi(), programAdi(), ayarDosyasi)
+			fmt.Printf(yardimMetni, surumYazisi(), ayarDosyasi)
 			return nil
 		case "--guncelle":
 			yeni, err := guncelle(nil, func(m string) { fmt.Println(m) })
@@ -86,7 +84,7 @@ func calistir(argv []string, ayarDosyasi string) error {
 			return nil
 		}
 		if strings.HasPrefix(a, "-") {
-			return fmt.Errorf("bilinmeyen seçenek: %s (%s --yardim)", a, programAdi())
+			return errors.New("bilinmeyen seçenek: " + a + " (./diszort --yardim)")
 		}
 		var ok bool
 		if sunucu, grup, ok = adresDuzelt(a); !ok {
@@ -103,15 +101,12 @@ func calistir(argv []string, ayarDosyasi string) error {
 		return fmt.Errorf("ayar dosyası okunamadı (%s): %w", ayarDosyasi, err)
 	}
 	betik := os.Getenv("DISZORT_BETIK") == "1" || !terminalMi()
-	if !betik {
-		eskileriSil()
-		if acilistaGuncelle(ayar) {
-			return errYenidenBaslat
-		}
+	if !betik && acilistaGuncelle(ayar) {
+		return errYenidenBaslat
 	}
 	if sunucu == "" && ayar.Sunucu == "" {
 		if betik {
-			return errors.New("sunucu adresi verilmeli: " + programAdi() + " https://sunucu")
+			return errors.New("sunucu adresi verilmeli: ./diszort https://sunucu")
 		}
 		fmt.Println("Diszort — ilk açılış.\nSunucunun adresini yapıştır (ör. https://chat.ornek.com).")
 		satir, err := satirOku("Adres: ")
@@ -142,14 +137,7 @@ func calisan() yenisurum.Calisan {
 	return yenisurum.Calisan{Surum: surum, Commit: commit, Depo: depo}
 }
 
-// varlikAdi: yayınlanan dosyalardan bu sisteminki.
-func varlikAdi() string {
-	ad := "diszort-" + runtime.GOOS + "-x64"
-	if windowsMu {
-		ad += ".exe"
-	}
-	return ad
-}
+const yayinDosyasi = "diszort-linux-x64"
 
 // guncelle: programı son sürümle değiştir (s: önceden alınmış sürüm bilgisi; nil: şimdi sorulur).
 // Dönüş: yeni sürümün adı ("" = zaten son sürüm).
@@ -185,12 +173,12 @@ func programYolu() (string, error) {
 
 // dosyayiGuncelle: sürümün dosyasını indirip program dosyasının yerine koy (olmazsa eskisi yerinde kalır).
 func dosyayiGuncelle(s *yenisurum.Bilgi, program string) error {
-	yeni, err := calisan().Indir(s, varlikAdi(), filepath.Dir(program))
+	yeni, err := calisan().Indir(s, yayinDosyasi, filepath.Dir(program))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(yeni) // yerine konduysa artık yok
-	return yerineKoy(yeni, program)
+	return os.Rename(yeni, program)
 }
 
 // acilistaGuncelle: yeni sürüm yayınlandıysa indirir, özetini denetler, kendini değiştirir. Dönüş:

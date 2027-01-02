@@ -1,5 +1,3 @@
-//go:build linux
-
 // Package deneme: Go denemeleri için geçici bir PulseAudio (yalnızca _test.go dosyaları kullanır).
 package deneme
 

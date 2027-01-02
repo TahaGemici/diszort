@@ -123,7 +123,7 @@ module.exports = {
 	},
 
 	'Android: arka planda donmasın diye sessiz bir ses çalar; takılan ses onarılır': async () => {
-		const s = await girisli({ dokunmatik: true, android: true });
+		const s = await girisli({ dokunmatik: true, sistem: 'Linux; Android 14; Pixel 8' });
 		const { oc, d, w } = s;
 		await s.seseGir();
 		const oge = () => d.querySelector('#ses-akislari audio[loop]');
@@ -169,7 +169,7 @@ module.exports = {
 
 	"Android: kulaklıkta yankı engelleme istenmez, Bluetooth'ta telefonun mikrofonu kullanılır": async () => {
 		const YANKILI = { ...GIRILMIS, 'ses-ayarlari': '{"yankiEngel":true}' };
-		const s = await girisli({ dokunmatik: true, android: true, depo: YANKILI });
+		const s = await girisli({ dokunmatik: true, sistem: 'Linux; Android 14; Pixel 8', depo: YANKILI });
 		const { oc, w } = s;
 		// Chrome Android'in mikrofon listesi (sabit adlar).
 		const TELEFON = [

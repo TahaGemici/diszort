@@ -37,17 +37,10 @@ func TestDosyaYolundaArti(t *testing.T) {
 	if err := os.WriteFile(yol, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if v := yolAc(dosyaAdresi(yol)); v != yol {
+	adres := url.URL{Scheme: "file", Path: yol} // dosya yöneticisinden yapıştırılınca böyle gelebilir
+	if v := yolAc(adres.String()); v != yol {
 		t.Fatalf("%q", v)
 	}
-}
-
-// dosyaAdresi: yolun file:// hali (dosya yöneticisinden yapıştırılınca böyle gelebilir).
-func dosyaAdresi(yol string) string {
-	if windowsMu {
-		yol = "/" + filepath.ToSlash(yol)
-	}
-	return (&url.URL{Scheme: "file", Path: yol}).String()
 }
 
 // Tab: boşluklu kanal adı, boşluklu ve kesme işaretli dosya yolları; tamamlanan yol doğru okunur.
@@ -69,11 +62,7 @@ func TestTamamlama(t *testing.T) {
 	for _, ad := range []string{"Film1.mkv", "film2.mkv"} {
 		os.WriteFile(filepath.Join(harfler, ad), nil, 0o600)
 	}
-	yolu, sayi := "/dosya "+harfler+"/", 2
-	if windowsMu {
-		yolu += "film" // orada harfin büyüğü küçüğü bir
-	}
-	if y, o := u.tamamla("/dosya " + harfler + "/"); !strings.EqualFold(y, yolu) || len(o) != sayi {
+	if y, o := u.tamamla("/dosya " + harfler + "/"); y != "/dosya "+harfler+"/" || len(o) != 2 {
 		t.Errorf("%q %v", y, o)
 	}
 	klasor := filepath.Join(t.TempDir(), "Ali'nin Arşivi")
@@ -81,14 +70,10 @@ func TestTamamlama(t *testing.T) {
 	dosya := filepath.Join(klasor, `tatil "2026" \ yaz.txt`)
 	kacir := strings.NewReplacer(" ", `\ `, "'", `\'`).Replace
 	girdiler := []string{"/dosya " + filepath.Dir(klasor) + "/Al", "/dosya " + kacir(klasor) + "/ta", "/dosya " + kacir(klasor[:len(klasor)-3]), `/dosya "` + klasor + `/ta`}
-	if windowsMu {
-		dosya = filepath.Join(klasor, "tatil 2026'da.txt")
-		girdiler = []string{"/dosya " + filepath.Dir(klasor) + `\al`, `/dosya "` + klasor + `\TA`, `/dosya "` + klasor[:len(klasor)-3], `/dosya "` + klasor + `"\ta`}
-	}
 	os.WriteFile(dosya, []byte("x"), 0o600)
 	for _, girdi := range girdiler {
 		y, _ := u.tamamla(girdi)
-		if strings.HasSuffix(y, "/") || strings.HasSuffix(y, `\`) { // klasör tamamlandı: içindeki dosya
+		if strings.HasSuffix(y, "/") { // klasör tamamlandı: içindeki dosya
 			y, _ = u.tamamla(y)
 		}
 		yollar := yollariAyir(strings.TrimPrefix(y, "/dosya "))

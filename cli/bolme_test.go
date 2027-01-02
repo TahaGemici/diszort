@@ -141,7 +141,7 @@ func TestBolmeKaydirma(t *testing.T) {
 	}
 }
 
-// tikaliTerminal: açılana kadar yazdırmayan terminal (Windows konsolunda fareyle seçim).
+// tikaliTerminal: açılana kadar yazdırmayan terminal (Ctrl+S).
 type tikaliTerminal struct {
 	ac  chan struct{}
 	alt strings.Builder

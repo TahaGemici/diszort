@@ -212,6 +212,7 @@ function istekGeldi({ id, ad, kayitli }) {
 	$('istekler').append(kart);
 	istekler.set(id, kart);
 	sesCal('kapi');
+	haberVer();
 }
 function istekSil(id) {
 	istekler.get(id)?.remove();

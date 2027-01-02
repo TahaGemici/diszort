@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -17,7 +19,7 @@ type TamEkran struct {
 	u      *Uygulama
 	bolme  *komutBolmesi
 	yazici *ekranYazici
-	geriAl func() // terminali eski haline getirir
+	eski   *term.State // terminalin açılıştan önceki hali
 
 	tamGen, yuk   int  // pencerenin boyutu
 	gen           int  // sohbet bölmesinin genişliği
@@ -55,11 +57,10 @@ func yeniTamEkran(u *Uygulama) *TamEkran {
 // ---------------------------------------------------------------- terminal
 
 func (e *TamEkran) Baslat() error {
-	geriAl, err := hamKip()
-	if err != nil {
+	var err error
+	if e.eski, err = term.MakeRaw(int(os.Stdin.Fd())); err != nil {
 		return err
 	}
-	e.geriAl = geriAl
 	boyutAl := func() {
 		if g, y, err := term.GetSize(int(os.Stdout.Fd())); err == nil && g > 0 && y > 0 {
 			e.boyutla(g, y)
@@ -67,14 +68,15 @@ func (e *TamEkran) Baslat() error {
 		}
 	}
 	boyutAl()
-	// Ayrı ekran (çıkınca terminal eski haline döner), satır taşması kapalı (düzen bozulmasın).
-	os.Stdout.WriteString("\x1b[?1049h\x1b[?7l" + yapistirmaAc)
+	// Ayrı ekran (çıkınca terminal eski haline döner), satır taşması kapalı (düzen bozulmasın), yapıştırılan
+	// metin tek parça gelsin.
+	os.Stdout.WriteString("\x1b[?1049h\x1b[?7l\x1b[?2004h")
 	e.yazici = yeniEkranYazici(os.Stdout)
 	u := e.u
 	kapat := func() { u.calistir(func() { u.bitir(nil) }) }
-	boyutuIzle(func() { u.calistir(boyutAl) })
-	kapanisiIzle(kapat)
-	go tuslariDinle(tusAlici{
+	isaretGelince(func() { u.calistir(boyutAl) }, syscall.SIGWINCH)
+	isaretGelince(kapat, syscall.SIGTERM, syscall.SIGHUP)
+	go tuslariOku(os.Stdin, tusAlici{
 		Tus:      func(ad string) { u.calistir(func() { e.tus(ad) }) },
 		Harf:     func(r rune) { u.calistir(func() { e.yaz(string(r)) }) },
 		Yapistir: func(s string) { u.calistir(func() { e.yapistir(s) }) },
@@ -83,21 +85,31 @@ func (e *TamEkran) Baslat() error {
 	return nil
 }
 
-// Bitir: terminali eski haline getir. Terminal yazdırmıyorsa (Windows'ta seçim açık kalmış) çıkış onu
-// beklemez.
+// isaretGelince: sinyallerden biri geldikçe f (başka bir goroutine'den).
+func isaretGelince(f func(), sinyaller ...os.Signal) {
+	gelen := make(chan os.Signal, 4)
+	signal.Notify(gelen, sinyaller...)
+	go func() {
+		for range gelen {
+			f()
+		}
+	}()
+}
+
+// Bitir: terminali eski haline getir. Terminal yazdırmıyorsa (tıkanan ssh, Ctrl+S) çıkış onu beklemez.
 func (e *TamEkran) Bitir() {
 	tamam := make(chan struct{})
 	go func() {
 		defer close(tamam)
 		if e.yazici.kapat(time.Second) {
-			os.Stdout.WriteString("\x1b[0m" + yapistirmaKapat + "\x1b[?7h\x1b[?25h\x1b[?1049l")
+			os.Stdout.WriteString("\x1b[0m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
 		}
 	}()
 	select {
 	case <-tamam:
 	case <-time.After(1500 * time.Millisecond):
 	}
-	e.geriAl()
+	term.Restore(int(os.Stdin.Fd()), e.eski)
 }
 
 // belkiCiz: her işten sonra: son çizimden 30 ms geçtiyse hemen, yoksa biraz sonra (en çok ~30 kare/sn).

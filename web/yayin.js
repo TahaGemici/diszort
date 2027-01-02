@@ -45,6 +45,7 @@ function yayinDegisti() {
 // Tarayıcının seçim penceresi; vazgeçilirse null.
 async function ekranIste({ sesli, sekme }) {
 	const baslangic = Date.now();
+	windowsProgrami?.postMessage('ekran-seciliyor');
 	try {
 		return await navigator.mediaDevices.getDisplayMedia({
 			video: sekme ? { ...TAM_KARE, displaySurface: 'browser' } : TAM_KARE,
@@ -63,6 +64,8 @@ async function ekranIste({ sesli, sekme }) {
 			durum('Bu tarayıcı ya da cihaz ekran paylaşımına izin vermiyor; paylaşılanları izleyip dinleyebilirsin.', true);
 		}
 		return null;
+	} finally {
+		windowsProgrami?.postMessage('ekran-secildi');
 	}
 }
 

@@ -1,5 +1,3 @@
-//go:build linux
-
 package ekran
 
 import (
@@ -20,6 +18,22 @@ import (
 // X11'de ekran yakalama: X sunucusuyla doğrudan (saf Go, kitaplık yok). Görüntü paylaşımlı bellekten
 // (MIT-SHM) okunur; yoksa soket üzerinden (yavaş). Fare imleci XFixes'ten alınıp kareye çizilir.
 // Monitörler RandR'dan: varsayılan birincil monitör.
+
+// Monitor: bir ekran.
+type Monitor struct {
+	No          int
+	Ad          string
+	X, Y, G, Y_ int
+	Birincil    bool
+}
+
+func (m Monitor) String() string {
+	b := ""
+	if m.Birincil {
+		b = " (birincil)"
+	}
+	return fmt.Sprintf("%d. %s %d×%d%s", m.No, m.Ad, m.G, m.Y_, b)
+}
 
 type x11 struct {
 	c      *xgb.Conn
@@ -68,6 +82,25 @@ func Monitorler() ([]Monitor, error) {
 	defer c.Close()
 	ekran := xproto.Setup(c).DefaultScreen(c)
 	return x11Monitorler(c, ekran.Root, ekran), nil
+}
+
+// monitorSec: no: monitör numarası (0 = birincil).
+func monitorSec(l []Monitor, no int) (Monitor, error) {
+	if len(l) == 0 {
+		return Monitor{}, errors.New("monitör bulunamadı")
+	}
+	if no > len(l) {
+		return Monitor{}, fmt.Errorf("%d numaralı monitör yok (%d monitör var)", no, len(l))
+	}
+	if no > 0 {
+		return l[no-1], nil
+	}
+	for _, m := range l {
+		if m.Birincil {
+			return m, nil
+		}
+	}
+	return l[0], nil
 }
 
 // x11Ac: no: monitör numarası (0 = birincil; -1 = bütün ekran).

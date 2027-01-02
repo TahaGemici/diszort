@@ -10,8 +10,7 @@ package ses
 // (yankiEngeli.esle).
 
 /*
-#cgo linux LDFLAGS: -Wl,-Bstatic -lspeexdsp -Wl,-Bdynamic -lm
-#cgo windows LDFLAGS: -lspeexdsp -lm
+#cgo LDFLAGS: -Wl,-Bstatic -lspeexdsp -Wl,-Bdynamic -lm
 #include <stdlib.h>
 #include <speex/speex_echo.h>
 #include <speex/speex_preprocess.h>

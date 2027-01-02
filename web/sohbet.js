@@ -214,7 +214,7 @@ function mesajGeldi({ kanal, mesaj: m }) {
 		gidenYazilar.splice(0, gidenYazilar.findIndex((g) => g.kanal === kanal && g.metin === m.metin) + 1);
 		yoldakiPaylasimlar.delete(m.dosya?.id);
 		yenilemeyeBak();
-	}
+	} else haberVer();
 	if (kanal !== aktifKanal) {
 		if (benim) return;
 		okunmamis.set(kanal, (okunmamis.get(kanal) || 0) + 1);

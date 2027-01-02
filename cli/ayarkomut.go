@@ -25,7 +25,7 @@ type ayarSatiri struct {
 func (u *Uygulama) ayarlar() []ayarSatiri {
 	s := &u.ayar.Ses
 	aygit := func(ad string, alan *string, cikis bool, yoksa string, uygula func()) ayarSatiri {
-		return ayarSatiri{ad: ad, deger: cmp.Or(ses.AygitAdi(*alan), yoksa), uygula: uygula, acik: "aygıtlar: /aygıtlar", koy: func(d string) error {
+		return ayarSatiri{ad: ad, deger: cmp.Or(*alan, yoksa), uygula: uygula, acik: "aygıtlar: /aygıtlar", koy: func(d string) error {
 			a, err := u.aygitSec(d, cikis)
 			if err == nil {
 				*alan = a

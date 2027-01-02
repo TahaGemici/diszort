@@ -10,7 +10,7 @@ import (
 
 func izleniyor() bool { return true }
 
-// Birincil monitörü (Linux'ta Xvfb, Windows'ta masaüstü) yakalayıp VP8'e kodlar.
+// Birincil monitörü yakalayıp VP8'e kodlar.
 func TestEkranYakala(t *testing.T) {
 	if os.Getenv("EKRAN_DENE") != "1" { // =1: bu makinenin gerçek ekranı (DISPLAY)
 		deneme.Ekran(t)

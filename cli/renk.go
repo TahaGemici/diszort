@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ type renkler struct {
 func yeniRenkler() renkler {
 	return renkler{
 		renk:    os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb",
-		tamRenk: tamRenkVar(strings.ToLower(os.Getenv("COLORTERM"))),
+		tamRenk: slices.Contains([]string{"truecolor", "24bit"}, strings.ToLower(os.Getenv("COLORTERM"))),
 	}
 }
 
@@ -28,7 +29,7 @@ func (r renkler) boya(kod, s string) string {
 	return kod + s + "\x1b[0m"
 }
 
-func (r renkler) Soluk(s string) string    { return r.boya(solukKodu, s) }
+func (r renkler) Soluk(s string) string    { return r.boya("\x1b[2m", s) }
 func (r renkler) Kalin(s string) string    { return r.boya("\x1b[1m", s) }
 func (r renkler) Kirmizi(s string) string  { return r.boya("\x1b[31m", s) }
 func (r renkler) Yesil(s string) string    { return r.boya("\x1b[32m", s) }

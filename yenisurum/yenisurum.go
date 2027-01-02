@@ -1,5 +1,5 @@
-// Package yenisurum: yayınlanan son sürümü bulur ve indirir. Sunucu da terminal istemcisi de kendini
-// bununla günceller: GitHub'daki son sürümün surum.json'ı (surum.sh yazar) ve dosyaları.
+// Package yenisurum: yayınlanan son sürümü bulur ve indirir. Sunucu, terminal istemcisi ve Windows programı
+// kendini bununla günceller: GitHub'daki son sürümün surum.json'ı (surum.sh yazar) ve dosyaları.
 package yenisurum
 
 import (
@@ -29,8 +29,8 @@ type Calisan struct{ Surum, Commit, Depo string }
 // Gelistirme: depodan derlenmiş kopya; kendini güncellemez (git pull).
 func (c Calisan) Gelistirme() bool { return c.Surum == "yerel" || c.Depo == "" }
 
-// adres: son sürümün dosyaları (DISZORT_INDIRME: başka bir yansı ya da deneme sunucusu).
-func (c Calisan) adres() string {
+// Adres: son sürümün dosyaları (DISZORT_INDIRME: başka bir yansı ya da deneme sunucusu).
+func (c Calisan) Adres() string {
 	if a := os.Getenv("DISZORT_INDIRME"); a != "" {
 		return strings.TrimRight(a, "/")
 	}
@@ -43,7 +43,7 @@ func (c Calisan) Son(sure time.Duration) (*Bilgi, error) {
 		return nil, errors.New("geliştirme kopyası güncellenmez (git pull)")
 	}
 	ist := &http.Client{Timeout: sure}
-	y, err := ist.Get(c.adres() + "/surum.json")
+	y, err := ist.Get(c.Adres() + "/surum.json")
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +72,7 @@ func (c Calisan) Indir(b *Bilgi, dosya, klasor string) (string, error) {
 		return "", errors.New("sürüm bilgisinde dosyanın özeti yok")
 	}
 	ist := &http.Client{Timeout: 10 * time.Minute}
-	y, err := ist.Get(c.adres() + "/" + dosya)
+	y, err := ist.Get(c.Adres() + "/" + dosya)
 	if err != nil {
 		return "", err
 	}

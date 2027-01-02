@@ -207,7 +207,7 @@ type gelenAktarim struct {
 // hali de yoktur. Dosya sistemine sığmayan ad (çoğunda 255 bayt; şifreli ev klasöründe 143) kısalır,
 // uzantısı kalır.
 func bosAd(klasor, ad string) (string, error) {
-	ad = temizAd(ad, windowsMu)
+	ad = temizAd(ad)
 	uz := filepath.Ext(ad)
 	if len(uz) > 32 {
 		uz = "" // uzantı değil, noktalı uzun bir ad
@@ -441,20 +441,19 @@ func (u *Uygulama) indirmeyiTamamla(akt *gelenAktarim) {
 		if _, e := os.Lstat(akt.hedef); !errors.Is(e, os.ErrNotExist) {
 			// İnerken bu adda başka bir dosya belirdi: üstüne yazılmaz.
 			if y, e := bosAd(filepath.Dir(akt.hedef), akt.Ad); e == nil {
-				err = adDegistir(akt.hedef+".part", y+".part")
+				err = os.Rename(akt.hedef+".part", y+".part")
 				akt.hedef = y
 			}
 		}
 	}
 	if err == nil {
-		err = adDegistir(akt.hedef+".part", akt.hedef)
+		err = os.Rename(akt.hedef+".part", akt.hedef)
 	}
 	if err != nil {
 		u.durum(akt.Ad+": kaydedilemedi: "+err.Error(), true)
 		return
 	}
-	indirilenIsareti(akt.hedef)
-	u.ui.Yaz(u.ui.Yesil(tamamIsareti+" İndirildi: ") + akt.hedef + u.ui.Soluk(akt.hiz()))
+	u.ui.Yaz(u.ui.Yesil("✓ İndirildi: ") + akt.hedef + u.ui.Soluk(akt.hiz()))
 }
 
 // indirmeBitti: yarıda kaldı (hata ""): kullanıcı durdurdu); inen silinir.

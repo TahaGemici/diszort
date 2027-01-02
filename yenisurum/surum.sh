@@ -1,6 +1,6 @@
 #!/bin/sh
-# surum.json: sürümün adı ve yayınlanan dosyaların özetleri. Sunucu ve terminal istemcisi yeni sürüm var mı
-# diye buna bakar, indirdiğini bununla doğrular (yenisurum.go).
+# surum.json: sürümün adı ve yayınlanan dosyaların özetleri. Sunucu ve istemciler yeni sürüm var mı diye buna bakar,
+# indirdiğini bununla doğrular (yenisurum.go).
 # Kullanım: SURUM=… COMMIT=… sh yenisurum/surum.sh <klasör>
 set -eu
 cd "$1"

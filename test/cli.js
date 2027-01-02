@@ -3,8 +3,7 @@
 //
 //   node test/cli.js         cikti/ klasöründeki programı dener (derlemek için: make cli; ortam değişkenleri: ortak.js)
 //
-// Linux'ta PulseAudio ve Xvfb gerekir: deneme kendi sanal ses aygıtlarını ve ekranını açar. Windows'ta masaüstünün
-// kendisi kullanılır; ses aygıtı olmadığı için çalınan ve kaydedilen ses orada denenmez.
+// PulseAudio ve Xvfb gerekir: deneme kendi sanal ses aygıtlarını ve ekranını açar.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -15,20 +14,19 @@ const readline = require('node:readline');
 const { KOK, GECICI, bekle, kosul, dene, calistir, atla, surecAc, chromiumAc, sunucuAc } = require('./ortak');
 const { konusma, muzik, wavYaz } = require('./sesler');
 
-const WINDOWS = process.platform === 'win32';
-const IKILI = path.join(KOK, 'cikti', WINDOWS ? 'diszort-windows-x64.exe' : 'diszort-linux-x64');
+const IKILI = path.join(KOK, 'cikti/diszort-linux-x64');
 if (!fs.existsSync(IKILI)) atla('program derlenmemiş (make cli)');
-if (!WINDOWS) for (const arac of ['pulseaudio', 'Xvfb']) if (spawnSync('which', [arac]).status) atla(`${arac} yok (sudo apt install pulseaudio pulseaudio-utils xvfb)`);
+for (const arac of ['pulseaudio', 'Xvfb']) if (spawnSync('which', [arac]).status) atla(`${arac} yok (sudo apt install pulseaudio pulseaudio-utils xvfb)`);
 
 // Programın kendi klasörü ve ev dizini var: ayar dosyası programın yanındadır, indirilenler evdedir.
 const KLASOR = path.join(GECICI, 'program');
-const PROGRAM = path.join(KLASOR, WINDOWS ? 'diszort.exe' : 'diszort');
+const PROGRAM = path.join(KLASOR, 'diszort');
 const AYAR = path.join(KLASOR, 'diszort.json');
 const EV = path.join(GECICI, 'ev');
 fs.mkdirSync(KLASOR);
 fs.mkdirSync(path.join(EV, 'Downloads'), { recursive: true });
 fs.copyFileSync(IKILI, PROGRAM);
-const ortam = { ...process.env, HOME: EV, USERPROFILE: EV, DISZORT_BETIK: '1' };
+const ortam = { ...process.env, HOME: EV, DISZORT_BETIK: '1' };
 for (const ad of ['XDG_CONFIG_HOME', 'WAYLAND_DISPLAY', 'PULSE_SERVER']) delete ortam[ad];
 
 const seslerde = Object.fromEntries(['cli', 'web', 'muzik'].map((ad) => [ad, path.join(GECICI, ad + '.wav')]));
@@ -36,7 +34,7 @@ wavYaz(seslerde.cli, [konusma(12)]);
 wavYaz(seslerde.web, [konusma(12, { perde: 205, hece: 4.3, tohum: 99 })]);
 wavYaz(seslerde.muzik, muzik(10));
 
-// ---------------------------------------------------------------- sanal ses aygıtları ve ekran (Linux)
+// ---------------------------------------------------------------- sanal ses aygıtları ve ekran
 
 // CLI'ın hoparlörü diszort_hoparlor, mikrofonu diszort_mik'tir (diszort_mikkaynak'a çalınan ses). Chromium'un çaldıkları
 // ayrı bir çıkışa gider: CLI'ınkini ölçmeye karışmasın.
@@ -101,10 +99,10 @@ const cliDurum = async () => JSON.parse((await cliSor('/durum json', /^DURUM /))
 // ---------------------------------------------------------------- denemeler
 
 calistir(async () => {
-	if (!WINDOWS) await aygitlariAc();
+	await aygitlariAc();
 	const sunucu = await sunucuAc('cli', { gruplar: ['Arkadaşlar', 'Oyun'] }).acildi();
 	const grup = await sunucu.grup('Arkadaşlar');
-	const tarayici = await chromiumAc(seslerde.web, { env: { ...ortam, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PULSE_SINK: 'diszort_tarayici' } });
+	const tarayici = await chromiumAc(seslerde.web, { env: { ...ortam, HOME: process.env.HOME, PULSE_SINK: 'diszort_tarayici' } });
 	const sayfa = await tarayici.newPage({ permissions: ['microphone'] });
 	const sayfaHatalari = [];
 	sayfa.on('pageerror', (h) => sayfaHatalari.push(h.message));
@@ -141,9 +139,8 @@ calistir(async () => {
 		const ayar = JSON.parse(fs.readFileSync(AYAR, 'utf8'));
 		assert.deepEqual([ayar.sunucu, ayar.grup, ayar.ad, Object.keys(ayar.gruplar)], [sunucu.adres, grup.id, 'taha', [grup.id]]);
 		assert.match(ayar.gruplar[grup.id].anahtar, /^[0-9a-f]{128}$/);
-		if (!WINDOWS) assert.equal(fs.statSync(AYAR).mode & 0o777, 0o600, 'ayar dosyası yalnızca kullanıcıya açık olmalı');
-		assert.deepEqual(fs.readdirSync(KLASOR).sort(), [path.basename(PROGRAM), 'diszort.json']);
-		if (WINDOWS) return;
+		assert.equal(fs.statSync(AYAR).mode & 0o777, 0o600, 'ayar dosyası yalnızca kullanıcıya açık olmalı');
+		assert.deepEqual(fs.readdirSync(KLASOR).sort(), ['diszort', 'diszort.json']);
 		for (const [ayarAdi, aygit] of [['mik', 'Deneme-Mikrofon'], ['hoparlör', 'Deneme-Hoparlor']]) await cliSor(`/ayar ${ayarAdi} ${aygit}`, /Kaydedildi/);
 		await cliSor('/ayar', /mikrofon: .*(Deneme-Mikrofon|diszort_mik)/);
 		await cliBekle(/hoparlör: .*(Deneme-Hoparlor|diszort_hoparlor)/);
@@ -173,7 +170,7 @@ calistir(async () => {
 		assert.match(stderr, /zaten açık/);
 	});
 
-	const konusmayiKes = WINDOWS ? null : cal('diszort_mikkaynak', seslerde.cli);
+	const konusmayiKes = cal('diszort_mikkaynak', seslerde.cli);
 	await dene('ses: iki yönde, kayıplara karşı yedekle (RED); CLI gelen sesi hoparlöre çalar', async () => {
 		cliYaz('/ses Sesli Sohbet');
 		await cliBekle(/Sesli Sohbet kanalına girdin/);
@@ -181,12 +178,11 @@ calistir(async () => {
 		await kosul('bağlandılar', async () => (await cliDurum()).esler.web?.durum === 'connected' && (await tarayicida())?.durum === 'connected', 30000);
 		await bekle(1500);
 		const once = (await cliDurum()).esler.web.mik.alinan;
-		const [ses, hoparlor] = await Promise.all([gelen('mik'), WINDOWS || kaydet('diszort_hoparlor.monitor', 3000)]);
+		const [ses, hoparlor] = await Promise.all([gelen('mik'), kaydet('diszort_hoparlor.monitor', 3000)]);
 		const { mik, gidenRed, yol, ms } = (await cliDurum()).esler.web;
 		const alinan = `CLI ${mik.alinan - once} paket aldı (toplamda ${mik.red} yedekli, ${mik.uydurulan} uydurulan), ${yol} ${ms} ms`;
 		assert.ok(mik.alinan - once > 100 && mik.red > 0 && (await tarayicida()).gidenRed, alinan);
 		assert.match(yol, /^(P2P|TURN)$/);
-		if (WINDOWS) return alinan;
 		assert.ok(hoparlor.db > -45 && hoparlor.sesli > 0.2, 'CLI gelen sesi hoparlöre çalmalı: ' + JSON.stringify(hoparlor));
 		assert.ok(ses.totalAudioEnergy > 0.02, "Chromium CLI'ı duymalı: " + ses.totalAudioEnergy);
 		assert.ok((ses.concealedSamples - ses.silentConcealedSamples) / ses.totalSamplesReceived < 0.05, 'Chromium çözerken çok uyduruyor');
@@ -214,7 +210,7 @@ calistir(async () => {
 		}, 20000, 1000);
 		const [gelen, giden] = ayrinti.match(/^ {6}gelen [\d.]+ \/ ([\d.]+) \(%[\d,]+\) · giden [\d.]+ \/ ([\d.]+) \(%[\d,]+\)$/).slice(1).map(sayi);
 		assert.equal(gelen + giden, toplam);
-		assert.ok(gelen > 100 && (WINDOWS || giden > 100) && kayip < toplam * 0.02, satir + ayrinti); // mikrofonsuz makineden ses gitmez
+		assert.ok(gelen > 100 && giden > 100 && kayip < toplam * 0.02, satir + ayrinti);
 		return satir.trim() + ' | ' + ayrinti.trim();
 	});
 
@@ -226,7 +222,7 @@ calistir(async () => {
 				const once = await olc();
 				await bekle(500);
 				const sonra = await olc();
-				return sonra[0] > once[0] + 10 && (WINDOWS || sonra[1] > once[1] + 10) && (await tarayicida(terminal)).oturum;
+				return sonra[0] > once[0] + 10 && sonra[1] > once[1] + 10 && (await tarayicida(terminal)).oturum;
 			}, 20000);
 		const ilk = (await tarayicida()).oturum;
 		await cliSor('/nick zoe', /^· Yeni adın: zoe$/); // teklifi artık terminal verir
@@ -246,56 +242,54 @@ calistir(async () => {
 		assert.notEqual(await duyuyorlar('taha', 'web'), terminalin);
 	});
 
-	if (!WINDOWS) {
-		await dene('yankı engelleme: hoparlörden mikrofona dönen ses kanala geri gitmez', async () => {
-			konusmayiKes(); // mikrofona yalnızca hoparlörün yankısı gelsin
-			// adjust_time=0: odanın gecikmesi sabittir; modül kendi gecikmesini hız değiştirerek ayarlamasın.
-			const oda = pactl('load-module', 'module-loopback', 'source=diszort_hoparlor.monitor', 'sink=diszort_mikkaynak', 'latency_msec=30', 'adjust_time=0').stdout.trim();
-			try {
-				await cliSor('/ayar eşik kapalı', /Kaydedildi/); // eşik yankıyı gizlemesin
-				await bekle(1000);
-				// Makine takılır: CLI hoparlörün tamponunu büyütür, çalınanla yankısının arası değişir.
-				for (let i = 0; i < 4; i++) {
-					cli.kill('SIGSTOP');
-					await bekle(200);
-					cli.kill('SIGCONT');
-					await bekle(600);
-				}
-				const kapali = (await gelen('mik')).totalAudioEnergy;
-				assert.ok(kapali > 0.005, 'denemenin kendisi: yankı oluşmadı');
-				await cliSor('/ayar yankı açık', /Kaydedildi/);
-				// Süzgecin oturması birkaç saniye sürer; makine o sırada takılırsa yeniden oturur.
-				const acik = await kosul(`yankı onda birine indi (kapalıyken ${kapali})`, async () => {
-					const { totalAudioEnergy } = await gelen('mik');
-					return totalAudioEnergy < kapali / 10 && totalAudioEnergy + 1e-9;
-				}, 20000);
-				return `dönen kendi sesi ${(10 * Math.log10(kapali / acik)).toFixed(0)} dB azaldı`;
-			} finally {
-				pactl('unload-module', oda);
-				cliYaz('/ayar yankı kapalı');
-				cliYaz('/ayar eşik 10');
+	await dene('yankı engelleme: hoparlörden mikrofona dönen ses kanala geri gitmez', async () => {
+		konusmayiKes(); // mikrofona yalnızca hoparlörün yankısı gelsin
+		// adjust_time=0: odanın gecikmesi sabittir; modül kendi gecikmesini hız değiştirerek ayarlamasın.
+		const oda = pactl('load-module', 'module-loopback', 'source=diszort_hoparlor.monitor', 'sink=diszort_mikkaynak', 'latency_msec=30', 'adjust_time=0').stdout.trim();
+		try {
+			await cliSor('/ayar eşik kapalı', /Kaydedildi/); // eşik yankıyı gizlemesin
+			await bekle(1000);
+			// Makine takılır: CLI hoparlörün tamponunu büyütür, çalınanla yankısının arası değişir.
+			for (let i = 0; i < 4; i++) {
+				cli.kill('SIGSTOP');
+				await bekle(200);
+				cli.kill('SIGCONT');
+				await bekle(600);
 			}
-		});
+			const kapali = (await gelen('mik')).totalAudioEnergy;
+			assert.ok(kapali > 0.005, 'denemenin kendisi: yankı oluşmadı');
+			await cliSor('/ayar yankı açık', /Kaydedildi/);
+			// Süzgecin oturması birkaç saniye sürer; makine o sırada takılırsa yeniden oturur.
+			const acik = await kosul(`yankı onda birine indi (kapalıyken ${kapali})`, async () => {
+				const { totalAudioEnergy } = await gelen('mik');
+				return totalAudioEnergy < kapali / 10 && totalAudioEnergy + 1e-9;
+			}, 20000);
+			return `dönen kendi sesi ${(10 * Math.log10(kapali / acik)).toFixed(0)} dB azaldı`;
+		} finally {
+			pactl('unload-module', oda);
+			cliYaz('/ayar yankı kapalı');
+			cliYaz('/ayar eşik 10');
+		}
+	});
 
-		await dene('ses paylaşımı: uygulamaların sesi gider, kendi çaldığı gitmez', async () => {
-			const muzigiKes = cal('diszort_hoparlor', seslerde.muzik, 'muzikcalar');
-			try {
-				cliYaz('/paylaş ses');
-				const { yayin } = await kosul('uygulama yakalandı', async () => {
-					const d = await cliDurum();
-					return d.yayin.ses && d.yayin.uygulamalar?.includes('muzikcalar') && d;
-				});
-				assert.ok(!yayin.uygulamalar.some((ad) => /diszort/i.test(ad)), 'kendi çaldığını paylaşmamalı: ' + yayin.uygulamalar);
-				await kosul("Chromium'da kartı var", () => sayfa.evaluate(() => !!document.querySelector('#yayinlar .yayin-kart[data-ad="taha"]')));
-				await bekle(1000);
-				assert.ok((await gelen('yayin')).totalAudioEnergy > 0.02, 'Chromium paylaşılan sesi almalı');
-				cliYaz('/paylaş dur');
-				await kosul('bitti', async () => !(await cliDurum()).yayin.ses);
-			} finally {
-				muzigiKes();
-			}
-		});
-	}
+	await dene('ses paylaşımı: uygulamaların sesi gider, kendi çaldığı gitmez', async () => {
+		const muzigiKes = cal('diszort_hoparlor', seslerde.muzik, 'muzikcalar');
+		try {
+			cliYaz('/paylaş ses');
+			const { yayin } = await kosul('uygulama yakalandı', async () => {
+				const d = await cliDurum();
+				return d.yayin.ses && d.yayin.uygulamalar?.includes('muzikcalar') && d;
+			});
+			assert.ok(!yayin.uygulamalar.some((ad) => /diszort/i.test(ad)), 'kendi çaldığını paylaşmamalı: ' + yayin.uygulamalar);
+			await kosul("Chromium'da kartı var", () => sayfa.evaluate(() => !!document.querySelector('#yayinlar .yayin-kart[data-ad="taha"]')));
+			await bekle(1000);
+			assert.ok((await gelen('yayin')).totalAudioEnergy > 0.02, 'Chromium paylaşılan sesi almalı');
+			cliYaz('/paylaş dur');
+			await kosul('bitti', async () => !(await cliDurum()).yayin.ses);
+		} finally {
+			muzigiKes();
+		}
+	});
 
 	await dene('ekran paylaşımı: Chromium görüntüyü çözer', async () => {
 		cliYaz('/paylaş ekran');
@@ -308,7 +302,7 @@ calistir(async () => {
 		assert.ok(framesDecoded >= 10, 'kareler akmalı: ' + framesDecoded);
 		const { bilgi } = (await cliDurum()).yayin;
 		assert.equal(`${goruntu.frameWidth}×${goruntu.frameHeight}`, bilgi.match(/→ (\d+×\d+)/)[1]);
-		if (!WINDOWS) assert.equal(goruntu.frameWidth, 1280);
+		assert.equal(goruntu.frameWidth, 1280);
 		cliYaz('/paylaş dur');
 		await kosul('bitti', async () => !(await cliDurum()).yayin.ekran);
 		return `${bilgi}; ${framesDecoded / 2} kare/sn`;
@@ -326,9 +320,7 @@ calistir(async () => {
 		});
 		await cliBekle(/\[\d+\] chromiumdan\.bin/);
 		const inen = (await cliSor('/indir chromiumdan.bin', /İndirildi: /, 30000)).match(/İndirildi: (.*)$/)[1];
-		// Windows'ta kullanıcının gerçek İndirilenler klasörüne iner.
-		if (WINDOWS) assert.match(inen, /^[A-Z]:\\.*\\Downloads\\chromiumdan( \(\d+\))?\.bin$/);
-		else assert.equal(inen, path.join(EV, 'Downloads', 'chromiumdan.bin'));
+		assert.equal(inen, path.join(EV, 'Downloads', 'chromiumdan.bin'));
 		assert.ok(fs.readFileSync(inen).equals(Buffer.from(veri, 'base64')), 'inen dosyanın içeriği farklı');
 		fs.rmSync(inen);
 		const dosya = path.join(GECICI, 'cliden.png');

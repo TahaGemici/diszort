@@ -1,13 +1,12 @@
-// Package ses: Diszort'un ses motoru. Ses sunucusuyla (PulseAudio ya da PipeWire; Windows'ta WASAPI)
-// konuşur: gelen sesleri karıştırıp çalar, mikrofonu işleyip (RNNoise → seviye → eşik) Opus'a kodlar,
-// paylaşımda bilgisayarın sesini yakalayıp kodlar. Ağ (WebRTC) bu paketin dışındadır: paketler geri
-// çağrılarla verilir, gelen paketler UzakSes'e konur.
+// Package ses: Diszort'un ses motoru. Ses sunucusuyla (PulseAudio ya da PipeWire) konuşur: gelen sesleri
+// karıştırıp çalar, mikrofonu işleyip (RNNoise → seviye → eşik) Opus'a kodlar, paylaşımda bilgisayarın
+// sesini yakalayıp kodlar. Ağ (WebRTC) bu paketin dışındadır: paketler geri çağrılarla verilir, gelen
+// paketler UzakSes'e konur.
 //
 // Paylaşımda "bilgisayarın sesi" uygulama uygulama yakalanır: ses sunucusundaki her çalma akışı
 // (oyun, müzik, tarayıcı) ayrı kaydedilir ve karıştırılır; Diszort'un kendi çaldıkları (kanaldakilerin
 // sesi, bildirim sesleri) bu listede olmadığı için paylaşıma hiç karışmaz. (Tarayıcı bunu bir
 // "Monitor" aygıtından alıp kendi çaldığını sonradan süzgeçle çıkarmak zorunda; burada gerek yok.)
-// Windows aynı şeyi tek akışta verir: Diszort dışındaki bütün uygulamalar.
 package ses
 
 import (
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/TahaGemici/diszort/cli/gurultu"
+	"github.com/TahaGemici/diszort/cli/pulse"
 )
 
 // Kaynak: karıştırıcıya giren bir gelen ses (bir eşin mikrofonu ya da paylaşımı).
@@ -50,7 +50,7 @@ func (a MikAyari) aygitiFarkli(b MikAyari) bool {
 type Motor struct {
 	mu        sync.Mutex
 	baglanMu  sync.Mutex // ses sunucusuna aynı anda tek bağlantı kurulsun
-	pb        *sesBaglantisi
+	pb        *pulse.Baglanti
 	kaynaklar map[*Kaynak]bool
 	tonlar    [][]float32
 	sagir     atomic.Bool
@@ -63,7 +63,7 @@ type Motor struct {
 	payIstendi   bool
 	payAygit     string
 
-	calma        *calmaAkisi
+	calma        *pulse.Calma
 	cikisHedefMs int
 	sonBosalma   int64
 	mik          *mikrofon
@@ -119,7 +119,7 @@ func (m *Motor) durt() {
 }
 
 // pulseAl: ses sunucusu bağlantısı (yoksa kurar).
-func (m *Motor) pulseAl() (*sesBaglantisi, error) {
+func (m *Motor) pulseAl() (*pulse.Baglanti, error) {
 	m.baglanMu.Lock()
 	defer m.baglanMu.Unlock()
 	m.mu.Lock()
@@ -128,8 +128,10 @@ func (m *Motor) pulseAl() (*sesBaglantisi, error) {
 	if pb != nil && !pb.Kapali() {
 		return pb, nil
 	}
-	pb, err := sesBaglan(func(uygulamalar, aygitlar bool) {
-		if uygulamalar {
+	pb, err := pulse.Baglan("Diszort", func(o pulse.Olay) {
+		// Ses sunucusu değişti ya da paylaşılan uygulamaları, açık aygıtlarımızı ilgilendiren bir olay.
+		sunucu := o.Tesis == pulse.TesisSunucu
+		if sunucu || o.Tesis == pulse.TesisCalmaAkisi || o.Tesis == pulse.TesisCikis {
 			m.mu.Lock()
 			p := m.pay
 			m.mu.Unlock()
@@ -137,7 +139,7 @@ func (m *Motor) pulseAl() (*sesBaglantisi, error) {
 				p.durt()
 			}
 		}
-		if aygitlar {
+		if sunucu || o.Silindi {
 			m.durt()
 		}
 	})
@@ -264,7 +266,7 @@ func (m *Motor) esitle() {
 	}
 	pb, err := m.pulseAl()
 	if err != nil {
-		m.bildir("pulse", "Ses sunucusuna ulaşılamıyor ("+sesSunucusuAdi+"): "+err.Error(), true)
+		m.bildir("pulse", "Ses sunucusuna ulaşılamıyor (PulseAudio/PipeWire): "+err.Error(), true)
 		return
 	}
 	m.bildir("pulse", "", false)
@@ -335,11 +337,11 @@ func (m *Motor) calanVar() bool {
 
 // ---------------------------------------------------------------- çıkış: karıştırıcı
 
-func (m *Motor) cikisAc(pb *sesBaglantisi, aygit string) {
-	c, err := calmaAc(pb, aygit, 2, m.cikisHedefMs)
+func (m *Motor) cikisAc(pb *pulse.Baglanti, aygit string) {
+	c, err := pb.CalmaAc(aygit, 2, m.cikisHedefMs, "Diszort")
 	if err != nil && aygit != "" {
-		m.bildir("cikis", fmt.Sprintf("Hoparlör (%s) açılamadı: %v; varsayılan kullanılıyor.", gorunenAd(aygit), err), true)
-		c, err = calmaAc(pb, "", 2, m.cikisHedefMs)
+		m.bildir("cikis", fmt.Sprintf("Hoparlör (%s) açılamadı: %v; varsayılan kullanılıyor.", aygit, err), true)
+		c, err = pb.CalmaAc("", 2, m.cikisHedefMs, "Diszort")
 	}
 	if err != nil {
 		m.bildir("cikis", "Hoparlör açılamadı: "+err.Error(), true)
@@ -357,7 +359,7 @@ func (m *Motor) cikisAc(pb *sesBaglantisi, aygit string) {
 	}
 }
 
-func (m *Motor) cikisDongusu(c *calmaAkisi) {
+func (m *Motor) cikisDongusu(c *pulse.Calma) {
 	tik := time.NewTicker(10 * time.Millisecond)
 	defer tik.Stop()
 	blok := make([]float32, 960)
@@ -483,7 +485,7 @@ func (m *Motor) Ton(tur string) {
 
 type mikrofon struct {
 	m        *Motor
-	kayit    *kayitAkisi
+	kayit    *pulse.Kayit
 	yanki    *yankiEngeli // nil: kapalı
 	yol      *gurultu.Yol
 	kod      *Kodlayici
@@ -495,7 +497,7 @@ type mikrofon struct {
 	basla    bool
 }
 
-func (m *Motor) mikAc(pb *sesBaglantisi, a MikAyari) {
+func (m *Motor) mikAc(pb *pulse.Baglanti, a MikAyari) {
 	yol, err := gurultu.Yeni(a.Kazanc, a.EsikDb)
 	if err != nil {
 		m.bildir("mik", "Gürültü bastırma kurulamadı: "+err.Error(), true)
@@ -517,10 +519,10 @@ func (m *Motor) mikAc(pb *sesBaglantisi, a MikAyari) {
 	}
 	// Mikrofonun sesi gelir gelmez işlenir (ayrı bir goroutine'e aktarmak her 10 ms'de bir uyandırma
 	// demek): RNNoise + Opus bir çerçevede ~0,3 ms.
-	k, err := kayitAc(pb, a.Aygit, 1, tumAkislar, "Diszort mikrofon", mk.isle)
+	k, err := pb.KayitAc(a.Aygit, 1, parcaMs, pulse.TumAkislar, "Diszort mikrofon", mk.isle)
 	if err != nil && a.Aygit != "" {
-		m.bildir("mik", fmt.Sprintf("Seçili mikrofon (%s) açılamadı: %v; varsayılan kullanılıyor.", gorunenAd(a.Aygit), err), true)
-		k, err = kayitAc(pb, "", 1, tumAkislar, "Diszort mikrofon", mk.isle)
+		m.bildir("mik", fmt.Sprintf("Seçili mikrofon (%s) açılamadı: %v; varsayılan kullanılıyor.", a.Aygit, err), true)
+		k, err = pb.KayitAc("", 1, parcaMs, pulse.TumAkislar, "Diszort mikrofon", mk.isle)
 	}
 	if err != nil {
 		mk.serbest()
@@ -637,7 +639,7 @@ func (m *Motor) MikBitHizi(bps, kayip int) {
 
 type payKaynak struct {
 	ad      string
-	kayit   *kayitAkisi
+	kayit   *pulse.Kayit
 	mu      sync.Mutex
 	halka   []float32
 	basladi bool
@@ -654,7 +656,7 @@ type paylasim struct {
 	kapandi   sync.Once
 }
 
-const payTek = 0xfffffffe // tek kaynaklıyken (aygıt kipi; Windows'ta uygulamalar da) anahtarı
+const payTek = 0xfffffffe // aygıt kipinde tek kaynağın anahtarı
 
 func (p *paylasim) durt() {
 	select {
@@ -675,7 +677,7 @@ func (p *paylasim) esitle() {
 	}
 	istenen := map[uint32]string{}
 	if p.aygit != "" {
-		istenen[payTek] = gorunenAd(p.aygit)
+		istenen[payTek] = p.aygit
 	} else {
 		var err error
 		if istenen, err = p.m.uygulamaAkislari(pb); err != nil {
@@ -712,17 +714,17 @@ func (p *paylasim) esitle() {
 			}
 			k.mu.Unlock()
 		}
-		var kayit *kayitAkisi
+		var kayit *pulse.Kayit
 		var err error
 		if p.aygit != "" {
-			kayit, err = kayitAc(pb, p.aygit, 2, tumAkislar, "Diszort paylaşım", veri)
+			kayit, err = pb.KayitAc(p.aygit, 2, parcaMs, pulse.TumAkislar, "Diszort paylaşım", veri)
 		} else {
-			kayit, err = kayitAc(pb, "", 2, no, "Diszort paylaşım: "+k.ad, veri)
+			kayit, err = pb.KayitAc("", 2, parcaMs, no, "Diszort paylaşım: "+k.ad, veri)
 		}
 		if err != nil {
 			if no == payTek {
 				p.m.bildir("pay", "Paylaşılacak ses açılamadı: "+err.Error(), true)
-			} else if !akisYokMu(err) {
+			} else if !pulse.YokMu(err) {
 				p.m.gunluk("%s yakalanamadı: %v", k.ad, err)
 			}
 			continue
@@ -855,9 +857,6 @@ type AygitBilgisi struct {
 	Varsayilan bool
 	Monitor    bool
 }
-
-// AygitAdi: ayardaki aygıt adının gösterilecek hali (Windows'ta ad bir kimliktir).
-func AygitAdi(ad string) string { return gorunenAd(ad) }
 
 // Aygitlar: mikrofonlar (monitörler dahil, en sonda) ve hoparlörler.
 func (m *Motor) Aygitlar() (girisler, cikislar []AygitBilgisi, err error) {

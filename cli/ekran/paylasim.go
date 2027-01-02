@@ -1,6 +1,6 @@
-// Package ekran: ekran paylaşımı — yakalama (X11 doğrudan; Wayland'de masaüstü portalı ve PipeWire;
-// Windows'ta DXGI ya da GDI), ölçekleme ve VP8 kodlama. Kodlanmış kareler geri çağrıyla verilir (WebRTC
-// bu paketin dışında). Kimse izlemiyorken ve ekran gizliyken yakalama ve kodlama durur.
+// Package ekran: ekran paylaşımı — yakalama (X11 doğrudan; Wayland'de masaüstü portalı ve PipeWire),
+// ölçekleme ve VP8 kodlama. Kodlanmış kareler geri çağrıyla verilir (WebRTC bu paketin dışında). Kimse
+// izlemiyorken ve ekran gizliyken yakalama ve kodlama durur.
 package ekran
 
 import (
@@ -27,7 +27,7 @@ const enCokG, enCokY = 1920, 1080
 
 // Secim: ne paylaşılacak, nereye gidecek.
 type Secim struct {
-	Monitor       int    // X11, Windows: monitör numarası (0 = birincil, -1 = bütün ekran)
+	Monitor       int    // X11: monitör numarası (0 = birincil, -1 = bütün ekran)
 	Kare          int    // kare/sn
 	IzinBelirteci string // Wayland: önceki seçimin hatırlanması (portal "restore token")
 	// Vazgec: kapanırsa açmaktan vazgeçilir (Wayland'in seçim penceresi de kapanır).
@@ -53,41 +53,6 @@ type Paylasim struct {
 	mu            sync.Mutex
 	boyut         string
 	gercekKare    float64
-}
-
-// Monitor: bir ekran.
-type Monitor struct {
-	No          int
-	Ad          string
-	X, Y, G, Y_ int
-	Birincil    bool
-}
-
-func (m Monitor) String() string {
-	b := ""
-	if m.Birincil {
-		b = " (birincil)"
-	}
-	return fmt.Sprintf("%d. %s %d×%d%s", m.No, m.Ad, m.G, m.Y_, b)
-}
-
-// monitorSec: no: monitör numarası (0 = birincil).
-func monitorSec(l []Monitor, no int) (Monitor, error) {
-	if len(l) == 0 {
-		return Monitor{}, errors.New("monitör bulunamadı")
-	}
-	if no > len(l) {
-		return Monitor{}, fmt.Errorf("%d numaralı monitör yok (%d monitör var)", no, len(l))
-	}
-	if no > 0 {
-		return l[no-1], nil
-	}
-	for _, m := range l {
-		if m.Birincil {
-			return m, nil
-		}
-	}
-	return l[0], nil
 }
 
 // Baslat: yakalamayı aç (Wayland'de portalın seçim penceresi açılabilir: kullanıcı ekranı seçer).
